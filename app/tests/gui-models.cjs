@@ -119,6 +119,7 @@ async function newSession(kind, model, { effort, mode } = {}) {
   await until(async () => (await names()).length > 1, 'chat models');
   assert.deepEqual(await names(), ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.2'], 'no Default in a running chat');
   assert.equal(await ui(`document.querySelectorAll('.model-picker .mp-agent').length`), 1, 'only this agent');
+  if (process.env.CHAT_SHOT) { await sleep(400); fs.writeFileSync(process.env.CHAT_SHOT, (await win.webContents.capturePage()).toPNG()); }
   await ui(`[...document.querySelectorAll('.model-picker .mp-model')].find((b) => b.textContent.includes('Haiku')).click()`);
   await until(() => { try { return fs.readFileSync(typed, 'utf8').includes('/model haiku'); } catch { return false; } }, '/model haiku typed into the session');
   await until(() => ui(`document.getElementById('provider-label').textContent.includes('Haiku 5.5')`), 'chip shows Haiku');
