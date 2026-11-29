@@ -2573,6 +2573,15 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const fresh = [], items = [];
     let lastFrom = null, lastAt = 0;
     for (const message of records) {
+      // where another agent took over the thread (handoff.mjs): one line, not the prompt that handed it over
+      if (message.handoff) {
+        let element = existing.get(message.key);
+        if (!element || !element.classList.contains('handoff-divider')) { element = document.createElement('div'); element.className = 'handoff-divider'; element.dataset.messageKey = message.key; }
+        const to = `${kindName(agent)}${agent.modelName ? ` · ${agent.modelName}` : ''}`;
+        const html = `<span>${icon('arrow-right')}Switched from ${escapeHtml(message.handoff.from)}${message.handoff.model ? ` · ${escapeHtml(message.handoff.model)}` : ''} to ${escapeHtml(to)}</span>`;
+        if (element.innerHTML !== html) element.innerHTML = html;
+        items.push({ message, element }); lastFrom = null; continue;
+      }
       const user = message.role === 'user' || message.human, tool = message.tool;
       if (tab === 'messages' && !tool) {
         // Messages: a group chat. Each agent with its picture and name as in the sidebar, you on the right; a run of
@@ -4322,15 +4331,29 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
     } catch (e) { toast(e.message, true); }
   }
+  // another agent takes over the thread: the server writes the conversation so far (handoff.mjs), the desktop closes
+  // this session and starts the new agent in the same place with a first prompt that points at it
+  async function switchAgent(agent, kind, model) {
+    const label = desktop.profiles[kind]?.label || kind;
+    try {
+      // a session Synapse has not read a conversation from yet (404) has nothing to hand over: the new agent just starts
+      const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+      const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
+      chatModels.set(r.id, { model, effort: '' });
+      toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
+      desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
+    } catch (e) { toast(e.message, true); }
+  }
   function chatPicker(agent) {
     return {
-      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind], chat: true, modes: false,
-      choose: () => {}, picked: () => chatModelOf(agent, knownModels(agent.kind)),
+      // the other agents too: picking one of theirs hands the conversation over (switchAgent)
+      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind, ...SWITCHABLE.filter((k) => k !== agent.kind && desktop?.profiles?.[k])], chat: true, modes: false,
+      choose: () => {}, picked: (k) => (k === agent.kind ? chatModelOf(agent, knownModels(agent.kind)) : ''),
       effort: () => chatModels.get(agent.id)?.effort || '',
-      noEffort: (k) => k === 'claude', // Claude Code sets effort when a session starts
-      note: (k) => (k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
-      pick: (k, id) => { if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
-      setEffort: (k, e) => switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
+      noEffort: (k) => k === 'claude' || k !== agent.kind, // Claude Code sets effort when a session starts; another agent starts on its default
+      note: (k) => (k !== agent.kind ? `Hands this conversation to ${desktop.profiles[k]?.label || k}: it starts here with everything said so far, in this same thread.` : k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
+      pick: (k, id) => { if (k !== agent.kind) { if (id) switchAgent(agent, k, id); } else if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
+      setEffort: (k, e) => k === agent.kind && switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
       focus: () => $('message-input').focus(),
     };
   }

@@ -4636,6 +4636,18 @@ async function desktopAction(action, args) {
       const { s, x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
       const model = String(args.model || ''), effort = /^[a-z]{2,12}$/.test(args.effort || '') ? args.effort : '';
       if (!/^[\w.:@/#+\[\]-]{1,160}$/.test(model)) throw new Error('Choose a model.');
+      // another agent altogether (Claude to Codex...): it starts in the same place with the conversation so far
+      // (the GUI wrote it to a handoff file, the prompt says where), and the chat shows both as one thread
+      if (args.kind && args.kind !== x.kind) {
+        if (!['claude', 'codex', 'opencode', 'antigravity'].includes(args.kind)) throw new Error('That agent cannot take over a thread.');
+        if (statusOf(x) === 'working') throw new Error('It is working. Switch when this turn is done (or stop it first).');
+        const wt = s.worktree, title = x.title, wasFocused = M.focused === s.id;
+        closeSession(s, x.id);
+        const made = await newSlot(wt, args.kind, null, null, { title: title && title !== x.kind ? title : args.kind, prompt: typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null, model, tune: effort ? { effort } : null, quiet: !wasFocused });
+        const n = made?.sessions[0];
+        if (!n) throw new Error('The new agent could not start.');
+        return { id: `desktop-${n.key}`, restarted: true };
+      }
       if (x.kind === 'claude') {
         await synapse.pty.submit(x.pty, `/model ${model}`);
         return { id: args.id };
