@@ -2263,7 +2263,7 @@ function canvasMenu({ hit, agent, group, x, y, hiddenCount }, r = $('#canvas-fra
 // Every change saves to ~/.synapse/app.json as it is made.
 const SETTINGS_PANES = [ // key, label, glyph, the sidebar group it sits under (like T3 Code's settings)
   ['general', 'General', '◐', ''], ['appearance', 'Appearance', '◑', ''], ['notifications', 'Notifications', '◔', ''], ['shortcuts', 'Shortcuts', '⌘', ''],
-  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
+  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
   ['workspaces', 'Workspaces', '▤', 'Code'], ['cleanup', 'Cleanup', '♻', 'Code'],
   ['people', 'People & agent talk', '◎', 'People'], ['phone', 'Phone', '◫', 'People'],
 ];
@@ -2275,6 +2275,7 @@ const SET_ICONS = {
   workspaces: '<path d="M3 7V5a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
   cleanup: '<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.4h7a1.5 1.5 0 0 0 1.5-1.4L18 7"/><path d="M10 11v6M14 11v6"/>',
   connectors: '<path d="M9 2.5v4.5M15 2.5v4.5M6 7h12v3.5a6 6 0 0 1-12 0z"/><path d="M12 16.5v5"/>',
+  plugins: '<path d="M10 3.5h4v3a2 2 0 1 0 4 0v-.5h2.5v14H17v-.5a2 2 0 1 0-4 0v.5H3.5V7H7v.5a2 2 0 1 0 4 0z"/>',
   browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.6 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.6-3.5-8.5s1-5.9 3.5-8.5"/>',
   keys: '<rect x="3.5" y="10" width="17" height="10.5" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><circle cx="12" cy="15.2" r="1.3"/>',
   logins: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2"/>',
@@ -2305,7 +2306,7 @@ async function openSettings(start) {
     const card = (...children) => { const c = el('div', 'set-card'); c.append(...children); return c; };
     const group = (title, ...children) => { const g = el('section', 'set-group'); if (title) g.append(el('h3', 'set-group-title', title)); g.append(...children); return g; };
     const panes = {};
-    const pane = (key, intro, ...groups) => { const p = el('div', 'set-pane'); p.dataset.pane = key; if (intro) p.append(el('p', 'set-intro', intro)); p.append(...groups); panes[key] = p; };
+    const pane = (key, intro, ...groups) => { const p = el('div', 'set-pane'); p.dataset.pane = key; p.dataset.title = SETTINGS_PANES.find(([k]) => k === key)?.[1] || ''; if (intro) p.append(el('p', 'set-intro', intro)); p.append(...groups); panes[key] = p; };
 
     // ---- General
     const updVal = el('span', 'set-desc'), updBtn = button('Check now', null);
@@ -2559,7 +2560,7 @@ async function openSettings(start) {
       if (focus) keyList.querySelector(`[data-key="${focus}"] .key-chip`)?.focus();
     };
     drawKeys();
-    pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with.',
+    pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with. An OpenAI or Gemini key also lets every agent make images and video.',
       group('Providers', card(keyList, el('p', 'login-note', 'Claude Code asks once whether to use the key. Codex bills the key instead of your ChatGPT plan. Turn an agent off here to keep its subscription.'))));
 
     // ---- Connectors: MCP servers set up once for every agent (connectors.mjs). One connector is one account, so two
@@ -2570,6 +2571,7 @@ async function openSettings(start) {
     const STATUS = { ready: 'Connected', 'needs-login': 'Not signed in yet', reconnect: 'Signed out: connect again', 'needs-key': 'Needs its API key', off: 'Off' };
     const drawConnectors = async () => {
       try { connData = await synapse.connectors.list(); } catch (e) { connList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
+      paintTiles();
       paintPresetChoice();
       if (!connData.connectors.length) connList.replaceChildren(el('p', 'login-empty', 'No connectors yet. Add one above: every agent gets it.'));
       else connList.replaceChildren(...connData.connectors.map((c) => {
@@ -2608,6 +2610,39 @@ async function openSettings(start) {
       try { const r = await synapse.connectors.login(c.id); toast(`Connected ${r.label}${r.account ? ` as ${r.account}` : ''}. New agent sessions have it.`); }
       catch (e) { toast(e.message, true); }
       finally { btn.disabled = false; btn.textContent = was; drawConnectors(); }
+    }
+    // the quick way: paste what a README says (a URL, npx …, claude mcp add …, a JSON block), or one click on a service
+    const quick = el('form', 'conn-quick'); quick.autocomplete = 'off';
+    const quickIn = el('textarea', 'set-input mono conn-paste'); quickIn.rows = 1; quickIn.spellcheck = false;
+    quickIn.placeholder = 'Paste a server URL, an npx command, “claude mcp add …”, or a JSON config';
+    const quickBtn = el('button', 'set-btn primary', 'Add'); quickBtn.type = 'submit';
+    quick.append(quickIn, quickBtn);
+    quickIn.oninput = () => { quickIn.style.height = 'auto'; quickIn.style.height = `${Math.min(220, quickIn.scrollHeight)}px`; };
+    quickIn.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !quickIn.value.trim().startsWith('{')) { e.preventDefault(); quick.requestSubmit(); } };
+    async function quickAdd(text, btn = quickBtn) {
+      btn.disabled = true;
+      try {
+        const added = await synapse.connectors.paste(text);
+        quickIn.value = ''; quickIn.oninput();
+        await drawConnectors();
+        const login = added.find((c) => c.auth === 'oauth' && c.status !== 'ready');
+        if (login) { const b = connList.querySelector(`[data-connector="${login.name}"] [data-act="connect"]`); if (b) connectorLogin(login, b); }
+        else toast(`Added ${added.map((c) => c.name).join(', ')}. New agent sessions have ${added.length > 1 ? 'them' : 'it'}.`);
+      } catch (err) { toast(err.message, true); }
+      finally { btn.disabled = false; }
+    }
+    quick.onsubmit = (e) => { e.preventDefault(); if (quickIn.value.trim()) quickAdd(quickIn.value.trim()); };
+    const tiles = el('div', 'conn-tiles');
+    function paintTiles() {
+      const have = new Set(connData.connectors.map((c) => c.preset));
+      tiles.replaceChildren(...Object.entries(connData.presets).filter(([k]) => k !== 'custom').map(([k, p]) => {
+        const t = el('button', `conn-tile${have.has(k) ? ' added' : ''}`); t.type = 'button'; t.dataset.preset = k;
+        t.append(el('span', 'login-badge', p.label[0]), el('span', 'conn-tile-name', p.label), el('span', 'conn-tile-act', have.has(k) ? 'Added' : p.auth === 'bearer' || p.client ? 'Set up' : 'Connect'));
+        t.title = have.has(k) ? `${p.label} is added. Add it again for a second account.` : p.note || `Add ${p.label} for every agent`;
+        // a service that needs a key or its own OAuth client goes through the full form
+        t.onclick = () => (p.auth === 'bearer' || p.client ? (advanced.open = true, svcIn.value = k, svcIn.onchange(), nameIn.focus()) : quickAdd(k, t));
+        return t;
+      }));
     }
     const connForm = el('form', 'login-form conn-form'); connForm.autocomplete = 'off';
     const [svcBox, svcIn] = (() => { const w = el('label', 'login-field'); const i = el('select', 'set-input'); w.append(el('span', 'login-label', 'Service'), i); return [w, i]; })();
@@ -2670,7 +2705,7 @@ async function openSettings(start) {
       if (!plugAll) { try { plugAll = await synapse.plugins.list(); } catch (e) { plugList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; } }
       const q = plugSearch.value.trim().toLowerCase();
       const shown = plugAll.filter((p) => !q || `${p.name} ${p.market} ${p.description}`.toLowerCase().includes(q)).slice(0, q ? 200 : 80);
-      if (!shown.length) { plugList.replaceChildren(el('p', 'login-empty', plugAll.length ? 'No plugin matches.' : 'No marketplaces yet. Add one with: claude plugin marketplace add <repo>')); return; }
+      if (!shown.length) { plugList.replaceChildren(el('p', 'login-empty', plugAll.length ? 'No plugin matches.' : 'No marketplaces yet. Add one above (like anthropics/claude-code).')); return; }
       plugList.replaceChildren(...shown.map((p) => {
         const r = el('div', 'login-row'); r.dataset.plugin = p.id;
         const text = el('div', 'login-text'); text.append(el('div', 'login-site', `${p.name}  ·  ${p.market}${p.version ? `  ·  ${p.version}` : ''}`), el('div', 'login-user', p.description || ''));
@@ -2684,12 +2719,26 @@ async function openSettings(start) {
     plugSearch.oninput = () => drawPlugins();
     drawPlugins();
     // connectors and Claude's plugins on one page: both add tools to your agents
-    const plugIntro = el('p', 'set-desc set-pad', 'Skills, commands, hooks and MCP servers from Claude Code’s marketplaces. They reach every Claude session started after.');
-    pane('connectors', 'MCP servers for all your agents at once: Claude Code, Codex and OpenCode. Agents that are running pick up changes when they start again.',
-      group('Add a connector', card(connForm, connNote)),
+    const advanced = el('details', 'conn-advanced');
+    advanced.append(el('summary', '', 'Advanced: fill in the details yourself'), connForm, connNote);
+    pane('connectors', 'MCP servers for all your agents at once: Claude Code, Codex and OpenCode. Agents that are running pick up changes when they start again. You can also ask the Brain: “connect Linear”.',
+      group('Add a connector', card(quick, tiles, advanced)),
       group('Your connectors', connList),
-      group('Also set up in your agents', connOthers),
-      group('Claude plugins', plugIntro, plugSearch, plugList));
+      group('Also set up in your agents', connOthers));
+    // plugin marketplaces: a GitHub repo or git URL, through Claude's own CLI
+    const market = el('form', 'conn-quick'); market.autocomplete = 'off';
+    const marketIn = el('input', 'set-input mono conn-paste'); marketIn.placeholder = 'Add a marketplace: owner/repo or a git URL'; marketIn.spellcheck = false;
+    const marketBtn = el('button', 'set-btn', 'Add'); marketBtn.type = 'submit';
+    market.append(marketIn, marketBtn);
+    market.onsubmit = async (e) => {
+      e.preventDefault(); if (!marketIn.value.trim()) return;
+      marketBtn.disabled = true;
+      try { await synapse.plugins.market(marketIn.value.trim()); toast(`Added ${marketIn.value.trim()}. Its plugins are listed below.`); marketIn.value = ''; plugAll = null; drawPlugins(); }
+      catch (err) { toast(err.message, true); } finally { marketBtn.disabled = false; }
+    };
+    pane('plugins', 'Skills, commands, hooks and MCP servers from Claude Code’s marketplaces. They reach every Claude session started after.',
+      group('Marketplaces', card(market)),
+      group('Plugins', plugSearch, plugList));
 
     // ---- Appearance, shortcuts, phone, people: drawn by their own helpers
     const looks = el('div', 'looks'); drawLooks(looks);
