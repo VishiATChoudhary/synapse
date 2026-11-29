@@ -363,3 +363,5 @@ body.full-screen .set-nav { padding-top: 18px; }
 .set-pane:not(.searching)::before { content: attr(data-title); display: block; margin: 0 2px 6px; font: 600 24px/1.2 var(--font-head, var(--font-body)); letter-spacing: -.01em; color: var(--color-ink); }
 .set-pane:not(.searching) > .set-group:first-child { margin-top: 20px; }
 .modal .conn-quick .conn-paste::placeholder { font-family: var(--font-body); font-size: 13px; }
+/* People: the last group, pinned to the bottom of the settings sidebar */
+.set-nav-group.pinned { margin-top: auto; padding-top: 18px; border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }

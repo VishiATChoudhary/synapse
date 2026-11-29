@@ -2790,14 +2790,15 @@ async function openSettings(start) {
     const links = new Map();
     let navGroup = '';
     for (const [key, label, , groupName] of SETTINGS_PANES) {
-      if (groupName && groupName !== navGroup) nav.append(el('div', 'set-nav-group', groupName));
+      // People sits last, pinned to the bottom of the sidebar
+      if (groupName && groupName !== navGroup) { const g = el('div', `set-nav-group${groupName === 'People' ? ' pinned' : ''}`, groupName); nav.append(g); }
       navGroup = groupName || navGroup;
       const b = el('button', 'set-link'); b.type = 'button'; b.dataset.settingsPane = key;
       b.append(setIcon(key), el('span', '', label));
       b.onclick = () => { search.value = ''; show(key); };
       nav.append(b); links.set(key, b);
     }
-    nav.append(el('div', 'set-nav-foot', '~/.synapse/app.json'));
+
     let current = SETTINGS_PANES.some(([k]) => k === start) ? start : localStorage.getItem('synapse-settings-pane') || 'general';
     if (!panes[current]) current = 'general';
     function show(key) {
