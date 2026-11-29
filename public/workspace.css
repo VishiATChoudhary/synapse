@@ -1653,3 +1653,15 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .ftree-wait { margin: 0; padding: 5px 8px 5px calc(24px + var(--d, 0) * 14px); font-size: var(--text-sm); color: var(--color-muted); }
 @keyframes ftree-in { from { opacity: 0; translate: 0 -3px; } }
 @media (prefers-reduced-motion: reduce) { .ftree-row { animation: none; } .ftree-chev .icon { transition: none; } }
+/* ---- Agent notes: a project's AGENTS.local.md, and its own AGENTS.md on a second tab */
+.notes-tabs { align-self: flex-start; margin-bottom: 12px; }
+.notes-tabs button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.notes-tabs button svg { width: 14px; height: 14px; }
+.notes-hint { margin: 0 0 10px; font-size: 13px; color: var(--color-muted); line-height: 1.45; }
+.notes-text { width: 100%; min-height: 260px; resize: vertical; font: 13px/1.55 var(--font-mono, ui-monospace, monospace); padding: 12px 14px; box-sizing: border-box; }
+.notes-path { margin: 8px 0 0; font-size: 12px; color: var(--color-muted); overflow-wrap: anywhere; }
+.notes-path .text-button { display: inline-flex; align-items: center; gap: 5px; }
+.notes-path .text-button svg { width: 13px; height: 13px; }
+.notes-shared { max-height: 360px; overflow: auto; padding: 14px 16px; border-radius: var(--bx-field-radius); background: var(--bx-field); font-size: 13.5px; }
+.notes-shared > :first-child { margin-top: 0; }
+#action-dialog:has(.notes-pane) { width: min(640px, calc(100vw - 48px)); }

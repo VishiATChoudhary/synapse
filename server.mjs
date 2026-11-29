@@ -15,6 +15,7 @@ import * as plan from './plan.mjs';
 import * as remote from './remote.mjs';
 import * as talk from './talk.mjs';
 import * as rooms from './rooms.mjs';
+import { notes, saveLocal } from './notes.mjs';
 
 const PORT = Number(process.env.PORT || 4747);
 const discovery = createDiscovery();
@@ -233,6 +234,15 @@ async function handleRequest(req, res) {
     if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
     return fs.createReadStream(file).pipe(res);
+  }
+  // a project's notes for its agents: the local AGENTS.local.md (edited here) and its own AGENTS.md (notes.mjs)
+  if (p === '/api/notes') {
+    if (!ownPage(req)) return json(res, 403, { error: 'forbidden' });
+    try {
+      if (req.method === 'POST') { const q = await body(req); return json(res, 200, saveLocal(String(q.dir || ''), q.text)); }
+      const n = notes(url.searchParams.get('dir') || '');
+      return n ? json(res, 200, n) : json(res, 404, { error: 'That folder is gone' });
+    } catch (e) { return json(res, 400, { error: e.message }); }
   }
   if (p === '/api/avatar' && req.method === 'GET') { // a project's GitHub owner picture, like T3 shows; 404 if none
     const owner = await githubOwner(url.searchParams.get('dir') || '');

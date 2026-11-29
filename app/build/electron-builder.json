@@ -22,6 +22,7 @@
     "browsers.mjs",
     "account.mjs",
     "hook.mjs",
+    "notes.mjs",
     "mcp.mjs",
     "cli.mjs",
     "install.mjs",
