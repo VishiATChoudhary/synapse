@@ -25,6 +25,7 @@ import { createDiscovery } from '../discovery.mjs';
 import * as chats from './history.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
+import { createMedia } from './media.mjs';
 import * as vault from './vault.mjs';
 import * as connectors from '../connectors.mjs';
 import { createLogins } from './logins.mjs';
@@ -925,6 +926,7 @@ function noReload() {
 app.whenReady().then(() => {
   agentBrowser.start();
   orchestrator.start();
+  media.start();
   ensureCanvas().catch(() => {}); // the GUI's server, started with the app rather than when the window asks
   integrationSetup = autoSetup(); // install guidance before a new or restored agent starts
   if (WIN) Menu.setApplicationMenu(null); // its accelerators (Ctrl+W closes the window, Ctrl+R reloads) belong to the terminals
@@ -970,6 +972,7 @@ app.on('before-quit', (e) => {
   try { gcFlush(); } catch {}
   agentBrowser.stop();
   orchestrator.stop();
+  media.stop();
   discovery.close();
   phone.stopShares(); // no tunnel outlives the app
   try { canvasProc?.kill(); } catch {}
@@ -1133,6 +1136,10 @@ handle('keys:set', ({ id, key }) => apiKeys.set(String(id || ''), String(key || 
 handle('keys:remove', ({ id }) => apiKeys.remove(String(id || '')));
 handle('keys:use', ({ id, agent, on }) => apiKeys.use(String(id || ''), String(agent || ''), !!on));
 handle('keys:check', ({ id }) => apiKeys.recheck(String(id || '')));
+// images and video for the agents (media.mjs, synapse_image / synapse_video), made with the OpenAI or Gemini key
+const media = createMedia({ dataDir: DATA, keyFor: (p) => apiKeys.secret(p), cwdOf: (id) => listAgents().find((a) => a.id === id)?.cwd || null,
+  // tests: a stand-in for the providers (a module whose default export is a fetch)
+  fetch: !app.isPackaged && process.env.SYNAPSE_MEDIA_FETCH ? (...a) => import(process.env.SYNAPSE_MEDIA_FETCH).then((m) => m.default(...a)) : globalThis.fetch });
 handle('logins:add', ({ site, username, password }) => logins.add({ site, username, password }));
 handle('logins:remove', ({ base }) => logins.remove(String(base || '')));
 const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true,

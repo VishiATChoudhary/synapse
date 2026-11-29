@@ -78,9 +78,12 @@ export function renderMarkdown(value) {
     let result = text.replace(/`([^`]+)`/g, (_, code) => keep(`<code>${escapeHtml(code)}</code>`));
     // ![alt](src): a web or data image as is, a file on disk through the file server (graphicsIn adds the folder)
     result = result.replace(/!\[([^\]]*)\]\(<?([^\s)>]+)>?(?:\s+"[^"]*")?\)/g, (all, alt, src) => {
+      const video = /\.(mp4|webm|mov|m4v)(?:[?#].*)?$/i.test(src);
+      if (video && /^https?:/i.test(src)) return keep(`<video class="md-image md-video" controls playsinline preload="metadata" src="${escapeHtml(src)}" title="${escapeHtml(alt)}"></video>`);
       if (/^(https?:|data:image\/)/i.test(src)) return keep(`<img class="md-image" alt="${escapeHtml(alt)}" loading="lazy" src="${escapeHtml(src)}">`);
       if (/^[a-z][\w+.-]*:/i.test(src) && !/^file:/i.test(src)) return all;
       const file = src.replace(/^file:\/\//i, '');
+      if (video) return keep(`<video class="md-image md-video" controls playsinline preload="metadata" title="${escapeHtml(alt || file)}" data-local-src="${escapeHtml(file)}"></video>`);
       return keep(`<button type="button" class="md-image-file" data-file="${escapeHtml(file)}" title="${escapeHtml(file)}"><img class="md-image" alt="${escapeHtml(alt)}" loading="lazy" data-local-src="${escapeHtml(file)}"></button>`);
     });
     result = result.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (_, label, url) => {
@@ -1805,6 +1808,10 @@ function initialize() {
   }
   async function graphicsIn(elements, cwd) {
     for (const el of elements) {
+      for (const v of el.querySelectorAll('video[data-local-src]')) {
+        v.src = `/api/file/raw?${new URLSearchParams({ path: v.dataset.localSrc, cwd: cwd || '' })}`;
+        v.removeAttribute('data-local-src');
+      }
       for (const img of el.querySelectorAll('img[data-local-src]')) {
         img.src = `/api/file/raw?${new URLSearchParams({ path: img.dataset.localSrc, cwd: cwd || '' })}`;
         img.removeAttribute('data-local-src');
