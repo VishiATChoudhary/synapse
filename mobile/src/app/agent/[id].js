@@ -166,7 +166,6 @@ function DeskComposer({ a, text, setText, send, busy, ready, menu, bottom }) {
           )}
         </View>
       </View>
-      <Text style={{ fontSize: 12, color: t.ink3, textAlign: 'center', marginTop: 8 }}>Sent straight to this session; while it works, prompts wait in line and go in order.</Text>
     </View>
   );
 }
