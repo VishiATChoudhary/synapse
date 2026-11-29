@@ -658,6 +658,7 @@ function initialize() {
   const seenLive = new Set(), goneSince = new Map(); // agents seen running, and when one stopped being listed
   let modalSubmit = null, modalVersion = 0, searchHits = [], searchIndex = 0, renderedMessages = new Map();
   let overviewSignature = '', connectionsSignature = '', inspectorSignature = '';
+  const chatModels = new Map(), modelLists = new Map(); // a chat's model picked in its picker (agent id -> { model, effort }); each agent's model list
 
   function readRoute() {
     const route = location.hash.slice(1);
@@ -1722,8 +1723,13 @@ function initialize() {
       if ($('breadcrumbs').innerHTML !== breadcrumbs) $('breadcrumbs').innerHTML = breadcrumbs;
       const statusKey = `${agent.status}|${activityLabel(agent)}`;
       if ($('session-status').dataset.key !== statusKey) { $('session-status').dataset.key = statusKey; $('session-status').innerHTML = `${status(agent)}${activityLabel(agent)}`; }
-      $('provider-label').innerHTML = `${avatar(agent)}<span>${escapeHtml(kindName(agent))}</span>${agent.modelName ? `<span class="model-name">${escapeHtml(agent.modelName)}</span>` : ''}${embedded && agent.owned && agent.kind === 'claude' ? icon('chevron-down') : ''}`;
-      $('provider-label').classList.toggle('pickable', !!(embedded && agent.owned && agent.kind === 'claude'));
+      // the same chip as the New session screen's model picker: the agent, its model, its effort
+      const canPick = !!(embedded && agent.owned && ['claude', 'codex', 'opencode', 'antigravity'].includes(agent.kind));
+      const picked = chatModels.get(agent.id), effortName = picked?.effort ? knownModels(agent.kind)?.models.find((m) => m.id === picked.model)?.efforts?.find((e) => e.id === picked.effort)?.label : '';
+      const chip = `${avatar(agent)}<span class="mt-model">${escapeHtml((picked?.model && knownModels(agent.kind)?.models.find((m) => m.id === picked.model)?.label) || agent.modelName || kindName(agent))}</span>${effortName ? `<span class="mt-effort">· ${escapeHtml(effortName)}</span>` : ''}${canPick ? icon('chevron-down') : ''}`;
+      if ($('provider-label').innerHTML !== chip) $('provider-label').innerHTML = chip;
+      $('provider-label').classList.toggle('pickable', canPick);
+      $('provider-label').classList.add('model-trigger');
       $('provider-label').title = `${agent.name} runs ${kindName(agent)} in ${agent.cwd || agent.project}`;
       if (embedded) {
         for (const id of ['open-terminal']) $(id).hidden = !agent.owned;
@@ -3058,7 +3064,6 @@ function initialize() {
   // panel with the agents on a rail, their models in a searchable list (favorites starred), the model's effort
   // levels, and the permission mode at the foot. Choices are remembered per agent; the agent's own default is used
   // until one is picked. The rail replaces the separate agent button.
-  const modelLists = new Map();
   const pickedModel = (kind) => getStorage(`synapse-new-model:${kind}`) || '';
   const pickedEffort = (kind) => getStorage(`synapse-new-effort:${kind}`) || '';
   const pickedMode = (kind) => getStorage(`synapse-new-mode:${kind}`) || '';
@@ -3069,7 +3074,7 @@ function initialize() {
     if (!modelLists.has(kind)) modelLists.set(kind, desktopCall('models', { kind }).catch(() => ({ models: [] })).then((r) => { modelLists.set(kind, r); if (newDraft.kind === kind) renderModel(); return r; }));
     return Promise.resolve(modelLists.get(kind));
   }
-  const knownModels = (kind) => { const l = modelLists.get(kind); return l && !(l instanceof Promise) ? l : null; };
+  function knownModels(kind) { const l = modelLists.get(kind); return l && !(l instanceof Promise) ? l : null; }
   // the effort that applies: the one picked, if this model has it; else nothing (the model's own default)
   function effortFor(kind, model) {
     const e = pickedEffort(kind), list = knownModels(kind);
@@ -3088,19 +3093,29 @@ function initialize() {
     b.innerHTML = `${who}<span class="mt-model">${escapeHtml(kind === 'shell' ? 'Shell' : PICKER_KINDS.includes(kind) ? model : profile.label || kind)}</span>${effortLabel ? `<span class="mt-effort">· ${escapeHtml(effortLabel)}</span>` : ''}${icon('chevron-down')}`;
     b.title = `${profile.label || kind}${PICKER_KINDS.includes(kind) ? ` · ${model}` : ''}  ⇧⌘M`;
   }
-  function openModelPicker() {
-    const anchor = $('new-model');
+  // what the picker acts on: the New session screen's choices (remembered per agent), or a running chat (chatPicker)
+  const newPicker = () => ({
+    anchor: $('new-model'), kind: newDraft.kind, kinds: Object.keys(desktop.profiles), modes: true,
+    choose: (k) => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); renderNew(); },
+    picked: (k) => pickedModel(k), effort: (k, m) => effortFor(k, m),
+    pick: (k, id) => { setStorage(`synapse-new-model:${k}`, id); renderModel(); },
+    setEffort: (k, e) => { setStorage(`synapse-new-effort:${k}`, e); renderModel(); },
+    focus: () => $('new-input').focus(),
+  });
+  function openModelPicker(ctx = newPicker()) {
+    const anchor = ctx.anchor;
     if (openMenu?.anchor === anchor) return closeMenu();
     closeMenu();
-    const el = document.createElement('div'); el.className = 'model-picker'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Agent and model');
-    let kind = newDraft.kind, query = '', active = -1, col = 'list', modeOpen = false; // active -1: on the chosen model
-    const kinds = Object.keys(desktop.profiles);
-    const choose = (k) => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); kind = k; query = ''; active = -1; renderNew(); paint(); };
-    const pickModel = (id) => { setStorage(`synapse-new-model:${kind}`, id); renderModel(); };
-    const close = () => { closeMenu(); $('new-input').focus(); };
+    const el = document.createElement('div'); el.className = `model-picker${ctx.chat ? ' in-chat' : ''}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Agent and model');
+    let kind = ctx.kind, query = '', active = -1, col = 'list', modeOpen = false; // active -1: on the chosen model
+    const kinds = ctx.kinds;
+    const choose = (k) => { ctx.choose(k); kind = k; query = ''; active = -1; paint(); };
+    const pickedModel = (k) => ctx.picked(k), effortFor = (k, m) => ctx.effort(k, m);
+    const pickModel = (id) => ctx.pick(kind, id);
+    const close = () => { closeMenu(); ctx.focus(); };
     function rows(list) {
       const favs = favorites(), q = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const all = [{ id: '', label: list.current ? `Default (${list.current})` : 'Default', hint: 'What the agent is set to use', efforts: list.models[0]?.efforts, defaultEffort: list.models[0]?.defaultEffort }, ...list.models];
+      const all = [...(ctx.chat ? [] : [{ id: '', label: list.current ? `Default (${list.current})` : 'Default', hint: 'What the agent is set to use', efforts: list.models[0]?.efforts, defaultEffort: list.models[0]?.defaultEffort }]), ...list.models];
       const hit = (m) => q.every((w) => `${m.label} ${m.id} ${m.hint || ''}`.toLowerCase().includes(w));
       const groups = [];
       const fav = all.filter((m) => m.id && favs.has(`${kind}:${m.id}`) && hit(m));
@@ -3122,16 +3137,16 @@ function initialize() {
         if (active < 0) active = Math.max(0, flat.findIndex((m) => m.id === picked));
         active = Math.max(0, Math.min(active, flat.length - 1));
         let i = 0;
-        const items = groups.map(([g, ms]) => `<div class="mp-heading">${escapeHtml(g)}</div>${ms.map((m) => `<button type="button" class="mp-model${m.id === picked ? ' on' : ''}${i === active && col === 'list' ? ' hot' : ''}" data-model="${escapeHtml(m.id)}" data-i="${i++}" title="${escapeHtml(m.hint || '')}">${avatar({ kind, name: profile.label || kind })}<span class="mp-name">${escapeHtml(kind === 'opencode' && m.id ? m.id.split('/').slice(1).join('/') : m.label)}</span>${m.id === picked ? icon('check') : ''}${m.id ? `<span class="mp-star${favs.has(`${kind}:${m.id}`) ? ' on' : ''}" data-star="${escapeHtml(m.id)}" title="Favorite">${icon('star')}</span>` : ''}</button>`).join('')}`).join('');
+        const items = (ctx.note ? `<div class="mp-note">${escapeHtml(ctx.note(kind))}</div>` : '') + groups.map(([g, ms]) => `<div class="mp-heading">${escapeHtml(g)}</div>${ms.map((m) => `<button type="button" class="mp-model${m.id === picked ? ' on' : ''}${i === active && col === 'list' ? ' hot' : ''}" data-model="${escapeHtml(m.id)}" data-i="${i++}" title="${escapeHtml(m.hint || '')}">${avatar({ kind, name: profile.label || kind })}<span class="mp-name">${escapeHtml(kind === 'opencode' && m.id ? m.id.split('/').slice(1).join('/') : m.label)}</span>${m.id === picked ? icon('check') : ''}${m.id ? `<span class="mp-star${favs.has(`${kind}:${m.id}`) ? ' on' : ''}" data-star="${escapeHtml(m.id)}" title="Favorite">${icon('star')}</span>` : ''}</button>`).join('')}`).join('');
         middle = `<label class="mp-search">${icon('search')}<input type="search" placeholder="Search ${escapeHtml(profile.label || kind)} models…" spellcheck="false" value="${escapeHtml(query)}"></label><div class="mp-list">${items || '<div class="mp-empty">No model matches.</div>'}</div>`;
         const current = list.models.find((m) => m.id === picked) || (!picked && list.models[0]);
-        const levels = current?.efforts || [];
+        const levels = ctx.noEffort?.(kind) ? [] : current?.efforts || [];
         if (levels.length) {
           const chosen = effortFor(kind, picked) || '', def = current.defaultEffort || '';
           efforts = `<div class="mp-effort"><div class="mp-effort-head"><span>Effort</span><span>${escapeHtml(picked ? current.label : 'Default')}</span></div>${levels.map((e, n) => `<button type="button" class="mp-level${(chosen || def) === e.id ? ' on' : ''}" data-effort="${escapeHtml(e.id)}" title="${escapeHtml(e.hint || '')}"><span class="mp-bars">${levels.map((_, b) => `<i class="${b <= n ? 'f' : ''}" style="height:${4 + Math.round(8 * b / Math.max(1, levels.length - 1))}px"></i>`).join('')}</span>${escapeHtml(e.label)}${e.id === def ? '<span class="mp-tag">Default</span>' : ''}</button>`).join('')}</div>`;
         }
       }
-      const modes = knownModels(kind)?.modes || [], mode = modes.find((m) => m.id === pickedMode(kind)) || modes[0];
+      const modes = ctx.modes ? knownModels(kind)?.modes || [] : [], mode = modes.find((m) => m.id === pickedMode(kind)) || modes[0];
       const foot = modes.length ? `<div class="mp-foot"><span class="mp-foot-label">Permissions</span><button type="button" class="mp-mode" aria-expanded="${modeOpen}">${icon('shield')}<span>${escapeHtml(mode.label)}</span>${icon('chevron-down')}</button>${modeOpen ? `<div class="mp-modes">${modes.map((m) => `<button type="button" class="${m.id === mode.id ? 'on' : ''}" data-mode="${escapeHtml(m.id)}"><span>${escapeHtml(m.label)}<small>${escapeHtml(m.hint)}</small></span>${m.id === mode.id ? icon('check') : ''}</button>`).join('')}</div>` : ''}</div>` : '';
       const typing = document.activeElement?.matches?.('.mp-search input');
       el.innerHTML = `<div class="mp-rail">${rail}</div><div class="mp-models">${middle}</div>${efforts}${foot}`;
@@ -3150,7 +3165,7 @@ function initialize() {
       }
       if (t.dataset.kind) return choose(t.dataset.kind);
       if (t.dataset.model !== undefined) { pickModel(t.dataset.model); return close(); }
-      if (t.dataset.effort) { setStorage(`synapse-new-effort:${kind}`, t.dataset.effort); renderModel(); return close(); }
+      if (t.dataset.effort) { ctx.setEffort(kind, t.dataset.effort); return close(); }
       if (t.classList.contains('mp-mode')) { modeOpen = !modeOpen; return paint(); }
       if (t.dataset.mode !== undefined) { setStorage(`synapse-new-mode:${kind}`, t.dataset.mode); modeOpen = false; return paint(); }
     });
@@ -3160,7 +3175,7 @@ function initialize() {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); const d = e.key === 'ArrowDown' ? 1 : -1;
         if (col === 'rail') { const i = kinds.indexOf(kind); return choose(kinds[(i + d + kinds.length) % kinds.length]); }
-        if (col === 'effort') { const ls = [...el.querySelectorAll('.mp-level')], i = ls.findIndex((x) => x.classList.contains('on')); const n = ls[Math.max(0, Math.min(ls.length - 1, i + d))]; if (n) { setStorage(`synapse-new-effort:${kind}`, n.dataset.effort); renderModel(); paint(); } return; }
+        if (col === 'effort') { const ls = [...el.querySelectorAll('.mp-level')], i = ls.findIndex((x) => x.classList.contains('on')); const n = ls[Math.max(0, Math.min(ls.length - 1, i + d))]; if (n && !ctx.chat) { ctx.setEffort(kind, n.dataset.effort); paint(); } return; }
         active = Math.max(0, Math.min(flat.length - 1, active + d)); return paint();
       }
       if (e.key === 'ArrowLeft' && !(e.target.matches('input') && e.target.selectionStart > 0)) { e.preventDefault(); col = col === 'effort' ? 'list' : 'rail'; el.dataset.col = col; return paint(); }
@@ -3176,7 +3191,7 @@ function initialize() {
     if (below >= h || below >= r.top) el.style.top = `${Math.round(r.bottom + 6)}px`; else el.style.bottom = `${Math.round(innerHeight - r.top + 6)}px`;
     el.animate([{ opacity: 0, transform: 'translateY(-4px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
   }
-  $('new-model').onclick = openModelPicker;
+  $('new-model').onclick = () => openModelPicker();
   // ⇧⌘M opens it on the New session screen
   addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && e.metaKey && e.shiftKey && view === 'new') { e.preventDefault(); openModelPicker(); } });
   $('new-project').onclick = () => {
@@ -4097,19 +4112,40 @@ function initialize() {
     if (event.key === 'ArrowUp' && i === 0) return $('open-search').focus();
     rows[Math.max(0, Math.min(rows.length - 1, i + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
   });
-  // the model, for Claude Code: /model sent to the session, as if typed
+  // The model of a running chat: the same picker as the New session screen, for this agent only. Claude Code
+  // switches in place (/model); Codex, OpenCode and Antigravity start the same conversation again on the new model
+  // (the desktop's 'model' action), which is a new session id: the chat follows it.
+  const SWITCHABLE = ['claude', 'codex', 'opencode', 'antigravity'];
+  function chatModelOf(agent, list) {
+    const p = chatModels.get(agent.id);
+    if (p?.model) return p.model;
+    const name = String(agent.modelName || '').toLowerCase();
+    return list?.models.find((m) => name && (name.startsWith(m.label.toLowerCase()) || name.includes(m.id.toLowerCase()) || m.label.toLowerCase().startsWith(name.split(' ')[0]) && agent.kind === 'claude'))?.id || '';
+  }
+  async function switchModel(agent, model, effort = '') {
+    const label = knownModels(agent.kind)?.models.find((m) => m.id === model)?.label || model;
+    try {
+      const r = await desktopCall('model', { id: agent.id, model, effort });
+      chatModels.set(r?.id || agent.id, { model, effort });
+      agent.modelName = label; renderMain();
+      if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
+    } catch (e) { toast(e.message, true); }
+  }
+  function chatPicker(agent) {
+    return {
+      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind], chat: true, modes: false,
+      choose: () => {}, picked: () => chatModelOf(agent, knownModels(agent.kind)),
+      effort: () => chatModels.get(agent.id)?.effort || '',
+      noEffort: (k) => k === 'claude', // Claude Code sets effort when a session starts
+      note: (k) => (k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
+      pick: (k, id) => { if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
+      setEffort: (k, e) => switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
+      focus: () => $('message-input').focus(),
+    };
+  }
   $('provider-label').addEventListener('click', () => {
-    const agent = byId.get(selectedId); if (!embedded || !agent?.owned || agent.kind !== 'claude') return;
-    // the label shows the new model right away; the transcript confirms it (with its version) a moment later
-    const pick = (model) => () => desktopCall('model', { id: agent.id, model }).then(() => {
-      const name = `${model[0].toUpperCase()}${model.slice(1)}`;
-      if (!agent.modelName?.startsWith(name)) { agent.modelName = name; renderMain(); }
-    }).catch((e) => toast(e.message));
-    loadModels('claude').then((r) => {
-      if (selectedId !== agent.id) return;
-      const family = (m) => m.label.split(' ')[0];
-      dropdown($('provider-label'), [{ heading: 'Switch model' }, ...r.models.map((m) => ({ label: m.label, hint: m.hint, icon: agent.modelName?.startsWith(family(m)) ? 'check' : null, run: pick(m.id) }))]);
-    });
+    const agent = byId.get(selectedId); if (!embedded || !agent?.owned || !SWITCHABLE.includes(agent.kind)) return;
+    loadModels(agent.kind).then(() => { if (selectedId === agent.id) openModelPicker(chatPicker(agent)); });
   });
   // Files wait above the message, images as thumbnails and the rest as chips with their name (× removes one),
   // and go in as paths when it is sent: Claude Code and Codex read files and images from paths.

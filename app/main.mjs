@@ -1206,8 +1206,10 @@ function foreground(id) {
 handle('pty:resize', ({ id, cols, rows }) => { try { ptys.get(id)?.p.resize(cols, rows); ptys.get(id)?.screen?.resize(cols, rows); } catch {} });
 handle('pty:kill', ({ id }) => { ptys.get(id)?.p.kill(); });
 handle('fork:spawn', (a) => spawnFork(a));
-handle('pty:restore', ({ cwd, kind, resume, cols, rows }) => {
+handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune }) => {
   if (!fs.existsSync(cwd)) throw new Error(`${cwd} is gone`);
+  // a model switch in a thread: the same conversation, started again on the model picked (withModel)
+  if (model) { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env }); }
   return spawnPty({ cwd, kind, command: resumeCommand(kind, resume, config().profiles), cols, rows });
 });
 // the open sessions, so a restart (or a rebuilt app) can bring them back; the renderer owns the shape

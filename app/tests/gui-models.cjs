@@ -13,7 +13,8 @@ const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'synapse-g
 const state = path.join(fixture, 'state'), bin = path.join(fixture, 'bin'), home = path.join(fixture, 'home'), log = path.join(fixture, 'started');
 for (const d of [state, bin, path.join(home, '.codex'), path.join(home, '.config', 'opencode')]) fs.mkdirSync(d, { recursive: true });
 // stand-ins: note how they were started, then wait like an agent at its prompt
-const agent = (name, extra = '') => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${extra}printf '%s|%s|%s\\n' ${name} "$*" "$OPENCODE_CONFIG_CONTENT" >> ${JSON.stringify(log)}\nexec cat\n`, { mode: 0o755 });
+const typed = path.join(fixture, 'typed');
+const agent = (name, extra = '') => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${extra}printf '%s|%s|%s\\n' ${name} "$*" "$OPENCODE_CONFIG_CONTENT" >> ${JSON.stringify(log)}\nwhile IFS= read -r l; do printf '%s\\n' "$l" >> ${JSON.stringify(typed)}; done\n`, { mode: 0o755 });
 agent('claude'); agent('codex');
 agent('agy', `if [ "$1" = models ]; then printf 'Fetching available models...\\ngemini-4-neon\\tGemini 4 Neon\\ngemini-3.8-flash-low\\tGemini 3.8 Flash (Low)\\n'; exit 0; fi\n`);
 agent('opencode', `if [ "$1" = models ]; then printf 'opencode/big-pickle\\nanthropic/claude-sonnet-5-5\\nnot a model line\\n'; exit 0; fi\n`);
@@ -110,6 +111,18 @@ async function newSession(kind, model, { effort, mode } = {}) {
   r = await newSession('codex', 'GPT A', { effort: 'low', mode: 'read-only' });
   assert.match(r.line[1], /-m gpt-a -c model_reasoning_effort=low -s read-only/);
   console.log('PASS codex: effort and sandbox reach the command');
+  // in a running chat: the same picker for this agent only (no Default), and Claude switches in place with /model
+  r = await newSession('claude', 'Opus 5.5');
+  await until(() => ui(`document.getElementById('provider-label').classList.contains('pickable') && !document.getElementById('session-view')?.hidden !== false`), 'chat model chip');
+  await pick('#provider-label');
+  await until(() => ui(`!!document.querySelector('.model-picker.in-chat')`), 'chat picker open');
+  await until(async () => (await names()).length > 1, 'chat models');
+  assert.deepEqual(await names(), ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.2'], 'no Default in a running chat');
+  assert.equal(await ui(`document.querySelectorAll('.model-picker .mp-agent').length`), 1, 'only this agent');
+  await ui(`[...document.querySelectorAll('.model-picker .mp-model')].find((b) => b.textContent.includes('Haiku')).click()`);
+  await until(() => { try { return fs.readFileSync(typed, 'utf8').includes('/model haiku'); } catch { return false; } }, '/model haiku typed into the session');
+  await until(() => ui(`document.getElementById('provider-label').textContent.includes('Haiku 5.5')`), 'chip shows Haiku');
+  console.log('PASS chat: same picker, Claude switches model in the thread');
   if (process.env.MODELS_SHOT) { // a picture of the picker, for looking at it
     await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`);
     await openPicker(); await pick('.model-picker [data-kind="claude"]'); await sleep(400);

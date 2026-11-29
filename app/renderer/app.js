@@ -401,7 +401,7 @@ async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resu
   try {
     const made = await makeSession(s, {
       kind, title,
-      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
+      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
     });
     if (resume) made.resume = resume;
     if (drawer) { made.drawer = true; made.title = 'terminal'; }
@@ -4484,10 +4484,27 @@ async function desktopAction(action, args) {
       if (branch.some((id) => statusOf(sess(s, id)) === 'working')) return { closed: false };
       closeSession(s, x.id); render(); return { closed: true };
     }
+    // a different model in the same thread: Claude Code switches in place (/model); the others start the
+    // same conversation again on the new model (their resume flag plus the model's), in the same place
     case 'model': {
-      const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
-      if (!['opus', 'sonnet', 'haiku', 'fable'].includes(args.model)) throw new Error('Choose Opus, Sonnet, Haiku or Fable.');
-      return synapse.pty.submit(x.pty, `/model ${args.model}`);
+      const { s, x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
+      const model = String(args.model || ''), effort = /^[a-z]{2,12}$/.test(args.effort || '') ? args.effort : '';
+      if (!/^[\w.:@/#+\[\]-]{1,160}$/.test(model)) throw new Error('Choose a model.');
+      if (x.kind === 'claude') {
+        await synapse.pty.submit(x.pty, `/model ${model}`);
+        return { id: args.id };
+      }
+      if (!['codex', 'opencode', 'antigravity'].includes(x.kind)) throw new Error('This agent cannot change model in a thread.');
+      if (statusOf(x) === 'working') throw new Error('It is working. Switch the model when this turn is done (or stop it first).');
+      const resume = x.resume;
+      if (!resume?.transcript && x.kind !== 'opencode') throw new Error('Synapse has not found this conversation yet; send a first message, then switch.');
+      const wt = s.worktree, kind = x.kind, title = x.title, wasFocused = M.focused === s.id;
+      closeSession(s, x.id);
+      await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
+      const made = await newSlot(wt, kind, null, null, { resume, title, model, tune: effort ? { effort } : null, quiet: !wasFocused });
+      const n = made?.sessions[0];
+      if (!n) throw new Error('The session could not start again on that model.');
+      return { id: `desktop-${n.key}`, restarted: true };
     }
     case 'submit': { const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.'); return synapse.pty.submit(x.pty, args.text); }
     // approvals from the GUI: what the terminal shows now, and a few safe keys (a menu choice, Enter, Escape, arrows)
