@@ -645,7 +645,7 @@ function initialize() {
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
   let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
   // the panel's tabs: Details (the session) or Browser (the agent browser, agent-browser.mjs in the app)
-  const PANEL_TABS = ['details', 'files', 'browser'];
+  const PANEL_TABS = ['details', 'files', 'browser', 'notes'];
   let inspectorTab = PANEL_TABS.includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
   let browserSettle = 0; // while the panel eases to its new width, the page waits to be placed
   let panelFull = false, panelDragging = false;
@@ -1358,9 +1358,9 @@ function initialize() {
         let section = projectElements.get(group.key);
         if (!section) {
           section = document.createElement('section'); section.className = 'project-group'; section.dataset.projectKey = group.key;
-          section.innerHTML = `<div class="project-heading"><button class="project-button" type="button"><span class="project-badge" aria-hidden="true"></span><span class="project-name"></span><span class="project-chevron">${icon('chevron-down')}</span><span class="count"></span></button><button class="project-add project-session desktop-only" type="button" aria-label="New session" title="New session">${icon('compose')}</button><button class="project-add project-notes desktop-only" type="button" aria-label="Agent notes" title="Agent notes">${icon('file')}</button><button class="project-add desktop-only" type="button" aria-label="Add worktree" title="New worktree">${icon('branch')}</button></div><div class="project-worktrees"></div>`;
+          section.innerHTML = `<div class="project-heading"><button class="project-button" type="button"><span class="project-badge" aria-hidden="true"></span><span class="project-name"></span><span class="project-chevron">${icon('chevron-down')}</span><span class="count"></span></button><button class="project-add project-session desktop-only" type="button" aria-label="New session" title="New session">${icon('compose')}</button><button class="project-add desktop-only" type="button" aria-label="Add worktree" title="New worktree">${icon('branch')}</button></div><div class="project-worktrees"></div>`;
           section.querySelector('.project-button').dataset.project = group.key;
-          section.querySelector('.project-add:not(.project-session):not(.project-notes)').dataset.createWorktree = group.key;
+          section.querySelector('.project-add:not(.project-session)').dataset.createWorktree = group.key;
           projectElements.set(group.key, section);
         }
         const button = section.querySelector('.project-button');
@@ -1374,8 +1374,7 @@ function initialize() {
         if (home) section.querySelector('.project-session').dataset.newSessionCwd = home.path;
         button.querySelector('.count').textContent = group.agents.length;
         button.title = group.managed ? `${group.name} · Drag to reorder` : group.name;
-        section.querySelector('.project-add:not(.project-session):not(.project-notes)').hidden = !group.managed;
-        section.querySelector('.project-notes').dataset.notesDir = dir; section.querySelector('.project-notes').dataset.notesName = group.name;
+        section.querySelector('.project-add:not(.project-session)').hidden = !group.managed;
         sortHandle(section, button, 'project', group.key, group.managed);
         // a folded project unfolds while the pointer rests on it (CSS); clicking its name pins it open or folded
         const folded = !hits && collapsed.has(group.key);
@@ -2184,7 +2183,7 @@ function initialize() {
     }
     const full = $('panel-full'); if (full && full.dataset.on !== String(panelFull)) { full.dataset.on = String(panelFull); full.innerHTML = icon(panelFull ? 'minimize' : 'maximize'); full.title = full.ariaLabel = panelFull ? 'Back to the side' : 'Full size'; }
     const b = browserOf(agent), live = b?.driving && !b.paused, asking = asksOf(agent).length;
-    const marks = { details: '', files: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
+    const marks = { details: '', files: '', notes: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
     for (const btn of pane.querySelectorAll('[data-inspector-tab]')) {
       const t = btn.dataset.inspectorTab, mark = btn.querySelector('.tab-mark');
       btn.setAttribute('aria-selected', String(t === inspectorTab));
@@ -2402,6 +2401,59 @@ function initialize() {
     openFile(p, t.root);
   });
 
+  // ---- Notes: the project's notes for its agents (notes.mjs). Local is AGENTS.local.md, only on this Mac and out of
+  // git, edited here and saved as you type; every agent in the project reads it when it starts. AGENTS.md is the
+  // project's own file (or CLAUDE.md), shown read-only, only when there is one.
+  let notesShown = '', notesData = null, notesView = 'local', notesTimer = null;
+  async function renderNotes(agent) {
+    const dir = agent.cwd, key = `${dir}|${notesView}`;
+    if (notesData && notesData.dir !== dir) saveNotes(); // another agent's project: what was typed goes to its own
+    if (!dir) { inspectorBody(agent).innerHTML = '<p class="inspector-note">This agent has no folder.</p>'; notesShown = ''; return; }
+    if (notesShown === key) return;
+    notesShown = key;
+    if (notesData?.dir !== dir) {
+      try { notesData = { dir, ...(await api(`/api/notes?${new URLSearchParams({ dir })}`)) }; }
+      catch (e) { notesShown = ''; inspectorBody(agent).innerHTML = `<p class="inspector-note">${escapeHtml(e.message)}</p>`; return; }
+      if (byId.get(selectedId) !== agent || inspectorTab !== 'notes') return;
+    }
+    const n = notesData, shared = n.shared, view = shared ? notesView : 'local';
+    const project = n.root.split(/[\\/]/).filter(Boolean).pop() || n.root;
+    inspectorBody(agent).innerHTML = `<div class="notes-panel">
+      ${shared ? `<div class="segmented-control notes-tabs" role="tablist"><button type="button" data-notes-tab="local" aria-pressed="${view === 'local'}">Local</button><button type="button" data-notes-tab="shared" aria-pressed="${view === 'shared'}">${escapeHtml(shared.name)}</button></div>` : ''}
+      ${view === 'local' ? `<p class="notes-hint">Every agent in <b>${escapeHtml(project)}</b> reads these when it starts. Only on this Mac, kept out of git.</p>
+        <textarea class="field notes-text" id="notes-text" spellcheck="false" placeholder="e.g. Run the tests before you finish. Never touch the deploy folder.">${escapeHtml(n.local.text)}</textarea>
+        <p class="notes-foot"><span id="notes-state">${n.local.exists ? 'Saved' : 'Not written yet'}</span><span>${escapeHtml(shortDir(n.local.path))}</span></p>`
+      : `<p class="notes-hint">The project's own ${escapeHtml(shared.name)}, shared through git. Agents read it by themselves.</p>
+        <div class="notes-shared message-body md">${messageBody(shared.text || '', false, false)}</div>
+        <p class="notes-foot"><button type="button" class="text-button" data-notes-open="${escapeHtml(shared.path)}">Open in editor ${icon('external')}</button></p>`}
+    </div>`;
+  }
+  // what you typed waits here until it is saved, so leaving the tab or the agent mid-word loses nothing
+  let notesPending = null;
+  async function saveNotes() {
+    const p = notesPending; notesPending = null; clearTimeout(notesTimer); notesTimer = null;
+    if (!p) return;
+    const { text, dir } = p;
+    try {
+      const r = await api('/api/notes', { method: 'POST', body: JSON.stringify({ dir, text }) });
+      if (notesData?.dir === dir) { notesData.local = { ...notesData.local, text, exists: r.exists }; }
+      if ($('notes-state')) $('notes-state').textContent = r.exists ? 'Saved' : 'Empty, file removed';
+    } catch (e) { if ($('notes-state')) $('notes-state').textContent = e.message; }
+  }
+  document.addEventListener('input', (event) => {
+    if (event.target.id !== 'notes-text') return;
+    if ($('notes-state')) $('notes-state').textContent = 'Saving…';
+    notesPending = { text: event.target.value, dir: notesData?.dir };
+    clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 600);
+  });
+  document.addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-notes-tab]'), open = event.target.closest('[data-notes-open]');
+    if (open) { fetch('/api/file/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: open.dataset.notesOpen }) }); return; }
+    if (!tab || tab.dataset.notesTab === notesView) return;
+    saveNotes();
+    notesView = tab.dataset.notesTab; notesShown = ''; renderInspector();
+  });
+
   function renderInspector() {
     const agent = byId.get(selectedId); if (!agent) return;
     if (inspectorFile?.agent === selectedId) {
@@ -2412,10 +2464,12 @@ function initialize() {
     inspectorFile = null; fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
     $('inspector').classList.toggle('files-mode', inspectorTab === 'files');
+    if (inspectorTab !== 'notes' && notesShown) { saveNotes(); notesShown = ''; notesData = null; } // left the tab: read it fresh next time
     if (inspectorTab === 'browser') { renderBrowser(agent); return; }
     browserSignature = '';
     if (inspectorTab === 'files') { renderFiles(agent); return; }
     filesSignature = '';
+    if (inspectorTab === 'notes') { renderNotes(agent); return; }
     const peers = relations(agent.id), chat = recentCache.get(agent.id)?.data.chat || [];
     loadChanges(agent);
     const signature = JSON.stringify([agent.id, agent.name, agent.status, agent.lastActivity, roomsSigFor(agent), peers, chat.slice(-3), Math.floor(Date.now() / 60000), changeCache.get(agent.id)?.data, friends?.links?.length, friends?.outgoing?.length, friends?.incoming?.length]);
@@ -2906,32 +2960,6 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const field = $('dialog-content').querySelector('input, select') || $('dialog-content').querySelector('button[aria-pressed="true"], button');
     if (field) field.focus();
   }
-
-  // ---- A project's agent notes (notes.mjs): AGENTS.local.md, edited here, only on this Mac and out of git; every agent
-  // in the project reads it at start. The project's own AGENTS.md (or CLAUDE.md) shows on its own tab, read-only.
-  async function openNotes(dir, name) {
-    let n;
-    try { n = await api(`/api/notes?${new URLSearchParams({ dir })}`); } catch (e) { return toast(e.message); }
-    const shared = n.shared;
-    openModal('Agent notes', `${shared ? `<div class="segmented-control notes-tabs" role="tablist"><button type="button" data-notes-tab="local" aria-pressed="true">${icon('compose')}Local notes</button><button type="button" data-notes-tab="shared" aria-pressed="false">${icon('file')}${escapeHtml(shared.name)}</button></div>` : ''}
-      <div class="notes-pane" data-pane="local"><p class="notes-hint">Only on this Mac and kept out of git. Every agent in ${escapeHtml(name || 'this project')} reads these when it starts.</p>
-      <textarea class="field notes-text" id="notes-text" rows="14" spellcheck="false" placeholder="e.g. Run tests with npm test before you finish. Never touch the deploy folder.">${escapeHtml(n.local.text)}</textarea>
-      <p class="notes-path">${escapeHtml(shortDir(n.local.path))}</p></div>
-      ${shared ? `<div class="notes-pane" data-pane="shared" hidden><p class="notes-hint">The project's own ${escapeHtml(shared.name)}, shared through git. Agents read it by themselves.</p><div class="notes-shared message-body md">${messageBody(shared.text || '', false, false)}</div><p class="notes-path"><button type="button" class="text-button" data-notes-open="${escapeHtml(shared.path)}">Open in editor ${icon('external')}</button></p></div>` : ''}`,
-      'Save', async () => {
-        await api('/api/notes', { method: 'POST', body: JSON.stringify({ dir, text: $('notes-text').value }) });
-        toast($('notes-text').value.trim() ? 'Notes saved. New sessions read them.' : 'Notes removed');
-      });
-    $('notes-text').focus();
-  }
-  $('dialog-content').addEventListener('click', (event) => {
-    const tab = event.target.closest('[data-notes-tab]'), open = event.target.closest('[data-notes-open]');
-    if (open) { fetch('/api/file/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: open.dataset.notesOpen }) }); return; }
-    if (!tab) return;
-    for (const b of $('dialog-content').querySelectorAll('[data-notes-tab]')) b.setAttribute('aria-pressed', String(b === tab));
-    for (const pane of $('dialog-content').querySelectorAll('.notes-pane')) pane.hidden = pane.dataset.pane !== tab.dataset.notesTab;
-    $('dialog-submit').hidden = tab.dataset.notesTab !== 'local';
-  });
 
   // ---- Rooms (rooms.mjs on the server, ~/.synapse/rooms.json): group chats of people and their agents. People add
   // their own Claude and Codex agents; an @mention gets an answer from a read-only copy of that agent.
@@ -4501,7 +4529,6 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('button'); if (!button) return;
     if (button.dataset.createWorktree) return runDesktop('worktree', { key: button.dataset.createWorktree });
-    if (button.dataset.notesDir) return openNotes(button.dataset.notesDir, button.dataset.notesName);
     if (button.dataset.newSessionCwd) return connectAgent(button.dataset.newSessionCwd);
     if (button.dataset.agent) return navigate('session', button.dataset.agent);
     if (button.dataset.view) return navigate(button.dataset.view);

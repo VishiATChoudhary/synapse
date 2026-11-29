@@ -80,7 +80,7 @@ const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), 
   assert.equal(await ui(`getComputedStyle(document.getElementById('rooms-nav')).display`), 'none', 'no Rooms button');
   assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Connected agents')`), false, 'no empty connections section');
   assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Recent messages')`), false, 'no empty messages section');
-  assert.equal(await ui(`[...document.querySelectorAll('[data-inspector-tab]')].map((b) => b.dataset.inspectorTab).join()`), 'details,browser');
+  assert.equal(await ui(`[...document.querySelectorAll('[data-inspector-tab]')].map((b) => b.dataset.inspectorTab).join()`), 'details,browser,notes');
   if (process.env.ROOMS_SHOT) fs.writeFileSync(`${process.env.ROOMS_SHOT}-panel.png`, (await win.webContents.capturePage()).toPNG());
   // Messages: the agents' group chat. Names and pictures as in the sidebar, you on the right, a run from one sender
   // shows the name once, full text (no one-line folds), and no composer: you write to the agent in Conversation.
