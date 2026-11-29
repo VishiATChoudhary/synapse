@@ -29,7 +29,9 @@ The user links agents on the Synapse canvas, or you can link yourself with synap
 - synapse_browser drives a browser inside Synapse that the user watches and is signed in to. When the user means
   "the browser" or a page they opened in Synapse, use it rather than Claude in Chrome or another browser. Use it for web tasks
   (checking a page, a signed-in dashboard, testing a web app); the user allows each new site once. To sign in, use
-  action login: the user's vault fills it after they approve; never ask the user for a password.`;
+  action login: the user's vault fills it after they approve; never ask the user for a password.
+- synapse_image and synapse_video make pictures and short videos with the user's OpenAI or Gemini key. Put the "show"
+  line they return in your reply: the Synapse chat shows the image or plays the video in place.`;
 
 const agentArg = { type: 'string', description: 'Agent name or id (prefix is fine)' };
 const TOOLS = [
@@ -98,7 +100,32 @@ The first time you open a site, the user is asked to allow it: the call waits fo
       submit: { type: 'boolean', description: 'Press Enter after typing' }, key: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down'] }, tab: { type: 'string' },
     }, required: ['action'] },
     run: (me, a) => browser(me, a) },
+  { name: 'synapse_image', description: 'Generate an image from a text prompt (OpenAI gpt-image or Google Gemini, with the user\'s API key in Synapse). Returns the saved file and a "show" line: put it in your reply and the Synapse chat shows the image. If it returns status "working", call again with the job id.',
+    inputSchema: { type: 'object', properties: mediaArgs('image') }, run: (me, a) => media(me, 'image', a) },
+  { name: 'synapse_video', description: 'Generate a short video (4 to 12 seconds) from a text prompt (Google Veo or OpenAI Sora, with the user\'s API key in Synapse). Takes one to five minutes: it returns status "working" and a job id; call again with job to wait. When done, put the "show" line in your reply and the Synapse chat plays it.',
+    inputSchema: { type: 'object', properties: { ...mediaArgs('video'), seconds: { type: 'number', description: 'Length in seconds, 4 to 12 (default 8)' } } }, run: (me, a) => media(me, 'video', a) },
 ];
+function mediaArgs(kind) {
+  return {
+    prompt: { type: 'string', description: `What the ${kind} should show, in detail` },
+    aspect: { type: 'string', enum: ['square', 'landscape', 'portrait'], description: kind === 'video' ? 'Default landscape' : 'Default square' },
+    provider: { type: 'string', enum: kind === 'video' ? ['google', 'openai'] : ['openai', 'google'], description: 'Optional; default: whichever key the user has' },
+    path: { type: 'string', description: 'Optional: where to save it, relative to your project folder (like assets/hero.png). Default: Synapse\'s media folder' },
+    job: { type: 'string', description: 'A job id from an earlier call that returned status "working": waits for that one instead of starting a new one' },
+  };
+}
+// images and video are made by the Synapse app (app/media.mjs), with the keys it keeps; it says where in ~/.synapse/media.json
+async function media(me, action, args) {
+  let at;
+  try { at = JSON.parse(fs.readFileSync(path.join(DATA, 'media.json'), 'utf8')); } catch { throw new Error('The Synapse app is not running. Ask the user to open Synapse.'); }
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${at.port}/act`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${at.token}` }, body: JSON.stringify({ agent: me.id, action, args }), signal: AbortSignal.timeout(90_000) });
+  } catch { throw new Error('Could not reach the Synapse app. Is it open?'); }
+  const body = await res.json().catch(() => ({}));
+  if (body.error) throw new Error(body.error);
+  return body.value;
+}
 
 // The orchestrator's tools (app/orchestrator.mjs): only the agent the user pinned as orchestrator gets them, and the
 // app checks every call is from it. The app answers through a local endpoint named in ~/.synapse/orchestrator.json.
@@ -130,6 +157,19 @@ const ORCH_TOOLS = [
   { name: 'synapse_orch_worktree_close', description: 'Delete a worktree: its sessions close and the folder is removed. With safe deletion on (the default), uncommitted work is committed to its branch first. Get the user\'s yes first.',
     inputSchema: { type: 'object', properties: { ...placeArgs, force: { type: 'boolean', description: 'Only when safe deletion is off and the user agreed to lose uncommitted changes' } }, required: ['worktree'] },
     run: (me, a) => orch(me, 'worktree-close', a) },
+  { name: 'synapse_orch_integrations', description: 'What the user\'s agents are connected to: connectors (MCP servers every agent gets: name, status, which agents), the presets that can be added in one step, Claude plugins (installed ones, plus matches for search), and which API keys are saved (never the keys).',
+    inputSchema: { type: 'object', properties: { search: { type: 'string', description: 'Find plugins whose name or description has this' } } }, run: (me, a) => orch(me, 'integrations', a) },
+  { name: 'synapse_orch_connector_add', description: 'Add an MCP server for all the user\'s agents (Claude Code, Codex, OpenCode). Give what you have: a preset name (linear, notion, github, stripe, ...), a server URL, a command (npx -y some-mcp, claude mcp add ..., codex mcp add ...), or a JSON config with mcpServers. If it needs a sign-in, call synapse_orch_connector_login next. Never put a secret the user did not give you in it.',
+    inputSchema: { type: 'object', properties: { add: { type: 'string', description: 'Preset, URL, command or JSON' } }, required: ['add'] }, run: (me, a) => orch(me, 'connector-add', a) },
+  { name: 'synapse_orch_connector_login', description: 'Open the sign-in window for a connector that needs it (status needs-login or reconnect). The user signs in there; this waits until they do.',
+    inputSchema: { type: 'object', properties: { connector: { type: 'string', description: 'Connector name' } }, required: ['connector'] }, run: (me, a) => orch(me, 'connector-login', a) },
+  { name: 'synapse_orch_connector_remove', description: 'Remove a connector from every agent. Ask the user first.',
+    inputSchema: { type: 'object', properties: { connector: { type: 'string' } }, required: ['connector'] }, run: (me, a) => orch(me, 'connector-remove', a) },
+  { name: 'synapse_orch_plugin', description: 'Claude Code plugins: install, uninstall, enable or disable one (name@marketplace, from synapse_orch_integrations search), or add-marketplace with a GitHub repo (owner/repo) or git URL so its plugins can be installed.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['install', 'uninstall', 'enable', 'disable', 'add-marketplace'] }, plugin: { type: 'string', description: 'name@marketplace, or for add-marketplace the repo' } }, required: ['action', 'plugin'] },
+    run: (me, a) => orch(me, 'plugin', a) },
+  { name: 'synapse_orch_settings', description: 'Open Synapse Settings on a page for the user: keys (API keys: the user pastes keys there, never into the chat), connectors, agents, browser, logins, appearance, general.',
+    inputSchema: { type: 'object', properties: { page: { type: 'string', enum: ['keys', 'connectors', 'agents', 'browser', 'logins', 'appearance', 'general'] } }, required: ['page'] }, run: (me, a) => orch(me, 'settings', a) },
 ];
 async function orch(me, action, args = {}) {
   let at;

@@ -43,8 +43,8 @@ const lines = () => { try { return fs.readFileSync(log, 'utf8').split('\n').filt
   await sleep(10_000); // past the 8 s fallback
   assert.ok(!lines().some((l) => l.startsWith('CHOICE:')), `the prompt went into the menu: ${lines().join(' | ')}`);
   console.log('PASS the first prompt waits while the menu is open');
-  await until(() => ui(`/Update available/.test(document.querySelector('.terminal-transcript')?.textContent || '')`), 'the menu shown in the conversation');
-  console.log('PASS the conversation shows the terminal while it asks something');
+  await until(() => ui(`/needs an answer/.test(document.querySelector('#message-list .empty-state h2')?.textContent || '') && !document.querySelector('.terminal-transcript')`), 'the question noted in the conversation');
+  console.log('PASS while it asks something, the conversation says so (never the raw terminal)');
   // you answer the menu (2, Skip): then the prompt goes to the agent's prompt
   const pty = await win.webContents.executeJavaScript(`(async () => { for (let i = 1; i < 10; i++) if (/codex/.test(await synapse.pty.foreground(String(i)).catch(() => ''))) return String(i); return null; })()`);
   assert.ok(pty, 'the codex terminal');

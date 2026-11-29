@@ -26,10 +26,28 @@ function gitIcon(kind) {
     CLOSED: '<circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><path d="M5 6v8m7-10 5 5m0-5-5 5m2 3v4"/>',
     MERGED: '<circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="4" r="2"/><path d="M5 6v8m0-7c0 5 10 2 10-1"/>',
     trash: '<path d="M3 5h14M8 5V2h4v3M5 5l1 13h8l1-13M8 8v7m4-7v7"/>',
+    clone: '<path d="M10 3v9m-4-4 4 4 4-4M4 14v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2"/>',
+    folder: '<path d="M2.5 5.5a1 1 0 0 1 1-1h4l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/>',
+    plus: '<path d="M10 4v12M4 10h12"/>',
+    library: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/>',
+    list: '<path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/>',
   };
   const icon = el('span', 'git-icon');
   icon.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind] || paths.branch}</svg>`;
   return icon;
+}
+// a project's picture (its GitHub owner's, from the GUI server) over a coloured letter, as in the GUI sidebar
+function projectBadge(dir, name) {
+  let h = 0; for (const c of String(dir || name)) h = (h * 31 + c.charCodeAt(0)) % 360; // the GUI's hueOf, so the colours match
+  const b = el('span', 'proj-badge', String(name || '?').slice(0, 1).toUpperCase());
+  b.style.setProperty('--badge', `oklch(70% 0.13 ${h})`);
+  let origin = ''; try { origin = workspaceFrame.src ? new URL(workspaceFrame.src).origin : ''; } catch {}
+  if (origin && dir) {
+    const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+    img.onload = () => b.classList.add('has-img'); img.onerror = () => img.remove();
+    img.src = `${origin}/api/avatar?${new URLSearchParams({ dir })}`; b.append(img);
+  }
+  return b;
 }
 const prStatuses = new Map();
 function prBadge(pr) {
@@ -401,7 +419,7 @@ async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resu
   try {
     const made = await makeSession(s, {
       kind, title,
-      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
+      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
     });
     if (resume) made.resume = resume;
     if (drawer) { made.drawer = true; made.title = 'terminal'; }
@@ -658,6 +676,40 @@ async function orchAct(action, args) {
       closeSlots(open); await refresh();
       return { removed: w.name, closedSessions: open.length, ...(r?.saved && r.files ? { savedChanges: r.files, onBranch: r.branch } : {}) };
     }
+    case 'integrations': {
+      const [c, plugins, keys] = await Promise.all([synapse.connectors.list(), synapse.plugins.list().catch(() => []), synapse.keys.list().catch(() => [])]);
+      const q = String(args.search || '').trim().toLowerCase();
+      return {
+        connectors: c.connectors.map((x) => ({ name: x.name, label: x.label, status: x.status, agents: Object.keys(x.agents).filter((k) => x.agents[k]), ...(x.url ? { url: x.url } : { command: [x.command, ...(x.args || [])].join(' ') }) })),
+        presets: Object.entries(c.presets).filter(([k]) => k !== 'custom').map(([k, p]) => `${k} (${p.label})`),
+        alsoInAgents: (c.others || []).map((o) => `${o.name} (only in ${o.agent})`),
+        plugins: { installed: plugins.filter((p) => p.installed).map((p) => ({ id: p.id, enabled: p.enabled })), ...(q ? { matches: plugins.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(q)).slice(0, 25).map((p) => ({ id: p.id, installed: p.installed, description: p.description.slice(0, 160) })) } : { available: plugins.length }) },
+        apiKeys: keys.map((k) => ({ provider: k.label, saved: k.saved })),
+      };
+    }
+    case 'connector-add': {
+      const added = await synapse.connectors.paste(String(args.add || ''));
+      return { added: added.map((c) => ({ name: c.name, status: c.status, ...(c.status === 'ready' ? {} : { next: 'call synapse_orch_connector_login' }) })), note: 'New agent sessions get it; running ones when they restart.' };
+    }
+    case 'connector-login': {
+      const c = (await synapse.connectors.list()).connectors.find((x) => x.name === args.connector || x.id === args.connector);
+      if (!c) throw new Error(`No connector called ${args.connector}.`);
+      const r = await synapse.connectors.login(c.id);
+      return { connected: r.label, account: r.account || null };
+    }
+    case 'connector-remove': {
+      const c = (await synapse.connectors.list()).connectors.find((x) => x.name === args.connector || x.id === args.connector);
+      if (!c) throw new Error(`No connector called ${args.connector}.`);
+      await synapse.connectors.remove(c.id);
+      return { removed: c.name };
+    }
+    case 'plugin': {
+      const action = String(args.action || ''), id = String(args.plugin || '').trim();
+      if (action === 'add-marketplace') { const all = await synapse.plugins.market(id); return { added: id, plugins: all.length }; }
+      const p = await synapse.plugins.action(action, id);
+      return { plugin: id, installed: !!p?.installed, enabled: !!p?.enabled, note: 'New Claude sessions have it.' };
+    }
+    case 'settings': { openSettings(String(args.page || 'general')); return { opened: args.page }; }
     default: throw new Error(`Unknown orchestrator action "${action}".`);
   }
 }
@@ -1467,7 +1519,9 @@ function modal(title, build) {
   m.querySelector('.modal-card').dataset.kind = title;
   body.replaceChildren();
   body.onkeydown = null;
-  build(body, () => { m.hidden = true; if (workspaceOpen) workspaceFrame.focus(); else top(focusedSlot())?.term.focus(); });
+  const close = () => { m.hidden = true; if (workspaceOpen) workspaceFrame.focus(); else top(focusedSlot())?.term.focus(); };
+  $('#modal-x').onclick = close;
+  build(body, close);
   m.hidden = false;
   const inp = body.querySelector('input, textarea'); if (inp) inp.focus();
 }
@@ -1676,11 +1730,52 @@ function promptWorktree(project) {
   modal('open branch or worktree', (body, close) => {
     const seg = el('div', 'seg'), inp = el('input'), list = el('div', 'lib branch-list');
     const hint = el('div', 'hint'), row = el('div', 'row');
-    const fetch = el('button', 'btn', 'fetch remotes'), go = el('button', 'btn sig', 'create branch');
+    const fetch = el('button', 'btn', 'Fetch remotes'), go = el('button', 'btn sig', 'Create branch');
     // where a new branch starts: any remote branch (the remote's default one first picked), a local branch, or HEAD
-    const from = el('label', 'branch-from'), fromSel = el('select');
-    fromSel.setAttribute('aria-label', 'Create the branch from');
-    from.append(el('span', '', 'from'), fromSel);
+    // the native select keeps the value (and the tests' hook); people use the searchable picker drawn over it
+    const from = el('div', 'branch-from'), fromSel = el('select'), fromBtn = el('button', 'from-pick'), fromPop = el('div', 'from-pop');
+    const fromFind = el('input', 'from-find'), fromList = el('div', 'from-list');
+    fromSel.setAttribute('aria-label', 'Create the branch from'); fromSel.hidden = true; fromSel.tabIndex = -1;
+    fromBtn.type = 'button'; fromBtn.setAttribute('aria-haspopup', 'listbox'); fromBtn.setAttribute('aria-expanded', 'false');
+    fromFind.type = 'search'; fromFind.placeholder = 'Search branches'; fromFind.setAttribute('aria-label', 'Search branches to start from');
+    fromList.setAttribute('role', 'listbox'); fromPop.hidden = true; fromPop.append(fromFind, fromList);
+    from.append(el('span', 'from-k', 'From'), fromBtn, fromSel, fromPop);
+    let fromItems = [], fromAt = 0;
+    const kindOf = (v) => (!v ? 'HEAD' : [...fromSel.querySelectorAll('optgroup')].find((g) => [...g.children].some((o) => o.value === v))?.label || 'local');
+    const chevron = () => { const c = el('span', 'from-chev'); c.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>'; return c; };
+    const showFrom = () => { const v = fromSel.value; fromBtn.replaceChildren(gitIcon(kindOf(v) === 'remote' ? 'remote' : 'branch'), el('span', 'k', v || 'current HEAD'), el('span', 'c', kindOf(v) === 'HEAD' ? '' : kindOf(v)), chevron()); };
+    const drawFrom = () => {
+      const q = fromFind.value.trim().toLowerCase();
+      fromItems = [...fromSel.options].filter((o) => !q || o.textContent.toLowerCase().includes(q)).map((o) => ({ value: o.value, label: o.textContent, group: o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
+      fromAt = Math.max(0, Math.min(fromAt, fromItems.length - 1));
+      fromList.replaceChildren();
+      let last = null;
+      fromItems.forEach((it, i) => {
+        if (it.group !== last) { last = it.group; if (it.group) fromList.append(el('div', 'from-group', it.group === 'remote' ? 'Remote' : 'Local')); else fromList.append(el('div', 'from-rule')); }
+        const b = el('button', 'from-item' + (i === fromAt ? ' sel' : '') + (it.value === fromSel.value ? ' on' : ''));
+        b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(it.value === fromSel.value));
+        b.append(gitIcon(it.group === 'remote' ? 'remote' : 'branch'), el('span', 'k', it.label));
+        if (it.value === fromSel.value) { const t = el('span', 'tick'); t.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>'; b.append(t); }
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => chooseFrom(it.value);
+        fromList.append(b);
+      });
+      if (!fromItems.length) fromList.append(el('div', 'from-empty', 'No branch matches.'));
+    };
+    const openFrom = (open) => {
+      fromPop.hidden = !open; fromBtn.setAttribute('aria-expanded', String(open)); from.classList.toggle('open', open);
+      if (open) { fromFind.value = ''; fromAt = Math.max(0, [...fromSel.options].findIndex((o) => o.value === fromSel.value)); drawFrom(); fromFind.focus(); fromList.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+    };
+    const chooseFrom = (v) => { fromSel.value = v; fromSel.dispatchEvent(new Event('change')); openFrom(false); };
+    fromBtn.onclick = () => openFrom(fromPop.hidden);
+    fromFind.oninput = () => { fromAt = 0; drawFrom(); };
+    fromFind.onkeydown = (e) => {
+      e.stopPropagation();
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && fromItems.length) { e.preventDefault(); fromAt = (fromAt + (e.key === 'ArrowDown' ? 1 : fromItems.length - 1)) % fromItems.length; drawFrom(); fromList.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+      if (e.key === 'Enter') { e.preventDefault(); if (fromItems[fromAt]) chooseFrom(fromItems[fromAt].value); }
+      if (e.key === 'Escape') { e.preventDefault(); openFrom(false); inp.focus(); }
+    };
+    fromFind.onblur = () => setTimeout(() => { if (!from.contains(document.activeElement)) openFrom(false); }, 0);
     let base = null;
     inp.setAttribute('aria-label', 'Search branches and worktrees');
     let mode = 'existing', choices = [], matches = [], sel = 0, busy = false, generation = 0;
@@ -1726,15 +1821,16 @@ function promptWorktree(project) {
         for (const n of names) { const o = document.createElement('option'); o.value = n; o.textContent = n; g.appendChild(o); }
         return g;
       };
-      const uniq = (xs) => [...new Set(xs)].sort((a, b) => a.localeCompare(b));
+      const uniq = (xs) => [...new Set(xs)].sort((a, b) => (b === base) - (a === base) || a.localeCompare(b)); // the remote's default branch first
       const remote = uniq(choices.filter(w => w.kind === 'remote').map(w => w.name));
       const local = uniq(choices.filter(w => w.kind === 'local' || (w.kind === 'worktree' && w.branch)).map(w => w.kind === 'local' ? w.name : w.branch));
       const head = document.createElement('option'); head.value = ''; head.textContent = 'current HEAD';
       fromSel.replaceChildren(...[group('remote', remote), group('local', local), head].filter(Boolean));
       fromSel.value = [...fromSel.options].some(o => o.value === keep) ? keep : '';
+      showFrom();
       if (mode === 'new') hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
     };
-    fromSel.onchange = () => { if (mode === 'new') { hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`; hint.classList.remove('err'); } inp.focus(); };
+    fromSel.onchange = () => { showFrom(); if (mode === 'new') { hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`; hint.classList.remove('err'); } inp.focus(); };
     const load = async () => {
       const request = ++generation;
       try {
@@ -1742,7 +1838,7 @@ function promptWorktree(project) {
         if (!alive() || request !== generation) return;
         if (base === null) base = start || '';
         choices = loaded; draw(); fillFrom();
-        if (mode === 'existing') { hint.textContent = '↑↓ Enter to open · fetch remotes to update remote branches'; hint.classList.remove('err'); }
+        if (mode === 'existing') { hint.textContent = '↑↓ and Enter to open. Fetch remotes to see new remote branches.'; hint.classList.remove('err'); }
         const result = await synapse.worktree.prs(project.path, loaded);
         if (!alive() || request !== generation) return;
         choices.forEach((w, i) => { w.pr = result.statuses[i]; if (w.path) prStatuses.set(w.path, w.pr); });
@@ -1752,16 +1848,16 @@ function promptWorktree(project) {
     };
     const set = (value) => {
       if (busy) return;
-      mode = value; inp.value = ''; sel = 0;
+      mode = value; inp.value = ''; sel = 0; openFrom(false);
       for (const b of seg.children) b.classList.toggle('on', b.dataset.mode === mode);
       list.hidden = mode !== 'existing'; from.hidden = go.hidden = mode !== 'new';
       inp.placeholder = mode === 'existing' ? 'Search local, remote, and worktrees…' : 'New branch name';
       inp.setAttribute('aria-label', mode === 'existing' ? 'Search branches and worktrees' : 'New branch name');
-      hint.textContent = mode === 'existing' ? '↑↓ Enter to open · fetch remotes to update remote branches' : `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
+      hint.textContent = mode === 'existing' ? '↑↓ and Enter to open. Fetch remotes to see new remote branches.' : `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
       hint.classList.remove('err'); draw(); inp.focus();
     };
-    for (const [value, label] of [['existing', 'existing'], ['new', 'new branch']]) {
-      const b = el('button', '', label); b.dataset.mode = value; b.onclick = () => set(value); seg.appendChild(b);
+    for (const [value, label] of [['existing', 'Existing'], ['new', 'New branch']]) {
+      const b = el('button', '', label); b.dataset.mode = value; b.prepend(gitIcon(value === 'new' ? 'plus' : 'list')); b.onclick = () => set(value); seg.appendChild(b);
     }
     fetch.onclick = async () => {
       if (busy) return;
@@ -1800,10 +1896,10 @@ function promptFork(s = focusedSlot(), t = top(s)) {
 }
 // Add a workspace by cloning, opening a folder, creating a repo, or choosing from the library.
 const WS_MODES = {
-  clone: { label: 'clone', hint: 'git clone into ~/.synapse/workspaces/<repo>', placeholder: 'https://github.com/owner/repo  or  git@github.com:owner/repo.git' },
-  open: { label: 'open folder', hint: 'a repo, a worktree or any folder. Enter adds a typed path.', placeholder: '~/code/repo' },
-  new: { label: 'new', hint: 'git init ~/.synapse/workspaces/<name> with an empty first commit', placeholder: 'name' },
-  library: { label: 'library', hint: '~/.synapse/workspaces · ● already in the sidebar · ↑↓ enter', placeholder: 'Search library by name or path…' },
+  clone: { label: 'Clone', hint: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.', placeholder: 'https://github.com/owner/repo' },
+  open: { label: 'Open folder', hint: 'Any repo, worktree or folder on this Mac. Enter adds a typed path.', placeholder: '~/code/repo' },
+  new: { label: 'New', hint: 'Makes ~/.synapse/workspaces/<name> as a new git repo.', placeholder: 'my-project' },
+  library: { label: 'Library', hint: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.', placeholder: 'Search by name or path' },
 };
 let onCloneLine = null;
 synapse.project.onCloneProgress((line) => onCloneLine?.(line));
@@ -1819,7 +1915,7 @@ async function promptProject(mode) {
     const inp = el('input');
     const hint = el('div', 'hint');
     const row = el('div', 'row');
-    const browse = el('button', 'btn', 'choose folder…');
+    const browse = el('button', 'btn', 'Choose folder…');
     const go = el('button', 'btn sig');
     let busy = false, sel = 0, matches = lib;
     const done = async (dir) => {
@@ -1848,7 +1944,8 @@ async function promptProject(mode) {
       matches.forEach((w, i) => {
         const o = el('div', 'opt' + (i === sel ? ' sel' : ''));
         const shown = home && w.path.startsWith(home) ? `~${w.path.slice(home.length)}` : w.path;
-        o.append(el('span', 'n', w.added ? '●' : ''), el('span', 'k', w.label || w.name), el('span', 'c', shown));
+        o.append(projectBadge(w.path, w.label || w.name), el('span', 'k', w.label || w.name), el('span', 'c', shown));
+        if (w.added) o.append(el('span', 'tag', 'In sidebar'));
         o.title = w.added ? 'already in the sidebar: click to go there' : w.path;
         o.onclick = () => pick(w);
         list.appendChild(o);
@@ -1863,13 +1960,13 @@ async function promptProject(mode) {
       inp.type = isLib ? 'search' : 'text';
       inp.setAttribute('aria-label', isLib ? 'Search library' : WS_MODES[m].label);
       inp.value = ''; inp.placeholder = WS_MODES[m].placeholder; hint.textContent = WS_MODES[m].hint; hint.classList.remove('err');
-      go.textContent = { clone: 'clone', open: 'add', new: 'create' }[m] || '';
+      go.textContent = { clone: 'Clone', open: 'Add', new: 'Create' }[m] || '';
       browse.hidden = m !== 'open';
       if (isLib) { sel = 0; renderLib(); }
       inp.focus();
     };
     for (const m of Object.keys(WS_MODES)) {
-      const b = el('button', '', WS_MODES[m].label); b.dataset.m = m;
+      const b = el('button', '', WS_MODES[m].label); b.dataset.m = m; b.prepend(gitIcon({ clone: 'clone', open: 'folder', new: 'plus', library: 'library' }[m]));
       b.onclick = () => !busy && set(m);
       seg.appendChild(b);
     }
@@ -2229,7 +2326,7 @@ function canvasMenu({ hit, agent, group, x, y, hiddenCount }, r = $('#canvas-fra
 // Every change saves to ~/.synapse/app.json as it is made.
 const SETTINGS_PANES = [ // key, label, glyph, the sidebar group it sits under (like T3 Code's settings)
   ['general', 'General', '◐', ''], ['appearance', 'Appearance', '◑', ''], ['notifications', 'Notifications', '◔', ''], ['shortcuts', 'Shortcuts', '⌘', ''],
-  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
+  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
   ['workspaces', 'Workspaces', '▤', 'Code'], ['cleanup', 'Cleanup', '♻', 'Code'],
   ['people', 'People & agent talk', '◎', 'People'], ['phone', 'Phone', '◫', 'People'],
 ];
@@ -2241,6 +2338,7 @@ const SET_ICONS = {
   workspaces: '<path d="M3 7V5a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
   cleanup: '<path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 12.5a1.5 1.5 0 0 0 1.5 1.4h7a1.5 1.5 0 0 0 1.5-1.4L18 7"/><path d="M10 11v6M14 11v6"/>',
   connectors: '<path d="M9 2.5v4.5M15 2.5v4.5M6 7h12v3.5a6 6 0 0 1-12 0z"/><path d="M12 16.5v5"/>',
+  plugins: '<path d="M10 3.5h4v3a2 2 0 1 0 4 0v-.5h2.5v14H17v-.5a2 2 0 1 0-4 0v.5H3.5V7H7v.5a2 2 0 1 0 4 0z"/>',
   browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.6 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.6-3.5-8.5s1-5.9 3.5-8.5"/>',
   keys: '<rect x="3.5" y="10" width="17" height="10.5" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><circle cx="12" cy="15.2" r="1.3"/>',
   logins: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2"/>',
@@ -2271,7 +2369,7 @@ async function openSettings(start) {
     const card = (...children) => { const c = el('div', 'set-card'); c.append(...children); return c; };
     const group = (title, ...children) => { const g = el('section', 'set-group'); if (title) g.append(el('h3', 'set-group-title', title)); g.append(...children); return g; };
     const panes = {};
-    const pane = (key, intro, ...groups) => { const p = el('div', 'set-pane'); p.dataset.pane = key; if (intro) p.append(el('p', 'set-intro', intro)); p.append(...groups); panes[key] = p; };
+    const pane = (key, intro, ...groups) => { const p = el('div', 'set-pane'); p.dataset.pane = key; p.dataset.title = SETTINGS_PANES.find(([k]) => k === key)?.[1] || ''; if (intro) p.append(el('p', 'set-intro', intro)); p.append(...groups); panes[key] = p; };
 
     // ---- General
     const updVal = el('span', 'set-desc'), updBtn = button('Check now', null);
@@ -2525,7 +2623,7 @@ async function openSettings(start) {
       if (focus) keyList.querySelector(`[data-key="${focus}"] .key-chip`)?.focus();
     };
     drawKeys();
-    pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with.',
+    pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with. An OpenAI or Gemini key also lets every agent make images and video.',
       group('Providers', card(keyList, el('p', 'login-note', 'Claude Code asks once whether to use the key. Codex bills the key instead of your ChatGPT plan. Turn an agent off here to keep its subscription.'))));
 
     // ---- Connectors: MCP servers set up once for every agent (connectors.mjs). One connector is one account, so two
@@ -2536,6 +2634,7 @@ async function openSettings(start) {
     const STATUS = { ready: 'Connected', 'needs-login': 'Not signed in yet', reconnect: 'Signed out: connect again', 'needs-key': 'Needs its API key', off: 'Off' };
     const drawConnectors = async () => {
       try { connData = await synapse.connectors.list(); } catch (e) { connList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
+      paintTiles();
       paintPresetChoice();
       if (!connData.connectors.length) connList.replaceChildren(el('p', 'login-empty', 'No connectors yet. Add one above: every agent gets it.'));
       else connList.replaceChildren(...connData.connectors.map((c) => {
@@ -2574,6 +2673,39 @@ async function openSettings(start) {
       try { const r = await synapse.connectors.login(c.id); toast(`Connected ${r.label}${r.account ? ` as ${r.account}` : ''}. New agent sessions have it.`); }
       catch (e) { toast(e.message, true); }
       finally { btn.disabled = false; btn.textContent = was; drawConnectors(); }
+    }
+    // the quick way: paste what a README says (a URL, npx …, claude mcp add …, a JSON block), or one click on a service
+    const quick = el('form', 'conn-quick'); quick.autocomplete = 'off';
+    const quickIn = el('textarea', 'set-input mono conn-paste'); quickIn.rows = 1; quickIn.spellcheck = false;
+    quickIn.placeholder = 'Paste a server URL, an npx command, “claude mcp add …”, or a JSON config';
+    const quickBtn = el('button', 'set-btn primary', 'Add'); quickBtn.type = 'submit';
+    quick.append(quickIn, quickBtn);
+    quickIn.oninput = () => { quickIn.style.height = 'auto'; quickIn.style.height = `${Math.min(220, quickIn.scrollHeight)}px`; };
+    quickIn.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !quickIn.value.trim().startsWith('{')) { e.preventDefault(); quick.requestSubmit(); } };
+    async function quickAdd(text, btn = quickBtn) {
+      btn.disabled = true;
+      try {
+        const added = await synapse.connectors.paste(text);
+        quickIn.value = ''; quickIn.oninput();
+        await drawConnectors();
+        const login = added.find((c) => c.auth === 'oauth' && c.status !== 'ready');
+        if (login) { const b = connList.querySelector(`[data-connector="${login.name}"] [data-act="connect"]`); if (b) connectorLogin(login, b); }
+        else toast(`Added ${added.map((c) => c.name).join(', ')}. New agent sessions have ${added.length > 1 ? 'them' : 'it'}.`);
+      } catch (err) { toast(err.message, true); }
+      finally { btn.disabled = false; }
+    }
+    quick.onsubmit = (e) => { e.preventDefault(); if (quickIn.value.trim()) quickAdd(quickIn.value.trim()); };
+    const tiles = el('div', 'conn-tiles');
+    function paintTiles() {
+      const have = new Set(connData.connectors.map((c) => c.preset));
+      tiles.replaceChildren(...Object.entries(connData.presets).filter(([k]) => k !== 'custom').map(([k, p]) => {
+        const t = el('button', `conn-tile${have.has(k) ? ' added' : ''}`); t.type = 'button'; t.dataset.preset = k;
+        t.append(el('span', 'login-badge', p.label[0]), el('span', 'conn-tile-name', p.label), el('span', 'conn-tile-act', have.has(k) ? 'Added' : p.auth === 'bearer' || p.client ? 'Set up' : 'Connect'));
+        t.title = have.has(k) ? `${p.label} is added. Add it again for a second account.` : p.note || `Add ${p.label} for every agent`;
+        // a service that needs a key or its own OAuth client goes through the full form
+        t.onclick = () => (p.auth === 'bearer' || p.client ? (advanced.open = true, svcIn.value = k, svcIn.onchange(), nameIn.focus()) : quickAdd(k, t));
+        return t;
+      }));
     }
     const connForm = el('form', 'login-form conn-form'); connForm.autocomplete = 'off';
     const [svcBox, svcIn] = (() => { const w = el('label', 'login-field'); const i = el('select', 'set-input'); w.append(el('span', 'login-label', 'Service'), i); return [w, i]; })();
@@ -2636,7 +2768,7 @@ async function openSettings(start) {
       if (!plugAll) { try { plugAll = await synapse.plugins.list(); } catch (e) { plugList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; } }
       const q = plugSearch.value.trim().toLowerCase();
       const shown = plugAll.filter((p) => !q || `${p.name} ${p.market} ${p.description}`.toLowerCase().includes(q)).slice(0, q ? 200 : 80);
-      if (!shown.length) { plugList.replaceChildren(el('p', 'login-empty', plugAll.length ? 'No plugin matches.' : 'No marketplaces yet. Add one with: claude plugin marketplace add <repo>')); return; }
+      if (!shown.length) { plugList.replaceChildren(el('p', 'login-empty', plugAll.length ? 'No plugin matches.' : 'No marketplaces yet. Add one above (like anthropics/claude-code).')); return; }
       plugList.replaceChildren(...shown.map((p) => {
         const r = el('div', 'login-row'); r.dataset.plugin = p.id;
         const text = el('div', 'login-text'); text.append(el('div', 'login-site', `${p.name}  ·  ${p.market}${p.version ? `  ·  ${p.version}` : ''}`), el('div', 'login-user', p.description || ''));
@@ -2650,12 +2782,26 @@ async function openSettings(start) {
     plugSearch.oninput = () => drawPlugins();
     drawPlugins();
     // connectors and Claude's plugins on one page: both add tools to your agents
-    const plugIntro = el('p', 'set-desc set-pad', 'Skills, commands, hooks and MCP servers from Claude Code’s marketplaces. They reach every Claude session started after.');
-    pane('connectors', 'MCP servers for all your agents at once: Claude Code, Codex and OpenCode. Agents that are running pick up changes when they start again.',
-      group('Add a connector', card(connForm, connNote)),
+    const advanced = el('details', 'conn-advanced');
+    advanced.append(el('summary', '', 'Advanced: fill in the details yourself'), connForm, connNote);
+    pane('connectors', 'MCP servers for all your agents at once: Claude Code, Codex and OpenCode. Agents that are running pick up changes when they start again. You can also ask the Brain: “connect Linear”.',
+      group('Add a connector', card(quick, tiles, advanced)),
       group('Your connectors', connList),
-      group('Also set up in your agents', connOthers),
-      group('Claude plugins', plugIntro, plugSearch, plugList));
+      group('Also set up in your agents', connOthers));
+    // plugin marketplaces: a GitHub repo or git URL, through Claude's own CLI
+    const market = el('form', 'conn-quick'); market.autocomplete = 'off';
+    const marketIn = el('input', 'set-input mono conn-paste'); marketIn.placeholder = 'Add a marketplace: owner/repo or a git URL'; marketIn.spellcheck = false;
+    const marketBtn = el('button', 'set-btn', 'Add'); marketBtn.type = 'submit';
+    market.append(marketIn, marketBtn);
+    market.onsubmit = async (e) => {
+      e.preventDefault(); if (!marketIn.value.trim()) return;
+      marketBtn.disabled = true;
+      try { await synapse.plugins.market(marketIn.value.trim()); toast(`Added ${marketIn.value.trim()}. Its plugins are listed below.`); marketIn.value = ''; plugAll = null; drawPlugins(); }
+      catch (err) { toast(err.message, true); } finally { marketBtn.disabled = false; }
+    };
+    pane('plugins', 'Skills, commands, hooks and MCP servers from Claude Code’s marketplaces. They reach every Claude session started after.',
+      group('Marketplaces', card(market)),
+      group('Plugins', plugSearch, plugList));
 
     // ---- Appearance, shortcuts, phone, people: drawn by their own helpers
     const looks = el('div', 'looks'); drawLooks(looks);
@@ -2707,14 +2853,15 @@ async function openSettings(start) {
     const links = new Map();
     let navGroup = '';
     for (const [key, label, , groupName] of SETTINGS_PANES) {
-      if (groupName && groupName !== navGroup) nav.append(el('div', 'set-nav-group', groupName));
+      // People sits last, pinned to the bottom of the sidebar
+      if (groupName && groupName !== navGroup) { const g = el('div', `set-nav-group${groupName === 'People' ? ' pinned' : ''}`, groupName); nav.append(g); }
       navGroup = groupName || navGroup;
       const b = el('button', 'set-link'); b.type = 'button'; b.dataset.settingsPane = key;
       b.append(setIcon(key), el('span', '', label));
       b.onclick = () => { search.value = ''; show(key); };
       nav.append(b); links.set(key, b);
     }
-    nav.append(el('div', 'set-nav-foot', '~/.synapse/app.json'));
+
     let current = SETTINGS_PANES.some(([k]) => k === start) ? start : localStorage.getItem('synapse-settings-pane') || 'general';
     if (!panes[current]) current = 'general';
     function show(key) {
@@ -4450,10 +4597,27 @@ async function desktopAction(action, args) {
       if (branch.some((id) => statusOf(sess(s, id)) === 'working')) return { closed: false };
       closeSession(s, x.id); render(); return { closed: true };
     }
+    // a different model in the same thread: Claude Code switches in place (/model); the others start the
+    // same conversation again on the new model (their resume flag plus the model's), in the same place
     case 'model': {
-      const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
-      if (!['opus', 'sonnet', 'haiku', 'fable'].includes(args.model)) throw new Error('Choose Opus, Sonnet, Haiku or Fable.');
-      return synapse.pty.submit(x.pty, `/model ${args.model}`);
+      const { s, x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
+      const model = String(args.model || ''), effort = /^[a-z]{2,12}$/.test(args.effort || '') ? args.effort : '';
+      if (!/^[\w.:@/#+\[\]-]{1,160}$/.test(model)) throw new Error('Choose a model.');
+      if (x.kind === 'claude') {
+        await synapse.pty.submit(x.pty, `/model ${model}`);
+        return { id: args.id };
+      }
+      if (!['codex', 'opencode', 'antigravity'].includes(x.kind)) throw new Error('This agent cannot change model in a thread.');
+      if (statusOf(x) === 'working') throw new Error('It is working. Switch the model when this turn is done (or stop it first).');
+      const resume = x.resume;
+      if (!resume?.transcript && x.kind !== 'opencode') throw new Error('Synapse has not found this conversation yet; send a first message, then switch.');
+      const wt = s.worktree, kind = x.kind, title = x.title, wasFocused = M.focused === s.id;
+      closeSession(s, x.id);
+      await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
+      const made = await newSlot(wt, kind, null, null, { resume, title, model, tune: effort ? { effort } : null, quiet: !wasFocused });
+      const n = made?.sessions[0];
+      if (!n) throw new Error('The session could not start again on that model.');
+      return { id: `desktop-${n.key}`, restarted: true };
     }
     case 'submit': { const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.'); return synapse.pty.submit(x.pty, args.text); }
     // approvals from the GUI: what the terminal shows now, and a few safe keys (a menu choice, Enter, Escape, arrows)

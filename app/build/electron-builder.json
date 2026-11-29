@@ -34,7 +34,7 @@
     "app/main.mjs",
     "app/preload.cjs",
     "app/agent-browser.mjs",
-    "app/orchestrator.mjs",
+    "app/orchestrator.mjs", "app/media.mjs",
     "app/vault.mjs",
     "app/logins.mjs",
     "app/browser-preload.cjs",

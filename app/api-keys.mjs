@@ -116,7 +116,10 @@ export function createApiKeys({ file, safeStorage, fetch: get = globalThis.fetch
     return { env, from };
   }
 
-  return { list, set, remove, use, recheck, envFor };
+  // the key itself, for the app's own calls (media.mjs: images and video); '' when none is saved
+  function secret(id) { const k = read()[id]; return k ? open(k) : ''; }
+
+  return { list, set, remove, use, recheck, envFor, secret };
 }
 
 // The start command and env for a session, with its keys: env vars for all, and Codex and OpenCode need a flag

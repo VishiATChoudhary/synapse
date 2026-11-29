@@ -520,9 +520,18 @@ async function files(req, res, p, q) {
   if (p !== '/api/file/open' && !st.isFile() && !st.isDirectory()) return json(res, 415, { error: 'not a regular file' });
   if (p === '/api/file/raw') {
     if (!st.isFile()) return json(res, 415, { error: 'not a file' });
+    // a video asks for parts of the file as it plays and seeks
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (range && st.size && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2])), end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+      if (start > end || start >= st.size) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
+      res.writeHead(206, { 'content-type': MIME[extOf(file)] || 'application/octet-stream', 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}`, 'accept-ranges': 'bytes',
+        'cache-control': 'no-store', 'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' });
+      return pipeline(fs.createReadStream(file, { start, end }), res, () => {});
+    }
     // sandboxed so an svg can never run script on the canvas origin (Chrome won't render a sandboxed pdf)
     res.writeHead(200, { 'content-type': MIME[extOf(file)] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-store',
-      ...(extOf(file) === 'pdf' ? {} : { 'content-security-policy': 'sandbox' }), 'x-content-type-options': 'nosniff' });
+      ...(extOf(file) === 'pdf' ? {} : { 'content-security-policy': 'sandbox' }), 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes' });
     return pipeline(fs.createReadStream(file), res, () => {});
   }
   if (p === '/api/file') {

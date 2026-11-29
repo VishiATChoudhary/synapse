@@ -300,3 +300,187 @@ body.gui-mode .modal { background: var(--color-scrim, rgba(0, 0, 0, .35)); backd
 .key-chip.on { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
 .key-row:not(.saved):not(.replacing) .key-form { display: none; }
 .key-row.replacing .key-get { display: none; }
+
+/* ---------- Settings as a page (2026-11): it fills the window like T3 Code's, instead of floating over the app.
+   One calm column; each section is one card of rows split by hairlines, not a stack of pills. */
+.modal:has(> .modal-card[data-kind="settings"]) { place-items: stretch; background: var(--color-paper); backdrop-filter: none; animation: none; }
+.modal-card[data-kind="settings"] { width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; animation: set-page .22s cubic-bezier(.22, 1, .36, 1); }
+@keyframes set-page { from { opacity: 0; transform: translateY(6px); } }
+.settings { grid-template-columns: 260px 1fr; }
+.set-nav { padding: 52px 12px 14px; -webkit-app-region: drag; }
+.set-nav > * { -webkit-app-region: no-drag; }
+body.full-screen .set-nav { padding-top: 18px; }
+.set-head { height: 52px; padding: 0 16px 0 32px; border-bottom: 0; -webkit-app-region: drag; }
+.set-head > * { -webkit-app-region: no-drag; }
+.set-crumb, .set-crumb-sep { display: none; }
+.set-head-title { font: 600 15px/1 var(--font-body); }
+.set-close { background: none; }
+.set-close:hover { background: var(--color-hover); }
+.set-scroll { padding: 0 32px 64px; }
+.set-pane { max-width: 720px; }
+.set-intro { margin: 4px 2px 0; font-size: 13px; line-height: 1.55; color: var(--color-muted); }
+.set-group { margin-top: 32px; }
+.set-group-title { margin: 0 2px 10px; font: 600 13px var(--font-body); color: var(--color-ink); }
+/* a section: one card, rows split by hairlines */
+.set-group > :not(.set-group-title, .set-pad, .set-input) { background: var(--color-panel); border: 1px solid var(--color-border); border-radius: 12px; }
+.set-group > .set-row + .set-row, .set-group > .set-row + .set-seg { margin-top: -1px; }
+.set-group > .set-row { border-radius: 0; }
+.set-group > .set-group-title + .set-row, .set-group > .set-pad + .set-row { border-top-left-radius: 12px; border-top-right-radius: 12px; }
+.set-group > .set-row:not(:has(+ .set-row)) { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+.set-group > .set-row:has(+ .set-row) { border-radius: 0; }
+.set-group > .set-group-title + .set-row:has(+ .set-row) { border-radius: 12px 12px 0 0; }
+.set-group > .set-row + .set-row { border-top-color: color-mix(in srgb, var(--color-border) 55%, transparent); }
+.set-group > .set-row:hover { background: var(--color-panel); }
+.set-row { min-height: 56px; padding: 12px 14px 12px 16px; }
+.set-title { font-size: 13.5px; }
+.set-desc { font-size: 12.5px; line-height: 1.5; }
+.set-btn, [data-kind="settings"] .btn { padding: 6px 13px; border-radius: 8px; background: var(--color-paper); border: 1px solid var(--color-border-strong); }
+.set-btn:hover, [data-kind="settings"] .btn:hover { background: var(--color-hover); }
+.set-btn.primary { border-color: transparent; }
+.login-badge { border-radius: 8px; }
+/* Connectors: paste anything, or a tile per service */
+.conn-quick { display: flex; gap: 8px; align-items: flex-start; padding: 14px; }
+.modal .conn-quick .conn-paste { flex: 1; min-height: 36px; resize: none; padding: 8px 12px; line-height: 1.45; border-radius: 8px; }
+.conn-quick .set-btn { height: 36px; padding: 0 18px; }
+.conn-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; padding: 0 14px 14px; }
+.conn-tile { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; padding: 9px 10px; text-align: left; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-paper); cursor: pointer; transition: border-color var(--dur-micro), background var(--dur-micro); }
+.conn-tile:hover { border-color: var(--color-border-strong); background: var(--color-hover); }
+.conn-tile:disabled { opacity: .6; cursor: progress; }
+.conn-tile .login-badge { grid-row: 1 / 3; }
+.conn-tile-name { font: 500 13px var(--font-body); color: var(--color-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-tile-act { font-size: 11.5px; color: var(--color-muted); }
+.conn-tile.added .conn-tile-act { color: var(--color-success, #3fb950); }
+.conn-advanced { border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent); }
+.conn-advanced > summary { padding: 11px 16px; font-size: 12.5px; color: var(--color-muted); cursor: pointer; list-style: none; }
+.conn-advanced > summary::before { content: '›'; display: inline-block; width: 14px; transition: transform .15s; }
+.conn-advanced[open] > summary::before { transform: rotate(90deg); }
+.conn-advanced > summary:hover { color: var(--color-ink); }
+.conn-form { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: 4px; }
+.conn-form > .set-btn { grid-column: 1 / -1; justify-self: end; }
+.set-group > .set-input[type='search'] { border-radius: 10px; }
+/* the page's title sits in its column; the bar above only holds the close button */
+.set-head-title { visibility: hidden; }
+.set-pane:not(.searching)::before { content: attr(data-title); display: block; margin: 0 2px 6px; font: 600 24px/1.2 var(--font-head, var(--font-body)); letter-spacing: -.01em; color: var(--color-ink); }
+.set-pane:not(.searching) > .set-group:first-child { margin-top: 20px; }
+.modal .conn-quick .conn-paste::placeholder { font-family: var(--font-body); font-size: 13px; }
+/* People: the last group, pinned to the bottom of the settings sidebar */
+.set-nav-group.pinned { margin-top: auto; padding-top: 18px; border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }
+
+/* ---------------------------------------------------------------- dialogs (after bencho.dev)
+   Every small dialog, in GUI and Terminal mode alike, looks like the GUI's own and like Settings: a round card,
+   sentence-case title with a close button, filled fields, pill buttons, rows that wash on hover. */
+.modal:not(:has(> .modal-card[data-kind="settings"])) { background: var(--bx-scrim); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: bx-scrim .2s ease-out; }
+@keyframes bx-scrim { from { opacity: 0; } }
+@keyframes bx-card { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+.modal-card:not([data-kind="settings"]) {
+  --paper: var(--color-paper); --ink: var(--color-ink); --ink-2: var(--color-secondary); --ink-3: var(--color-muted); --rule: var(--bx-hair); --wash: var(--bx-wash); --sig: var(--color-accent);
+  position: relative; width: 480px; max-width: calc(100vw - 40px); max-height: min(720px, calc(100vh - 40px)); padding: 0 0 20px;
+  color: var(--color-ink); background: var(--color-paper); border: 0; border-radius: var(--bx-card-radius); box-shadow: var(--bx-card-shadow);
+  font: var(--text-md) var(--font-body); animation: bx-card .34s var(--bx-pop);
+}
+[data-theme='night'] .modal-card:not([data-kind="settings"]) { background: var(--color-panel); }
+.modal-card[data-kind="settings"] .modal-x { display: none; }
+.modal-card:not([data-kind="settings"]) .modal-title,
+body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26px 64px 6px 28px; font: 600 21px/1.25 var(--font-body); letter-spacing: -.01em; text-transform: none; border: 0; }
+.modal-card:not([data-kind="settings"]) .modal-title::first-letter { text-transform: uppercase; }
+.modal-x { position: absolute; top: 18px; right: 18px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 999px; color: var(--color-muted); background: transparent; cursor: pointer; transition: color .16s; z-index: 1; }
+.modal-x::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--bx-wash-2); opacity: 0; scale: .86; transition: opacity .15s, scale .26s var(--bx-pop); }
+.modal-x:hover, .modal-x:focus-visible { color: var(--color-ink); outline: 0; }
+.modal-x:hover::before, .modal-x:focus-visible::before { opacity: 1; scale: 1; }
+.modal-x svg { position: relative; }
+.modal-card:not([data-kind="settings"]) .modal-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 28px 0; }
+/* fields */
+.modal-card:not([data-kind="settings"]) .modal-body > input,
+.modal-card:not([data-kind="settings"]) .modal-body > textarea,
+.modal-card:not([data-kind="settings"]) .modal-body .field input,
+.modal-card:not([data-kind="settings"]) .from-find,
+.modal-card:not([data-kind="settings"]) .req-pick, .modal-card:not([data-kind="settings"]) .ask-what {
+  height: var(--bx-field-h); padding: 0 15px; font: var(--text-md) var(--font-body); color: var(--color-ink);
+  background: var(--bx-field); border: 1px solid transparent; border-radius: var(--bx-field-radius); outline: 0;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.modal-card:not([data-kind="settings"]) .modal-body > textarea { height: auto; min-height: var(--bx-field-h); padding: 11px 15px; line-height: 1.45; }
+.modal-card:not([data-kind="settings"]) .modal-body > input:hover, .modal-card:not([data-kind="settings"]) .modal-body > textarea:hover, .modal-card:not([data-kind="settings"]) .from-find:hover { background: var(--bx-field-hover); }
+.modal-card:not([data-kind="settings"]) .modal-body > input:focus, .modal-card:not([data-kind="settings"]) .modal-body > textarea:focus, .modal-card:not([data-kind="settings"]) .from-find:focus, .modal-card:not([data-kind="settings"]) .field input:focus {
+  background: var(--color-paper); border-color: var(--bx-focus); box-shadow: var(--bx-ring);
+}
+.modal-card:not([data-kind="settings"]) input::placeholder, .modal-card:not([data-kind="settings"]) textarea::placeholder { color: var(--color-muted); }
+.modal-card:not([data-kind="settings"]) input[type=search]::-webkit-search-cancel-button { display: none; }
+/* text */
+.modal-card:not([data-kind="settings"]) .hint, .modal-card:not([data-kind="settings"]) .sub { padding: 0; font: 13px/1.5 var(--font-body); text-transform: none; letter-spacing: 0; color: var(--color-muted); border: 0; }
+.modal-card:not([data-kind="settings"]) .sub { margin-top: 6px; font-weight: 600; color: var(--color-secondary); }
+.modal-card:not([data-kind="settings"]) .hint.err { color: var(--color-error); }
+/* segmented tabs: a pill track with a raised thumb */
+.modal-card:not([data-kind="settings"]) .seg { display: flex; gap: 2px; padding: 4px; background: var(--bx-wash); border: 0; border-radius: 999px; }
+.modal-card:not([data-kind="settings"]) .seg button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 12px; border: 0; border-radius: 999px;
+  font: 500 13px var(--font-body); white-space: nowrap; text-transform: none; letter-spacing: 0; color: var(--color-muted); background: transparent; box-shadow: none; transition: color .15s, background .15s; }
+.modal-card:not([data-kind="settings"]) .seg button:hover { color: var(--color-ink); }
+.modal-card:not([data-kind="settings"]) .seg button.on { color: var(--color-ink); background: var(--color-paper); box-shadow: 0 0 0 1px var(--bx-hair), 0 1px 3px oklch(0% 0 0 / .08); }
+[data-theme='night'] .modal-card:not([data-kind="settings"]) .seg button.on { background: color-mix(in oklab, var(--color-ink) 14%, var(--color-panel)); box-shadow: none; }
+.modal-card:not([data-kind="settings"]) .seg .git-icon { width: 15px; height: 15px; }
+/* buttons: pills, the main one in ink */
+.modal-card:not([data-kind="settings"]) .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding: 0; border: 0; }
+.modal .modal-card:not([data-kind="settings"]) .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--bx-button-h); padding: 0 18px;
+  font: 500 13.5px var(--font-body); text-transform: none; color: var(--color-ink); background: transparent; border: 1px solid var(--bx-line); border-radius: 999px; cursor: pointer;
+  transition: background .15s, border-color .15s, opacity .14s, scale .2s var(--bx-pop); }
+.modal .modal-card:not([data-kind="settings"]) .btn:hover { background: var(--bx-wash); color: var(--color-ink); border-color: color-mix(in oklab, var(--color-ink) 20%, transparent); }
+.modal .modal-card:not([data-kind="settings"]) .btn:active { scale: .96; }
+.modal .modal-card:not([data-kind="settings"]) .btn.sig { color: var(--color-button-ink); background: var(--color-button); border-color: transparent; }
+.modal .modal-card:not([data-kind="settings"]) .btn.sig:hover { opacity: .86; background: var(--color-button); color: var(--color-button-ink); }
+.modal .modal-card:not([data-kind="settings"]) .btn.danger { color: var(--color-error); background: color-mix(in oklab, var(--color-error) 12%, transparent); border-color: transparent; }
+.modal .modal-card:not([data-kind="settings"]) .btn.danger:hover { color: var(--color-error); background: color-mix(in oklab, var(--color-error) 20%, transparent); }
+.modal .modal-card:not([data-kind="settings"]) .btn:focus-visible { outline: 2px solid var(--bx-focus); outline-offset: 2px; }
+.modal .modal-card:not([data-kind="settings"]) .btn:disabled { opacity: .45; }
+/* lists: rows that wash, a picture or icon first, the detail quiet on the right */
+.modal-card:not([data-kind="settings"]) .lib { display: flex; flex-direction: column; gap: 2px; max-height: min(340px, 46vh); margin: 0 -8px; padding: 0 8px; overflow: auto; }
+.modal-card:not([data-kind="settings"]) .lib[hidden] { display: none; }
+.modal-card:not([data-kind="settings"]) .opt { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border: 0; border-radius: var(--bx-row-radius); color: var(--color-ink); background: transparent; cursor: pointer; transition: background .12s; }
+.modal-card:not([data-kind="settings"]) > .modal-body > .opt { margin: 0 -12px; }
+.modal-card:not([data-kind="settings"]) .opt:hover { background: var(--bx-wash); color: var(--color-ink); }
+.modal-card:not([data-kind="settings"]) .opt.sel { background: var(--bx-wash-2); color: var(--color-ink); }
+.modal-card:not([data-kind="settings"]) .opt .k { width: auto; flex: none; max-width: 48%; font: 500 13.5px var(--font-body); text-transform: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-card:not([data-kind="settings"]) .opt .c { flex: 1; min-width: 0; font: 12.5px var(--font-body); color: var(--color-muted); opacity: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-card:not([data-kind="settings"]) .opt:hover .c, .modal-card:not([data-kind="settings"]) .opt.sel .c { color: var(--color-muted); opacity: 1; }
+.modal-card:not([data-kind="settings"]) .opt .n { width: 22px; height: 22px; border: 0; border-radius: 7px; font: 500 11px var(--font-body); color: var(--color-muted); background: var(--bx-wash); }
+.modal-card:not([data-kind="settings"]) .opt:hover .n, .modal-card:not([data-kind="settings"]) .opt.sel .n { color: var(--color-ink); border: 0; }
+.modal-card:not([data-kind="settings"]) .opt .logo { width: 18px; height: 18px; }
+.modal-card:not([data-kind="settings"]) .opt .tag { flex: none; padding: 2px 8px; font: 500 11px var(--font-body); color: var(--color-muted); background: var(--bx-wash); border-radius: 999px; }
+.proj-badge { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; overflow: hidden; border-radius: 8px; background: var(--badge); color: #fff; font: 600 12.5px var(--font-body); }
+.proj-badge img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; }
+.proj-badge.has-img img { opacity: 1; }
+/* branches and worktrees */
+.modal-card:not([data-kind="settings"]) .branch-option { gap: 4px; padding: 0 6px 0 0; border: 0; border-radius: var(--bx-row-radius); transition: background .12s; }
+.modal-card:not([data-kind="settings"]) .branch-option:hover { background: var(--bx-wash); }
+.modal-card:not([data-kind="settings"]) .branch-option.sel { background: var(--bx-wash-2); }
+.modal-card:not([data-kind="settings"]) .branch-option .opt { flex: 1; background: transparent; }
+.modal-card:not([data-kind="settings"]) .branch-open .git-icon { color: var(--color-muted); }
+.modal-card:not([data-kind="settings"]) .wt-delete { width: 30px; height: 30px; border-radius: 999px; color: var(--color-muted); }
+.modal-card:not([data-kind="settings"]) .wt-delete:hover { color: var(--color-error); background: var(--bx-wash); }
+/* where a new branch starts: a button that opens a searchable menu, not a page-long select */
+.modal .branch-from { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0; border: 0; font: 13px var(--font-body); text-transform: none; letter-spacing: 0; color: var(--color-muted); }
+.modal .branch-from .from-k { flex: none; width: 40px; }
+.from-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: var(--bx-field-h); padding: 0 12px 0 14px; border: 1px solid transparent; border-radius: var(--bx-field-radius); background: var(--bx-field); color: var(--color-ink); font: 500 13.5px var(--font-body); text-align: left; cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
+.from-pick:hover { background: var(--bx-field-hover); }
+.from-pick:focus-visible { outline: 0; background: var(--color-paper); border-color: var(--bx-focus); box-shadow: var(--bx-ring); }
+.branch-from.open .from-pick { background: var(--bx-field-hover); }
+.from-pick .git-icon { width: 15px; height: 15px; color: var(--color-muted); }
+.from-pick .k { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.from-pick .c { flex: none; font: 12px var(--font-body); color: var(--color-muted); }
+.from-chev { display: grid; color: var(--color-muted); transition: rotate .2s var(--bx-out); }
+.branch-from.open .from-chev { rotate: 180deg; }
+.from-pop { flex-basis: 100%; margin-left: 50px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--color-paper); border-radius: var(--bx-pop-radius); box-shadow: var(--bx-pop-shadow); animation: bx-pop .22s var(--bx-pop); transform-origin: top center; }
+[data-theme='night'] .from-pop { background: var(--color-hover); }
+@keyframes bx-pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.from-pop[hidden] { display: none; }
+.modal-card:not([data-kind="settings"]) .from-find { height: 38px; padding: 0 12px; border-radius: 12px; }
+.from-list { display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; }
+.from-group { padding: 10px 10px 4px; font: 600 11px var(--font-body); letter-spacing: .02em; color: var(--color-muted); }
+.from-rule { height: 1px; margin: 5px 8px; background: var(--bx-hair); }
+.from-item { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--color-secondary); font: 450 13px var(--font-body); text-align: left; cursor: pointer; }
+.from-item .k { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.from-item .git-icon { width: 14px; height: 14px; color: var(--color-muted); }
+.from-item:hover, .from-item.sel { background: var(--bx-wash); color: var(--color-ink); }
+.from-item.on { color: var(--color-ink); font-weight: 550; }
+.from-item .tick { display: grid; color: var(--color-ink); }
+.from-empty { padding: 14px 10px; font: 13px var(--font-body); color: var(--color-muted); text-align: center; }
+.modal-card:not([data-kind="settings"]) .branch-option .opt:hover, .modal-card:not([data-kind="settings"]) .branch-option .opt.sel { background: transparent; }

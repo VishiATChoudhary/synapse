@@ -120,7 +120,15 @@ async function addAccount(name) {
   console.log('PASS bring in: Claude’s own server now reaches every agent, its env kept as a secret');
 
   // Claude plugins: listed from the marketplace, installed, turned off
-  assert.ok(await js(`!document.querySelector('[data-settings-pane="plugins"]')`), 'no tab of its own: plugins sit in Connectors');
+  // paste anything: a command from a README becomes a connector for every agent
+  await js(`(() => { const t = document.querySelector('.conn-paste'); t.value = 'claude mcp add fetcher -e API_KEY=k1 -- /usr/bin/true --serve'; document.querySelector('.conn-quick').requestSubmit(); })()`);
+  await until(async () => (await rows()).some((r) => r.name === 'fetcher' && r.status === 'ready'), 'pasted command added');
+  await until(() => codexToml().includes('[mcp_servers.fetcher]') && claudeServers().includes('fetcher'), 'pasted one in every agent');
+  assert.equal(rd(path.join(state, 'secrets.json'))[rd(path.join(state, 'connectors.json')).find((c) => c.name === 'fetcher').id].env.API_KEY, 'k1');
+  assert.ok(await js(`!!document.querySelector('.conn-tile[data-preset="linear"]') && !!document.querySelector('.conn-tile[data-preset="stripe"]')`), 'one tile per service');
+  console.log('PASS paste: claude mcp add … becomes a connector for every agent; services are one-click tiles');
+
+  await js(`document.querySelector('[data-settings-pane="plugins"]').click()`);
   await until(() => js(`!!document.querySelector('[data-plugin="linter@acme"] [data-act="install"]')`), 'plugins listed');
   await js(`document.querySelector('[data-plugin="linter@acme"] [data-act="install"]').click()`);
   await until(() => rd(installedJson).plugins['linter@acme'] && js(`!!document.querySelector('[data-plugin="linter@acme"] input.switch')`), 'installed');

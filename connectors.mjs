@@ -28,6 +28,12 @@ export const PRESETS = {
   github: { label: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', auth: 'bearer', keyHint: 'A personal access token' },
   sentry: { label: 'Sentry', url: 'https://mcp.sentry.dev/mcp', auth: 'oauth' },
   atlassian: { label: 'Atlassian', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth' },
+  stripe: { label: 'Stripe', url: 'https://mcp.stripe.com', auth: 'oauth' },
+  vercel: { label: 'Vercel', url: 'https://mcp.vercel.com', auth: 'oauth' },
+  supabase: { label: 'Supabase', url: 'https://mcp.supabase.com/mcp', auth: 'oauth' },
+  figma: { label: 'Figma', url: 'https://mcp.figma.com/mcp', auth: 'oauth' },
+  context7: { label: 'Context7 docs', url: 'https://mcp.context7.com/mcp', auth: 'none' },
+  huggingface: { label: 'Hugging Face', url: 'https://huggingface.co/mcp', auth: 'oauth' },
   custom: { label: 'Custom', url: '', auth: 'oauth' },
 };
 
@@ -95,6 +101,94 @@ export function add(input) {
   saveList([...list(), c]);
   return c;
 }
+// Paste anything: what a README says to run or put in a config, turned into connectors to add.
+//   claude mcp add [-t http] [-e K=V] [-H "K: V"] [-s user] <name> <url | -- command args>
+//   codex mcp add <name> [--env K=V] -- command args
+//   npx -y some-mcp-server ...        (a bare command; the name comes from the package)
+//   https://example.com/mcp           (a bare URL, or a preset's name like "linear")
+//   { "mcpServers": { "name": { "command": ..., "args": [...], "env": {...} } } }   (or one server's object,
+//   or OpenCode's "mcp" block, or VS Code's "servers")
+const words = (t) => (String(t).match(/"(?:\\.|[^"\\])*"|'[^']*'|\S+/g) || []).map((w) => (/^["']/.test(w) ? w.slice(1, -1).replace(/\\"/g, '"') : w));
+const guessName = (argv) => {
+  const pkg = argv.find((a, i) => i > 0 && !a.startsWith('-')) || argv[0] || 'mcp';
+  const [, scope = '', bare = pkg] = /^(?:@([^/]+)\/)?(.+)$/.exec(pkg.split('/').length > 2 ? path.basename(pkg) : pkg);
+  const clean = (x) => slug(x.replace(/@[^@/]*$/, '').replace(/(^|[-_.])(mcp|server)(?=$|[-_.])/gi, '$1').replace(/[-_.]+/g, '-'));
+  return clean(bare) || slug(scope) || 'mcp';
+};
+function fromDef(name, d) {
+  if (!d || typeof d !== 'object') return null;
+  const url = d.url || d.serverUrl || d.httpUrl;
+  if (url) {
+    const auth = Object.entries(d.headers || {}).find(([k]) => /^authorization$/i.test(k));
+    const headers = Object.fromEntries(Object.entries(d.headers || {}).filter(([k]) => !/^authorization$/i.test(k)));
+    return { name, url, ...(auth ? { auth: 'bearer', token: String(auth[1]).replace(/^Bearer\s+/i, '') } : {}), ...(Object.keys(headers).length ? { headers } : {}) };
+  }
+  const argv = Array.isArray(d.command) ? d.command.map(String) : [d.command, ...(d.args || [])].filter((x) => x != null).map(String);
+  if (!argv[0]) return null;
+  return { name, transport: 'stdio', command: argv[0], args: argv.slice(1), env: d.env || d.environment || {} };
+}
+export function parse(text) {
+  const t = String(text || '').trim();
+  if (!t) throw new Error('Paste a command, a URL or a JSON config.');
+  if (/^[{[]/.test(t)) {
+    let j; try { j = JSON.parse(t); } catch { try { j = JSON.parse(`{${t}}`); } catch { throw new Error('That JSON does not parse. Paste the whole block, braces included.'); } }
+    const block = j.mcpServers || j.mcp_servers || j.mcp || j.servers || j['mcp.servers'];
+    const out = block && typeof block === 'object' ? Object.entries(block).map(([n, d]) => fromDef(slug(n), d)).filter(Boolean)
+      : j.command || j.url ? [fromDef(slug(j.name || guessName(Array.isArray(j.command) ? j.command : [j.command, ...(j.args || [])])), j)].filter(Boolean)
+      : Object.entries(j).map(([n, d]) => fromDef(slug(n), d)).filter(Boolean);
+    if (!out.length) throw new Error('No MCP servers in that JSON.');
+    return out;
+  }
+  if (/^[a-z0-9]+$/i.test(t) && PRESETS[t.toLowerCase()] && t.toLowerCase() !== 'custom') { const p = t.toLowerCase(); return [{ name: p, preset: p, url: PRESETS[p].url, auth: PRESETS[p].auth }]; }
+  if (/^https?:\/\/\S+$/.test(t)) {
+    const u = new URL(t);
+    const hit = Object.entries(PRESETS).find(([k, p]) => k !== 'custom' && p.url && new URL(p.url).host === u.host);
+    return [hit ? { name: hit[0], preset: hit[0], url: t, auth: hit[1].auth } : { name: slug(u.hostname.replace(/^(www|mcp|api)\./, '').split('.')[0]) || 'mcp', url: t }];
+  }
+  let w = words(t.replace(/\\\n/g, ' '));
+  if (/^(claude|codex|gemini)$/.test(w[0]) && w[1] === 'mcp' && w[2] === 'add') {
+    if (w[3] === 'add-json') throw new Error('Paste just the JSON part.');
+    w = w.slice(3);
+    const env = {}, headers = {}; let transport = '', name = '';
+    const rest = [];
+    for (let i = 0; i < w.length; i++) {
+      const a = w[i];
+      if (a === '--') { rest.push(...w.slice(i + 1)); break; }
+      if (/^(-e|--env)$/.test(a)) { const [k, ...v] = String(w[++i] || '').split('='); if (k) env[k] = v.join('='); continue; }
+      if (/^(-H|--header)$/.test(a)) { const [k, ...v] = String(w[++i] || '').split(':'); if (k) headers[k.trim()] = v.join(':').trim(); continue; }
+      if (/^(-t|--transport)$/.test(a)) { transport = w[++i] || ''; continue; }
+      if (/^(-s|--scope)$/.test(a)) { i++; continue; }
+      if (/^--(transport|scope|env|header)=/.test(a)) { const [k, ...v] = a.slice(2).split('='); const val = v.join('='); if (k === 'transport') transport = val; else if (k === 'env') { const [ek, ...ev] = val.split('='); env[ek] = ev.join('='); } else if (k === 'header') { const [hk, ...hv] = val.split(':'); headers[hk.trim()] = hv.join(':').trim(); } continue; }
+      if (a.startsWith('-') && !name) continue;
+      if (!name) { name = a; continue; }
+      rest.push(...w.slice(i)); break;
+    }
+    if (!name) throw new Error('That command has no server name.');
+    if (rest.length === 1 && /^https?:\/\//.test(rest[0]) || /^(http|sse)$/.test(transport)) {
+      const auth = Object.entries(headers).find(([k]) => /^authorization$/i.test(k));
+      const other = Object.fromEntries(Object.entries(headers).filter(([k]) => !/^authorization$/i.test(k)));
+      return [{ name: slug(name), url: rest[0], ...(auth ? { auth: 'bearer', token: auth[1].replace(/^Bearer\s+/i, '') } : {}), ...(Object.keys(other).length ? { headers: other } : {}) }];
+    }
+    if (!rest.length) throw new Error('That command does not say how to start the server.');
+    return [{ name: slug(name), transport: 'stdio', command: rest[0], args: rest.slice(1), env }];
+  }
+  // a bare command; leading KEY=value pairs are its env
+  const env = {};
+  while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) { const [k, ...v] = w.shift().split('='); env[k] = v.join('='); }
+  if (!w.length) throw new Error('Paste the command that starts the server.');
+  return [{ name: guessName(w), transport: 'stdio', command: w[0], args: w.slice(1), env }];
+}
+// parse, then add each one; a taken name gets -2, -3
+export function addPasted(text, extra = {}) {
+  const taken = new Set(list().map((c) => c.name));
+  return parse(text).map((input) => {
+    let name = input.name || 'mcp', n = 2;
+    while (taken.has(name) || name === 'synapse') name = `${input.name}-${n++}`;
+    taken.add(name);
+    return add({ ...input, ...extra, name, label: input.label || PRESETS[input.preset]?.label || name });
+  });
+}
+
 export function update(id, patch) {
   const l = list(), c = l.find((x) => x.id === id);
   if (!c) throw new Error('That connector is gone.');
@@ -362,6 +456,18 @@ export function plugins() {
   return out.sort((a, b) => (b.installed - a.installed) || a.name.localeCompare(b.name));
 }
 // install, uninstall, enable, disable: through Claude's own CLI, which knows how
+// a plugin marketplace from GitHub (owner/repo), a git URL or a folder, through Claude's own CLI. Plugins named as
+// name@market install from it; a bare GitHub repo also works.
+export function addMarketplace(source, claude = 'claude', env = process.env) {
+  const src = String(source || '').trim().replace(/^https:\/\/github\.com\/([^/]+\/[^/#?]+?)(?:\.git)?\/?$/, '$1');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(src) && !/^(https:\/\/|git@)\S+$/.test(src) && !path.isAbsolute(src)) throw new Error('Give a GitHub repo (owner/repo), a git URL or a folder.');
+  return new Promise((resolve, reject) => {
+    execFile(claude, ['plugin', 'marketplace', 'add', src], { timeout: 180_000, shell: WIN, env }, (err, stdout, stderr) => {
+      if (err && !/already/i.test(`${stderr}${stdout}`)) reject(new Error((stderr || stdout || err.message).trim().split('\n').slice(-3).join(' ')));
+      else resolve(plugins());
+    });
+  });
+}
 export function pluginAction(action, id, claude = 'claude', env = process.env) {
   if (!['install', 'uninstall', 'enable', 'disable'].includes(action)) throw new Error('Unknown plugin action.');
   if (!/^[\w.-]+@[\w.-]+$/.test(id)) throw new Error('Unknown plugin.');

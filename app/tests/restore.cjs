@@ -76,6 +76,15 @@ const ui = (s) => frame.executeJavaScript(s, true);
       await win.webContents.executeJavaScript(`synapse.pty.kill(${JSON.stringify(made.id)})`, true);
     }
     console.log('PASS Antigravity restores its conversation with --conversation, and starts fresh without its store');
+    { // a model switch in the thread: the same conversation, on the model picked
+      fs.rmSync(process.env.SYNAPSE_RESTORE_OPENCODE_ARGS, { force: true });
+      const args = { cwd: fixture, kind: 'antigravity', resume: { synapseId: 'antigravity-1', transcript: path.join(fixture, `${agy}.db`) }, model: 'gemini-4-neon' };
+      const made = await win.webContents.executeJavaScript(`synapse.pty.restore(${JSON.stringify(args)})`, true);
+      await until(() => fs.existsSync(process.env.SYNAPSE_RESTORE_OPENCODE_ARGS), 'agy relaunched');
+      assert.deepEqual(fs.readFileSync(process.env.SYNAPSE_RESTORE_OPENCODE_ARGS, 'utf8').trim().split('\n'), ['--dangerously-skip-permissions', '--conversation', agy, '--model', 'gemini-4-neon']);
+      await win.webContents.executeJavaScript(`synapse.pty.kill(${JSON.stringify(made.id)})`, true);
+      console.log('PASS a model switch resumes the same conversation with --model');
+    }
     await ui(`document.querySelector('[data-agent="desktop-child"]').click(); document.querySelector('#message-input').value = 'Draft across a restart'; document.querySelector('#message-input').dispatchEvent(new Event('input', { bubbles: true }));`);
     await until(() => JSON.parse(fs.readFileSync(path.join(fixture, 'state', 'sessions.json'))).slots[1].top === 1, 'selected fork saved');
     await ui(`document.querySelector('[data-agent="desktop-other"]').click(); document.querySelector('#session-menu').click(); document.querySelector('[data-session-action="close"]').click();`);

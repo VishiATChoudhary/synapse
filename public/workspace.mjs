@@ -78,9 +78,12 @@ export function renderMarkdown(value) {
     let result = text.replace(/`([^`]+)`/g, (_, code) => keep(`<code>${escapeHtml(code)}</code>`));
     // ![alt](src): a web or data image as is, a file on disk through the file server (graphicsIn adds the folder)
     result = result.replace(/!\[([^\]]*)\]\(<?([^\s)>]+)>?(?:\s+"[^"]*")?\)/g, (all, alt, src) => {
+      const video = /\.(mp4|webm|mov|m4v)(?:[?#].*)?$/i.test(src);
+      if (video && /^https?:/i.test(src)) return keep(`<video class="md-image md-video" controls playsinline preload="metadata" src="${escapeHtml(src)}" title="${escapeHtml(alt)}"></video>`);
       if (/^(https?:|data:image\/)/i.test(src)) return keep(`<img class="md-image" alt="${escapeHtml(alt)}" loading="lazy" src="${escapeHtml(src)}">`);
       if (/^[a-z][\w+.-]*:/i.test(src) && !/^file:/i.test(src)) return all;
       const file = src.replace(/^file:\/\//i, '');
+      if (video) return keep(`<video class="md-image md-video" controls playsinline preload="metadata" title="${escapeHtml(alt || file)}" data-local-src="${escapeHtml(file)}"></video>`);
       return keep(`<button type="button" class="md-image-file" data-file="${escapeHtml(file)}" title="${escapeHtml(file)}"><img class="md-image" alt="${escapeHtml(alt)}" loading="lazy" data-local-src="${escapeHtml(file)}"></button>`);
     });
     result = result.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (_, label, url) => {
@@ -309,6 +312,7 @@ export function sessionTree(agents) {
 }
 
 const ICONS = {
+  download: '<path d="M12 4v11m-5-5 5 5 5-5M5 19h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   shield: '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>',
@@ -379,6 +383,11 @@ const initials = (agent) => (LOGOS.has(agent.kind) ? '' : KIND_INITIALS[agent.ki
 const avatar = (agent) => `<span class="agent-avatar" data-logo="${LOGOS.has(agent.kind) ? escapeHtml(agent.kind) : ''}" title="${escapeHtml(kindName(agent))}" aria-hidden="true">${escapeHtml(initials(agent))}</span>`;
 // a project's badge, like T3's: two letters on a tint of its colour
 const badgeText = (name) => { const words = String(name || '?').split(/[\s_.-]+/).filter(Boolean); return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase(); };
+// Rooms (group chats with people and agents) are switched off for now: no sidebar button, page, palette entry or
+// panel section. The server side (rooms.mjs) stays, so turning this back on brings them back.
+const ROOMS = false;
+// a folder for people: the home folder as ~
+const shortDir = (dir) => String(dir || '').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const activityLabel = (agent) => agent.status === 'busy' ? 'Working' : ['waiting', 'needs_input'].includes(agent.status) ? 'Needs input' : agent.status === 'exited' ? 'Exited' : 'Idle';
 // a spinner drawn again (the state refreshes every second) picks up where a shared clock is, instead of starting
@@ -655,10 +664,11 @@ function initialize() {
   const seenLive = new Set(), goneSince = new Map(); // agents seen running, and when one stopped being listed
   let modalSubmit = null, modalVersion = 0, searchHits = [], searchIndex = 0, renderedMessages = new Map();
   let overviewSignature = '', connectionsSignature = '', inspectorSignature = '';
+  const chatModels = new Map(), modelLists = new Map(); // a chat's model picked in its picker (agent id -> { model, effort }); each agent's model list
 
   function readRoute() {
     const route = location.hash.slice(1);
-    if (['overview', 'connections', 'activity', 'canvas', 'rooms'].includes(route)) view = route;
+    if (['overview', 'connections', 'activity', 'canvas', ...(ROOMS ? ['rooms'] : [])].includes(route)) view = route;
     else if (route === 'new' && embedded) view = 'new';
     else if (route.startsWith('agent=')) { view = 'session'; selectedId = new URLSearchParams(route).get('agent'); }
   }
@@ -1719,8 +1729,13 @@ function initialize() {
       if ($('breadcrumbs').innerHTML !== breadcrumbs) $('breadcrumbs').innerHTML = breadcrumbs;
       const statusKey = `${agent.status}|${activityLabel(agent)}`;
       if ($('session-status').dataset.key !== statusKey) { $('session-status').dataset.key = statusKey; $('session-status').innerHTML = `${status(agent)}${activityLabel(agent)}`; }
-      $('provider-label').innerHTML = `${avatar(agent)}<span>${escapeHtml(kindName(agent))}</span>${agent.modelName ? `<span class="model-name">${escapeHtml(agent.modelName)}</span>` : ''}${embedded && agent.owned && agent.kind === 'claude' ? icon('chevron-down') : ''}`;
-      $('provider-label').classList.toggle('pickable', !!(embedded && agent.owned && agent.kind === 'claude'));
+      // the same chip as the New session screen's model picker: the agent, its model, its effort
+      const canPick = !!(embedded && agent.owned && ['claude', 'codex', 'opencode', 'antigravity'].includes(agent.kind));
+      const picked = chatModels.get(agent.id), effortName = picked?.effort ? knownModels(agent.kind)?.models.find((m) => m.id === picked.model)?.efforts?.find((e) => e.id === picked.effort)?.label : '';
+      const chip = `${avatar(agent)}<span class="mt-model">${escapeHtml((picked?.model && knownModels(agent.kind)?.models.find((m) => m.id === picked.model)?.label) || agent.modelName || kindName(agent))}</span>${effortName ? `<span class="mt-effort">· ${escapeHtml(effortName)}</span>` : ''}${canPick ? icon('chevron-down') : ''}`;
+      if ($('provider-label').innerHTML !== chip) $('provider-label').innerHTML = chip;
+      $('provider-label').classList.toggle('pickable', canPick);
+      $('provider-label').classList.add('model-trigger');
       $('provider-label').title = `${agent.name} runs ${kindName(agent)} in ${agent.cwd || agent.project}`;
       if (embedded) {
         for (const id of ['open-terminal']) $(id).hidden = !agent.owned;
@@ -1736,7 +1751,7 @@ function initialize() {
       $('thread-scroll').setAttribute('aria-labelledby', tab === 'messages' ? 'messages-tab' : 'conversation-tab');
       $('thread-scroll').hidden = tab === 'terminal';
       $('term-host').hidden = tab !== 'terminal';
-      $('thread-view').querySelector('.composer-region').hidden = tab === 'terminal';
+      $('thread-view').querySelector('.composer-region').hidden = tab === 'terminal' || tab === 'messages'; // Messages is the agents' group chat: you read it, you write in Conversation
       if (embedded) { $('open-terminal').hidden = !agent.cwd; $('open-terminal').setAttribute('aria-expanded', String(!$('term-drawer').hidden)); }
       if (drawerCwd && agent.cwd && drawerCwd !== agent.cwd && !$('term-drawer').hidden) openDrawer(true);
       if (reset) { $('message-input').value = drafts[selectedId] || ''; $('send-error').hidden = true; renderAttachments(); }
@@ -1805,6 +1820,10 @@ function initialize() {
   }
   async function graphicsIn(elements, cwd) {
     for (const el of elements) {
+      for (const v of el.querySelectorAll('video[data-local-src]')) {
+        v.src = `/api/file/raw?${new URLSearchParams({ path: v.dataset.localSrc, cwd: cwd || '' })}`;
+        v.removeAttribute('data-local-src');
+      }
       for (const img of el.querySelectorAll('img[data-local-src]')) {
         img.src = `/api/file/raw?${new URLSearchParams({ path: img.dataset.localSrc, cwd: cwd || '' })}`;
         img.removeAttribute('data-local-src');
@@ -1934,6 +1953,8 @@ function initialize() {
     } catch (error) { reply({ ok: false, error: error.message }); }
   });
   document.addEventListener('click', (event) => {
+    const dir = event.target.closest('[data-reveal-dir]');
+    if (dir) { api('/api/file/open', { method: 'POST', body: JSON.stringify({ path: dir.dataset.revealDir }) }).catch((error) => toast(error.message)); return; }
     const link = event.target.closest('[data-file]');
     if (link) { event.preventDefault(); openFile(link.dataset.file, link.dataset.cwd || inspectorFile?.cwd || byId.get(selectedId)?.cwd); return; }
     const act = event.target.closest('[data-file-act]')?.dataset.fileAct;
@@ -1987,17 +2008,17 @@ function initialize() {
   function changesSection(agent) {
     if (!embedded || !agent.owned) return '';
     const c = changeCache.get(agent.id)?.data;
-    if (!c) return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><p class="inspector-note">Reading this checkout…</p></section>`;
+    if (!c) return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><div class="det-card"><p class="inspector-note">Reading this checkout…</p></div></section>`;
     if (!c.git) return '';
     const sync = c.upstream ? `${c.ahead ? `↑${c.ahead}` : ''}${c.behind ? ` ↓${c.behind}` : ''}`.trim() : c.remote ? 'not pushed' : '';
     const files = c.files.slice(0, 14).map((f) => `<button type="button" class="change-file" data-change-file="${escapeHtml(f.path)}" title="${escapeHtml(f.path)}"><span class="change-status s-${escapeHtml(f.status)}">${escapeHtml(f.status)}</span><span class="change-path">${escapeHtml(f.path.split('/').pop())}<small>${escapeHtml(f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '')}</small></span>${plusMinus(f.add, f.del)}</button>`).join('');
-    return `<section class="inspector-section changes">
+    return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><div class="det-card">
       <div class="branch-row">${icon('branch')}<strong>${escapeHtml(c.branch || 'detached HEAD')}</strong>${sync ? `<span class="sync">${escapeHtml(sync)}</span>` : ''}</div>
       ${c.base ? `<div class="detail-row"><span>vs ${escapeHtml(c.base)}</span><span>${plusMinus(c.baseAdd, c.baseDel)}</span></div>` : ''}
-      <div class="inspector-title-row"><h3 class="inspector-label">${c.files.length ? `${c.files.length} changed file${c.files.length === 1 ? '' : 's'}` : 'No uncommitted changes'}</h3>${c.files.length ? `<span class="count">${plusMinus(c.add, c.del)}</span>` : ''}</div>
+      <div class="det-files-head"><span>${c.files.length ? `${c.files.length} changed file${c.files.length === 1 ? '' : 's'}` : 'No uncommitted changes'}</span>${c.files.length ? `<span class="count">${plusMinus(c.add, c.del)}</span>` : ''}</div>
       ${files}${c.files.length > 14 ? `<p class="inspector-note">and ${c.files.length - 14} more</p>` : ''}
       <div class="git-actions">${c.files.length ? `<button type="button" class="button secondary" data-git="commit">${icon('check')}Commit</button>` : ''}${c.remote && c.branch && (c.ahead || !c.upstream) ? `<button type="button" class="button secondary" data-git="push">${icon('arrow-up')}Push</button>` : ''}${c.remote && c.branch && c.upstream && !c.ahead && c.base ? `<button type="button" class="button secondary" data-git="pr">${icon('external')}Pull request</button>` : ''}</div>
-    </section>`;
+    </div></section>`;
   }
   async function gitAction(op) {
     const agent = byId.get(selectedId); if (!agent?.owned) return;
@@ -2095,9 +2116,9 @@ function initialize() {
   // Sharing: for the open agent, who it is shared with, whose agents it reads, and what is still waiting
   function sharingSection(agent) {
     if (!embedded) return '';
-    const head = `<div class="inspector-title-row"><h3 class="inspector-label">People</h3></div>`;
-    if (agent.remote) return `<section class="inspector-section sharing">${head}<div class="share-line">${icon('users')}<span><strong>${escapeHtml(agent.remote.owner)}</strong>'s agent, on their machine</span></div><p class="inspector-note">You can read it${agent.remote.mode === 'talk' ? ' and ask it questions' : ''}. Only ${escapeHtml(agent.remote.owner)} can type into it.</p></section>`;
-    if (!friends?.signedIn) return friends ? `<section class="inspector-section sharing">${head}<p class="inspector-note">Sign in to share this agent with people you trust.</p><button class="button secondary" data-action="friends-sign-in">Sign in</button></section>` : '';
+    const head = `<h3 class="inspector-label">People</h3>`;
+    if (agent.remote) return `<section class="inspector-section sharing">${head}<div class="share-line">${icon('users')}<span><strong>${escapeHtml(agent.remote.owner)}</strong>'s agent, on their machine</span></div><p class="inspector-note">You can read it${agent.remote.mode === 'talk' ? ' and ask it questions' : ''}. Only ${escapeHtml(agent.remote.owner)} can type into it.</p></section>`.replace(head, `${head}<div class="det-card">`).replace(/<\/section>$/, '</div></section>');
+    if (!friends?.signedIn) return friends ? `<section class="inspector-section sharing">${head}<div class="det-card"><p class="inspector-note">Sign in to share this agent with people you trust.</p><div class="git-actions"><button class="button secondary" data-action="friends-sign-in">Sign in</button></div></div></section>` : '';
     const ids = [agent.backendId, agent.id].filter(Boolean), mineOf = (x) => x && ids.includes(x.id);
     const lines = [
       ...friends.links.filter((l) => mineOf(l.local)).map((l) => l.direction === 'out'
@@ -2106,7 +2127,7 @@ function initialize() {
       ...friends.outgoing.filter((r) => mineOf(r.agent)).map((r) => `<div class="share-line">${icon('clock')}<span>${r.kind === 'offer' ? 'Invited' : 'Asked'} <strong>${escapeHtml(r.to?.name || r.to?.handle || 'a friend')}</strong></span><span class="share-state wait">Waiting</span></div>`),
       ...friends.incoming.filter((r) => mineOf(r.agent) || (r.kind === 'ask' && r.best && ids.includes(r.best))).map((r) => `<div class="share-line">${icon('message')}<span><strong>${escapeHtml(r.from?.name || r.from?.handle || 'A friend')}</strong> ${r.kind === 'offer' ? 'offers you an agent' : 'asks for this agent'}</span><button class="text-button" data-view="connections">Answer</button></div>`),
     ];
-    return `<section class="inspector-section sharing">${head}${lines.join('') || '<p class="inspector-note">Not shared with anyone yet.</p>'}<div class="git-actions">${agent.owned || friends.agents.some((a) => ids.includes(a.id)) ? `<button type="button" class="button secondary" data-share-open="share">${icon('users')}Share…</button>` : ''}<button type="button" class="button secondary" data-share-open="ask">${icon('message')}Ask a friend…</button></div></section>`;
+    return `<section class="inspector-section sharing">${head}<div class="det-card">${lines.join('') || '<p class="inspector-note">Only you can see this agent.</p>'}<div class="git-actions">${agent.owned || friends.agents.some((a) => ids.includes(a.id)) ? `<button type="button" class="button secondary" data-share-open="share">${icon('users')}Share…</button>` : ''}<button type="button" class="button secondary" data-share-open="ask">${icon('message')}Ask a friend…</button></div></div></section>`;
   }
 
   // ---------------------------------------------------------------- the agent browser, in the panel
@@ -2270,12 +2291,14 @@ function initialize() {
     if (signature === inspectorSignature) return;
     inspectorSignature = signature;
     inspectorBody(agent).innerHTML = `
-      <section class="inspector-section"><div class="session-summary">${avatar(agent)}<div><strong>${escapeHtml(agent.name)}</strong><span class="session-provider">${escapeHtml(kindName(agent))}</span></div></div><div class="detail-row"><span>Status</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span></div><div class="detail-row"><span>Last activity</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'Just now' : `${relativeTime(usedAt(agent))} ago`}</span></div><div class="folder-path">${icon('folder')}<span>${escapeHtml(agent.cwd)}</span></div></section>
+      <section class="det-head">${avatar(agent)}<div class="det-who"><strong>${escapeHtml(titleOf(agent))}</strong><span class="det-sub">${escapeHtml(kindName(agent))}<span class="det-dot" aria-hidden="true">·</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span><span class="det-dot" aria-hidden="true">·</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'just now' : `${relativeTime(usedAt(agent))} ago`}</span></span></div></section>
+      ${agent.cwd ? `<button type="button" class="det-folder" data-reveal-dir="${escapeHtml(agent.cwd)}" title="${escapeHtml(agent.cwd)}
+Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folder')}<span class="det-folder-name">${escapeHtml(agent.cwd.split(/[\\/]/).filter(Boolean).pop() || agent.cwd)}</span><span class="det-folder-path">${escapeHtml(shortDir(agent.cwd.slice(0, Math.max(1, agent.cwd.replace(/[\\/]+$/, '').search(/[\\/][^\\/]*$/)))))}</span>${icon('external')}</button>` : ''}
       ${changesSection(agent)}
       ${sharingSection(agent)}
       ${roomSection(agent)}
-      ${peers.length ? `<section class="inspector-section"><div class="inspector-title-row"><h3 class="inspector-label">Connected agents</h3><span class="count">${peers.length}</span></div>${peers.map((peer) => `<div class="connection-row">${avatar(peer.agent)}<button class="connection-info" data-agent="${escapeHtml(peer.agent.id)}"><strong>${escapeHtml(peer.agent.name)}</strong><span>${icon(peer.reads && peer.shares ? 'arrows' : peer.reads ? 'arrow-left' : 'arrow-right')}${peer.reads && peer.shares ? 'Two-way context' : peer.reads ? 'Reads context from' : 'Shares context with'}</span></button><button class="icon-button unlink-button" data-remove-links="${peer.edges.map((edge) => escapeHtml(edge.id)).join(',')}" aria-label="Disconnect ${escapeHtml(peer.agent.name)}" title="Disconnect">${icon('unlink')}</button></div>`).join('')}</section>` : ''}
-      <section class="inspector-section"><h3 class="inspector-label">Recent messages</h3>${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.fromName === 'You' ? 'You' : message.fromName)}</strong><p>${escapeHtml(message.text)}</p></div>`).join('') || '<p class="inspector-note">Messages between agents will appear here.</p>'}${chat.length ? '<button class="text-button" data-action="show-messages">View messages ' + icon('arrow-right') + '</button>' : ''}</section>`;
+      ${peers.length ? `<section class="inspector-section"><h3 class="inspector-label">Connected agents</h3><div class="det-card">${peers.map((peer) => `<div class="connection-row">${avatar(peer.agent)}<button class="connection-info" data-agent="${escapeHtml(peer.agent.id)}"><strong>${escapeHtml(peer.agent.name)}</strong><span>${icon(peer.reads && peer.shares ? 'arrows' : peer.reads ? 'arrow-left' : 'arrow-right')}${peer.reads && peer.shares ? 'Two-way context' : peer.reads ? 'Reads context from' : 'Shares context with'}</span></button><button class="icon-button unlink-button" data-remove-links="${peer.edges.map((edge) => escapeHtml(edge.id)).join(',')}" aria-label="Disconnect ${escapeHtml(peer.agent.name)}" title="Disconnect">${icon('unlink')}</button></div>`).join('')}</div></section>` : ''}
+      ${chat.length ? `<section class="inspector-section"><h3 class="inspector-label">Recent messages</h3><div class="det-card">${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.from === 'synapse-user' ? 'You' : byId.has(message.from) ? titleOf(byId.get(message.from)) : message.fromName)}</strong><p>${escapeHtml(String(message.text).replace(/[*_`#>]+/g, '').replace(/^\s*[-\d.]+\s+/gm, '').replace(/\s+/g, ' ').trim())}</p></div>`).join('')}<button class="text-button" data-action="show-messages">View messages ${icon('arrow-right')}</button></div></section>` : ''}`;
   }
 
   // Friends under Connections: what waits on you (accept picks which of your agents), what waits on them, and
@@ -2358,37 +2381,38 @@ function initialize() {
     if (arriving) { list.dataset.shownFor = selectedId; list.dataset.waitingFor = ''; list.classList.remove('stale', 'entering'); void list.offsetWidth; list.classList.add('entering'); reset = true; }
     scroller.setAttribute('aria-busy', 'false');
     const data = cached.data, records = messageRecords(data);
-    if (tab === 'conversation' && typeof data.terminal === 'string') {
-      // Codex with no conversation yet (it writes none before the first prompt) is ready for it: its welcome screen is
-      // noise. The terminal shows only while it asks something there (an update or trust question). Other agents
-      // land here before Synapse has matched them to their transcript (a resumed Claude, say): their terminal is the
-      // only view of the conversation, so it stays
-      const asking = /Update available|Update now|Do you trust|trust the (?:files|contents)|Press enter|[›❯>]\s*1\.\s|\(y\/n\)|sign in|log in/i.test(data.terminal);
-      const ready = agent.kind === 'codex' && !agent.exited && !asking && data.terminal.trim().length > 0;
-      const working = agent.status === 'busy';
-      const signature = selectedId + ':' + (ready ? `ready:${working}` : hash(data.terminal));
-      if (ready && (list.dataset.signature !== signature || reset)) {
-        list.dataset.signature = signature;
-        list.innerHTML = working ? emptyState(`${kindName(agent)} is working`, 'The conversation shows here in a moment.', 'show-terminal', 'Show terminal', 'terminal')
-          : emptyState(`${kindName(agent)} is ready`, 'Send your first message below.', 'show-terminal', 'Show terminal', 'terminal');
-      } else if (!ready && (list.dataset.signature !== signature || reset)) {
-        const bottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
-        list.dataset.signature = signature;
-        list.innerHTML = `<div class="terminal-transcript-heading"><span>Live terminal output</span><button class="text-button" data-action="show-terminal">Show terminal ${icon('terminal')}</button></div><pre class="terminal-transcript">${escapeHtml(data.terminal || 'Session starting…')}</pre>`;
-        if (bottom || reset) scroller.scrollTop = scroller.scrollHeight;
+    // No transcript matched yet (a new or resumed session, an agent Synapse can't read): the chat never shows the raw
+    // terminal. A question the agent asks there gets a card that opens the terminal; otherwise the session reads as
+    // starting, ready or working, and prompts you send still show as they go.
+    const pendingTerminal = tab === 'conversation' && typeof data.terminal === 'string' && !records.some((r) => r.type === 'transcript');
+    if (pendingTerminal) {
+      const asking = !agent.exited && /Update available|Update now|Do you trust|trust the (?:files|contents)|Press enter|[›❯>]\s*1\.\s|\(y\/n\)|sign in|log in/i.test(data.terminal);
+      if (asking) {
+        const signature = `${selectedId}:asking`;
+        if (list.dataset.signature !== signature || reset) {
+          list.dataset.signature = signature;
+          list.innerHTML = emptyState(`${kindName(agent)} needs an answer`, 'It asks something before it starts (a sign-in, an update or a trust question). Answer below, or in its terminal; the conversation shows here after.', 'show-terminal', 'Open terminal', 'terminal');
+        }
+        $('message-count').textContent = '0';
+        return;
       }
-      $('message-count').textContent = '0';
-      return;
     }
     $('message-count').textContent = data.chat?.length || 0;
     $('messages-tab').setAttribute('aria-label', `Messages (${data.chat?.length || 0})`);
-    const signature = JSON.stringify([selectedId, tab, limit, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key)]); // status: the live line ends when it stops
+    const signature = JSON.stringify([selectedId, tab, limit, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key), pendingTerminal ? `${!!data.terminal.trim()}:${!!agent.exited}` : 0]); // status: the live line ends when it stops
     if (list.dataset.signature === signature && !reset) return;
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90, previousTop = scroller.scrollTop;
     list.dataset.signature = signature;
     renderedMessages = new Map(records.map((record) => [record.key, record]));
-    if (!records.length) {
-      list.innerHTML = tab === 'messages' ? emptyState('The conversation starts with a connection', 'Messages sent here and between linked agents appear in this view.', 'add-connection', 'Connect an agent', 'message') : emptyState('This session is ready to connect', agent.transcript ? 'Waiting for the first conversation entry. You can connect another agent or leave a message below.' : 'A readable transcript isn’t available for this agent yet. You can still share context and send messages.', 'add-connection', 'Add connection', 'message');
+    const sentNow = (outgoing.get(agent.id) || []).some((o) => Date.now() - o.at < 60_000);
+    if (!records.length && pendingTerminal && !sentNow) {
+      const started = !!data.terminal.trim(), working = agent.status === 'busy';
+      list.innerHTML = agent.exited ? emptyState(`${kindName(agent)} has ended`, 'This session ended before it wrote a conversation Synapse can read.', 'show-terminal', 'Show terminal', 'terminal')
+        : emptyState(!started ? `Starting ${kindName(agent)}…` : working ? `${kindName(agent)} is working` : `${kindName(agent)} is ready`, !started ? 'It opens in a moment.' : working ? 'The conversation shows here in a moment.' : 'Send your first message below.', 'show-terminal', 'Show terminal', 'terminal');
+      $('jump-latest').hidden = true; return;
+    }
+    if (!records.length && !sentNow) {
+      list.innerHTML = tab === 'messages' ? emptyState('No messages between agents yet', `When ${agent.name} and the agents it is linked to message each other, the chat shows here.`, 'add-connection', 'Link an agent', 'message') : emptyState('This session is ready to connect', agent.transcript ? 'Waiting for the first conversation entry. You can connect another agent or leave a message below.' : 'A readable transcript isn’t available for this agent yet. You can still share context and send messages.', 'add-connection', 'Add connection', 'message');
       $('jump-latest').hidden = true; return;
     }
     const existing = new Map([...list.querySelectorAll('[data-message-key]')].map((element) => [element.dataset.messageKey, element]));
@@ -2416,8 +2440,30 @@ function initialize() {
     }
     if (out.length) outgoing.set(agent.id, out); else outgoing.delete(agent.id);
     const fresh = [], items = [];
+    let lastFrom = null, lastAt = 0;
     for (const message of records) {
       const user = message.role === 'user' || message.human, tool = message.tool;
+      if (tab === 'messages' && !tool) {
+        // Messages: a group chat. Each agent with its picture and name as in the sidebar, you on the right; a run of
+        // messages from the same sender within five minutes shows the name once.
+        const from = message.human ? 'you' : message.from || message.fromName, cont = from === lastFrom && message.time - lastAt < 5 * 60_000;
+        lastFrom = from; lastAt = message.time;
+        const sig = `chat:${message.key}:${message.delivered}:${cont}:${titleOf(byId.get(message.from) || agent)}:${titleOf(byId.get(message.to) || agent)}`;
+        let element = existing.get(message.key);
+        if (!element || element.tagName !== 'ARTICLE') { element = document.createElement('article'); element.dataset.messageKey = message.key; if (!reset) element.dataset.enter = '1'; }
+        if (element.dataset.signature !== sig) {
+          element.dataset.signature = sig; fresh.push(element);
+          const time = message.time ? new Date(message.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+          const sender = message.human ? null : byId.get(message.from) || { kind: '', name: message.fromName || 'Agent' };
+          const name = message.human ? 'You' : (sender.id ? titleOf(sender) : '') || message.fromName || 'Agent'; // as the sidebar names it
+          const toAgent = byId.get(message.to), toName = toAgent ? titleOf(toAgent) : message.toName || (message.human ? titleOf(agent) : '');
+          const pics = message.human ? sentImages(message.text) : { text: message.text, images: [], files: [] };
+          element.className = `chat-msg ${message.human ? 'mine' : 'theirs'}${cont ? ' cont' : ''}${element.dataset.enter ? ' fresh-in' : ''}`;
+          element.innerHTML = `${message.human ? '' : `<div class="chat-face">${cont ? '' : (message.from && byId.has(message.from) ? `<button type="button" class="chat-who" data-agent="${escapeHtml(message.from)}" title="Open ${escapeHtml(name)}">${avatar(sender)}</button>` : avatar(sender))}</div>`}<div class="chat-col">${cont ? '' : `<header class="chat-head"><strong>${escapeHtml(name)}</strong>${toName && toName !== name && message.to !== agent.id ? `<span class="chat-to">to ${escapeHtml(toName)}</span>` : ''}${time ? `<time>${time}</time>` : ''}</header>`}<div class="chat-bubble">${fileChips(pics.files)}${pics.text.trim() ? `<div class="message-body md">${messageBody(pics.text, !!message.human, false)}</div>` : ''}</div>${message.human ? `<footer class="chat-foot">${icon(message.delivered ? 'check' : 'clock')}${message.delivered ? 'Picked up' : 'Waiting for its next prompt'}</footer>` : ''}</div>`;
+        }
+        items.push({ message, element });
+        continue;
+      }
       const note = !tool && ((message.type === 'shared' && !message.human) || !!message.teammate); // another agent's note: one line, opens on click
       const messageSignature = `${message.key}:${message.delivered}:${agent.name}${message.step != null ? `:${hash(message.text)}` : ''}`;
       let element = existing.get(message.key);
@@ -2797,9 +2843,9 @@ function initialize() {
   let panelRooms = null, panelRoomsAt = 0;
   const loadPanelRooms = () => { if (Date.now() - panelRoomsAt < 5000) return; panelRoomsAt = Date.now(); api('/api/rooms').then((d) => { panelRooms = d; inspectorSignature = ''; renderInspector(); }, () => {}); };
   const roomsOfAgent = (agent) => (panelRooms?.rooms || []).filter((r) => (r.agents || []).some((a) => a.id === agent.id && a.machine === panelRooms.me?.machine));
-  const roomsSigFor = (agent) => roomsOfAgent(agent).map((r) => r.id).join();
+  const roomsSigFor = (agent) => !ROOMS ? '' : roomsOfAgent(agent).map((r) => r.id).join();
   function roomSection(agent) {
-    if (agent.remote || !['claude', 'codex'].includes(agent.kind)) return '';
+    if (!ROOMS || agent.remote || !['claude', 'codex'].includes(agent.kind)) return '';
     loadPanelRooms();
     const mine = roomsOfAgent(agent);
     return `<section class="inspector-section"><div class="inspector-title-row"><h3 class="inspector-label">Rooms</h3><span class="count">${mine.length}</span></div>${mine.map((r) => `<button class="room-chip" data-open-room="${escapeHtml(r.id)}">${icon('users')}<span>${escapeHtml(r.name)}</span></button>`).join('')}<button class="add-context" data-add-to-room="${escapeHtml(agent.id)}">${icon('plus')}Add to a room</button></section>`;
@@ -2931,7 +2977,7 @@ function initialize() {
     ['new', 'New', 'my-project', 'Create'],
   ];
   const WS_HINTS = {
-    library: 'Workspaces in ~/.synapse/workspaces. The ones in your sidebar are marked.',
+    library: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.',
     clone: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.',
     open: 'Any repo, worktree or folder on this Mac.',
     new: 'Makes ~/.synapse/workspaces/<name> as a new git repo.',
@@ -2942,7 +2988,7 @@ function initialize() {
     try { const r = await desktopCall('project-library'); wsLibrary = r?.library || []; wsHome = r?.home || ''; } catch { wsLibrary = []; }
     wsMode = mode || (wsLibrary.some((w) => !w.added) ? 'library' : 'clone'); wsPick = 0;
     openModal('Add a workspace', `<div class="ws-add">
-      <div class="segmented-control ws-tabs" role="tablist" aria-label="How to add it">${WS_TABS.map(([k, label]) => `<button type="button" role="tab" data-ws-tab="${k}">${label}</button>`).join('')}</div>
+      <div class="segmented-control ws-tabs" role="tablist" aria-label="How to add it">${WS_TABS.map(([k, label]) => `<button type="button" role="tab" data-ws-tab="${k}">${icon({ library: 'grid', clone: 'download', open: 'folder', new: 'plus' }[k])}${label}</button>`).join('')}</div>
       <div class="ws-input"><input class="field" id="ws-value" spellcheck="false" autocomplete="off"><button type="button" class="button secondary" id="ws-browse">${icon('folder-plus')}Choose…</button></div>
       <div class="ws-list" id="ws-list" role="listbox" aria-label="Your workspaces"></div>
       <p class="ws-hint" id="ws-hint"></p>
@@ -2982,6 +3028,8 @@ function initialize() {
       const name = w.label || w.name;
       return `<button type="button" class="ws-row${i === wsPick ? ' on' : ''}" role="option" aria-selected="${i === wsPick}" data-i="${i}"><span class="ws-badge" style="--badge:oklch(70% 0.13 ${hueOf(w.path)})">${escapeHtml(name.slice(0, 1).toUpperCase())}</span><span class="ws-name">${escapeHtml(name)}</span><span class="ws-path">${escapeHtml(short(w.path))}</span>${w.added ? '<span class="ws-tag">In sidebar</span>' : ''}</button>`;
     }).join('') : `<p class="ws-empty">${wsLibrary.length ? 'No workspace matches.' : 'Nothing here yet. Clone a repo, add a folder or start a new one.'}</p>`;
+    // the project's picture over its letter, as in the sidebar
+    $('ws-list').querySelectorAll('.ws-row').forEach((row) => { const img = avatarImg(list[Number(row.dataset.i)]?.path, 'ws-logo'); if (img) row.querySelector('.ws-badge').append(img); });
     $('ws-list').querySelector('.ws-row.on')?.scrollIntoView({ block: 'nearest' });
     $('dialog-submit').disabled = !list.length;
   }
@@ -3051,7 +3099,6 @@ function initialize() {
   // panel with the agents on a rail, their models in a searchable list (favorites starred), the model's effort
   // levels, and the permission mode at the foot. Choices are remembered per agent; the agent's own default is used
   // until one is picked. The rail replaces the separate agent button.
-  const modelLists = new Map();
   const pickedModel = (kind) => getStorage(`synapse-new-model:${kind}`) || '';
   const pickedEffort = (kind) => getStorage(`synapse-new-effort:${kind}`) || '';
   const pickedMode = (kind) => getStorage(`synapse-new-mode:${kind}`) || '';
@@ -3062,7 +3109,7 @@ function initialize() {
     if (!modelLists.has(kind)) modelLists.set(kind, desktopCall('models', { kind }).catch(() => ({ models: [] })).then((r) => { modelLists.set(kind, r); if (newDraft.kind === kind) renderModel(); return r; }));
     return Promise.resolve(modelLists.get(kind));
   }
-  const knownModels = (kind) => { const l = modelLists.get(kind); return l && !(l instanceof Promise) ? l : null; };
+  function knownModels(kind) { const l = modelLists.get(kind); return l && !(l instanceof Promise) ? l : null; }
   // the effort that applies: the one picked, if this model has it; else nothing (the model's own default)
   function effortFor(kind, model) {
     const e = pickedEffort(kind), list = knownModels(kind);
@@ -3081,19 +3128,29 @@ function initialize() {
     b.innerHTML = `${who}<span class="mt-model">${escapeHtml(kind === 'shell' ? 'Shell' : PICKER_KINDS.includes(kind) ? model : profile.label || kind)}</span>${effortLabel ? `<span class="mt-effort">· ${escapeHtml(effortLabel)}</span>` : ''}${icon('chevron-down')}`;
     b.title = `${profile.label || kind}${PICKER_KINDS.includes(kind) ? ` · ${model}` : ''}  ⇧⌘M`;
   }
-  function openModelPicker() {
-    const anchor = $('new-model');
+  // what the picker acts on: the New session screen's choices (remembered per agent), or a running chat (chatPicker)
+  const newPicker = () => ({
+    anchor: $('new-model'), kind: newDraft.kind, kinds: Object.keys(desktop.profiles), modes: true,
+    choose: (k) => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); renderNew(); },
+    picked: (k) => pickedModel(k), effort: (k, m) => effortFor(k, m),
+    pick: (k, id) => { setStorage(`synapse-new-model:${k}`, id); renderModel(); },
+    setEffort: (k, e) => { setStorage(`synapse-new-effort:${k}`, e); renderModel(); },
+    focus: () => $('new-input').focus(),
+  });
+  function openModelPicker(ctx = newPicker()) {
+    const anchor = ctx.anchor;
     if (openMenu?.anchor === anchor) return closeMenu();
     closeMenu();
-    const el = document.createElement('div'); el.className = 'model-picker'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Agent and model');
-    let kind = newDraft.kind, query = '', active = -1, col = 'list', modeOpen = false; // active -1: on the chosen model
-    const kinds = Object.keys(desktop.profiles);
-    const choose = (k) => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); kind = k; query = ''; active = -1; renderNew(); paint(); };
-    const pickModel = (id) => { setStorage(`synapse-new-model:${kind}`, id); renderModel(); };
-    const close = () => { closeMenu(); $('new-input').focus(); };
+    const el = document.createElement('div'); el.className = `model-picker${ctx.chat ? ' in-chat' : ''}`; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Agent and model');
+    let kind = ctx.kind, query = '', active = -1, col = 'list', modeOpen = false; // active -1: on the chosen model
+    const kinds = ctx.kinds;
+    const choose = (k) => { ctx.choose(k); kind = k; query = ''; active = -1; paint(); };
+    const pickedModel = (k) => ctx.picked(k), effortFor = (k, m) => ctx.effort(k, m);
+    const pickModel = (id) => ctx.pick(kind, id);
+    const close = () => { closeMenu(); ctx.focus(); };
     function rows(list) {
       const favs = favorites(), q = query.toLowerCase().split(/\s+/).filter(Boolean);
-      const all = [{ id: '', label: list.current ? `Default (${list.current})` : 'Default', hint: 'What the agent is set to use', efforts: list.models[0]?.efforts, defaultEffort: list.models[0]?.defaultEffort }, ...list.models];
+      const all = [...(ctx.chat ? [] : [{ id: '', label: list.current ? `Default (${list.current})` : 'Default', hint: 'What the agent is set to use', efforts: list.models[0]?.efforts, defaultEffort: list.models[0]?.defaultEffort }]), ...list.models];
       const hit = (m) => q.every((w) => `${m.label} ${m.id} ${m.hint || ''}`.toLowerCase().includes(w));
       const groups = [];
       const fav = all.filter((m) => m.id && favs.has(`${kind}:${m.id}`) && hit(m));
@@ -3115,16 +3172,16 @@ function initialize() {
         if (active < 0) active = Math.max(0, flat.findIndex((m) => m.id === picked));
         active = Math.max(0, Math.min(active, flat.length - 1));
         let i = 0;
-        const items = groups.map(([g, ms]) => `<div class="mp-heading">${escapeHtml(g)}</div>${ms.map((m) => `<button type="button" class="mp-model${m.id === picked ? ' on' : ''}${i === active && col === 'list' ? ' hot' : ''}" data-model="${escapeHtml(m.id)}" data-i="${i++}" title="${escapeHtml(m.hint || '')}">${avatar({ kind, name: profile.label || kind })}<span class="mp-name">${escapeHtml(kind === 'opencode' && m.id ? m.id.split('/').slice(1).join('/') : m.label)}</span>${m.id === picked ? icon('check') : ''}${m.id ? `<span class="mp-star${favs.has(`${kind}:${m.id}`) ? ' on' : ''}" data-star="${escapeHtml(m.id)}" title="Favorite">${icon('star')}</span>` : ''}</button>`).join('')}`).join('');
+        const items = (ctx.note ? `<div class="mp-note">${escapeHtml(ctx.note(kind))}</div>` : '') + groups.map(([g, ms]) => `<div class="mp-heading">${escapeHtml(g)}</div>${ms.map((m) => `<button type="button" class="mp-model${m.id === picked ? ' on' : ''}${i === active && col === 'list' ? ' hot' : ''}" data-model="${escapeHtml(m.id)}" data-i="${i++}" title="${escapeHtml(m.hint || '')}">${avatar({ kind, name: profile.label || kind })}<span class="mp-name">${escapeHtml(kind === 'opencode' && m.id ? m.id.split('/').slice(1).join('/') : m.label)}</span>${m.id === picked ? icon('check') : ''}${m.id ? `<span class="mp-star${favs.has(`${kind}:${m.id}`) ? ' on' : ''}" data-star="${escapeHtml(m.id)}" title="Favorite">${icon('star')}</span>` : ''}</button>`).join('')}`).join('');
         middle = `<label class="mp-search">${icon('search')}<input type="search" placeholder="Search ${escapeHtml(profile.label || kind)} models…" spellcheck="false" value="${escapeHtml(query)}"></label><div class="mp-list">${items || '<div class="mp-empty">No model matches.</div>'}</div>`;
         const current = list.models.find((m) => m.id === picked) || (!picked && list.models[0]);
-        const levels = current?.efforts || [];
+        const levels = ctx.noEffort?.(kind) ? [] : current?.efforts || [];
         if (levels.length) {
           const chosen = effortFor(kind, picked) || '', def = current.defaultEffort || '';
           efforts = `<div class="mp-effort"><div class="mp-effort-head"><span>Effort</span><span>${escapeHtml(picked ? current.label : 'Default')}</span></div>${levels.map((e, n) => `<button type="button" class="mp-level${(chosen || def) === e.id ? ' on' : ''}" data-effort="${escapeHtml(e.id)}" title="${escapeHtml(e.hint || '')}"><span class="mp-bars">${levels.map((_, b) => `<i class="${b <= n ? 'f' : ''}" style="height:${4 + Math.round(8 * b / Math.max(1, levels.length - 1))}px"></i>`).join('')}</span>${escapeHtml(e.label)}${e.id === def ? '<span class="mp-tag">Default</span>' : ''}</button>`).join('')}</div>`;
         }
       }
-      const modes = knownModels(kind)?.modes || [], mode = modes.find((m) => m.id === pickedMode(kind)) || modes[0];
+      const modes = ctx.modes ? knownModels(kind)?.modes || [] : [], mode = modes.find((m) => m.id === pickedMode(kind)) || modes[0];
       const foot = modes.length ? `<div class="mp-foot"><span class="mp-foot-label">Permissions</span><button type="button" class="mp-mode" aria-expanded="${modeOpen}">${icon('shield')}<span>${escapeHtml(mode.label)}</span>${icon('chevron-down')}</button>${modeOpen ? `<div class="mp-modes">${modes.map((m) => `<button type="button" class="${m.id === mode.id ? 'on' : ''}" data-mode="${escapeHtml(m.id)}"><span>${escapeHtml(m.label)}<small>${escapeHtml(m.hint)}</small></span>${m.id === mode.id ? icon('check') : ''}</button>`).join('')}</div>` : ''}</div>` : '';
       const typing = document.activeElement?.matches?.('.mp-search input');
       el.innerHTML = `<div class="mp-rail">${rail}</div><div class="mp-models">${middle}</div>${efforts}${foot}`;
@@ -3143,7 +3200,7 @@ function initialize() {
       }
       if (t.dataset.kind) return choose(t.dataset.kind);
       if (t.dataset.model !== undefined) { pickModel(t.dataset.model); return close(); }
-      if (t.dataset.effort) { setStorage(`synapse-new-effort:${kind}`, t.dataset.effort); renderModel(); return close(); }
+      if (t.dataset.effort) { ctx.setEffort(kind, t.dataset.effort); return close(); }
       if (t.classList.contains('mp-mode')) { modeOpen = !modeOpen; return paint(); }
       if (t.dataset.mode !== undefined) { setStorage(`synapse-new-mode:${kind}`, t.dataset.mode); modeOpen = false; return paint(); }
     });
@@ -3153,7 +3210,7 @@ function initialize() {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); const d = e.key === 'ArrowDown' ? 1 : -1;
         if (col === 'rail') { const i = kinds.indexOf(kind); return choose(kinds[(i + d + kinds.length) % kinds.length]); }
-        if (col === 'effort') { const ls = [...el.querySelectorAll('.mp-level')], i = ls.findIndex((x) => x.classList.contains('on')); const n = ls[Math.max(0, Math.min(ls.length - 1, i + d))]; if (n) { setStorage(`synapse-new-effort:${kind}`, n.dataset.effort); renderModel(); paint(); } return; }
+        if (col === 'effort') { const ls = [...el.querySelectorAll('.mp-level')], i = ls.findIndex((x) => x.classList.contains('on')); const n = ls[Math.max(0, Math.min(ls.length - 1, i + d))]; if (n && !ctx.chat) { ctx.setEffort(kind, n.dataset.effort); paint(); } return; }
         active = Math.max(0, Math.min(flat.length - 1, active + d)); return paint();
       }
       if (e.key === 'ArrowLeft' && !(e.target.matches('input') && e.target.selectionStart > 0)) { e.preventDefault(); col = col === 'effort' ? 'list' : 'rail'; el.dataset.col = col; return paint(); }
@@ -3169,7 +3226,7 @@ function initialize() {
     if (below >= h || below >= r.top) el.style.top = `${Math.round(r.bottom + 6)}px`; else el.style.bottom = `${Math.round(innerHeight - r.top + 6)}px`;
     el.animate([{ opacity: 0, transform: 'translateY(-4px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
   }
-  $('new-model').onclick = openModelPicker;
+  $('new-model').onclick = () => openModelPicker();
   // ⇧⌘M opens it on the New session screen
   addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && e.metaKey && e.shiftKey && view === 'new') { e.preventDefault(); openModelPicker(); } });
   $('new-project').onclick = () => {
@@ -3442,8 +3499,7 @@ function initialize() {
     }
     add('Go to Overview', 'grid', () => navigate('overview'));
     add('Go to Connections', 'network', () => navigate('connections'));
-    add('Go to Rooms', 'users', () => navigate('rooms'));
-    add('New room', 'users', () => { navigate('rooms'); newRoom(); });
+    if (ROOMS) { add('Go to Rooms', 'users', () => navigate('rooms')); add('New room', 'users', () => { navigate('rooms'); newRoom(); }); }
     if (embedded) add('Go to Activity', 'activity', () => navigate('activity'));
     if (!embedded) add('Go to Canvas', 'canvas', () => (location.href = '/canvas'));
     if (embedded) { add('Settings', 'settings', () => desktopCall('settings').catch((e) => toast(e.message)), '⌘,'); add('Account & sharing', 'user', () => runDesktop('account')); }
@@ -4090,19 +4146,40 @@ function initialize() {
     if (event.key === 'ArrowUp' && i === 0) return $('open-search').focus();
     rows[Math.max(0, Math.min(rows.length - 1, i + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
   });
-  // the model, for Claude Code: /model sent to the session, as if typed
+  // The model of a running chat: the same picker as the New session screen, for this agent only. Claude Code
+  // switches in place (/model); Codex, OpenCode and Antigravity start the same conversation again on the new model
+  // (the desktop's 'model' action), which is a new session id: the chat follows it.
+  const SWITCHABLE = ['claude', 'codex', 'opencode', 'antigravity'];
+  function chatModelOf(agent, list) {
+    const p = chatModels.get(agent.id);
+    if (p?.model) return p.model;
+    const name = String(agent.modelName || '').toLowerCase();
+    return list?.models.find((m) => name && (name.startsWith(m.label.toLowerCase()) || name.includes(m.id.toLowerCase()) || m.label.toLowerCase().startsWith(name.split(' ')[0]) && agent.kind === 'claude'))?.id || '';
+  }
+  async function switchModel(agent, model, effort = '') {
+    const label = knownModels(agent.kind)?.models.find((m) => m.id === model)?.label || model;
+    try {
+      const r = await desktopCall('model', { id: agent.id, model, effort });
+      chatModels.set(r?.id || agent.id, { model, effort });
+      agent.modelName = label; renderMain();
+      if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
+    } catch (e) { toast(e.message, true); }
+  }
+  function chatPicker(agent) {
+    return {
+      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind], chat: true, modes: false,
+      choose: () => {}, picked: () => chatModelOf(agent, knownModels(agent.kind)),
+      effort: () => chatModels.get(agent.id)?.effort || '',
+      noEffort: (k) => k === 'claude', // Claude Code sets effort when a session starts
+      note: (k) => (k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
+      pick: (k, id) => { if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
+      setEffort: (k, e) => switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
+      focus: () => $('message-input').focus(),
+    };
+  }
   $('provider-label').addEventListener('click', () => {
-    const agent = byId.get(selectedId); if (!embedded || !agent?.owned || agent.kind !== 'claude') return;
-    // the label shows the new model right away; the transcript confirms it (with its version) a moment later
-    const pick = (model) => () => desktopCall('model', { id: agent.id, model }).then(() => {
-      const name = `${model[0].toUpperCase()}${model.slice(1)}`;
-      if (!agent.modelName?.startsWith(name)) { agent.modelName = name; renderMain(); }
-    }).catch((e) => toast(e.message));
-    loadModels('claude').then((r) => {
-      if (selectedId !== agent.id) return;
-      const family = (m) => m.label.split(' ')[0];
-      dropdown($('provider-label'), [{ heading: 'Switch model' }, ...r.models.map((m) => ({ label: m.label, hint: m.hint, icon: agent.modelName?.startsWith(family(m)) ? 'check' : null, run: pick(m.id) }))]);
-    });
+    const agent = byId.get(selectedId); if (!embedded || !agent?.owned || !SWITCHABLE.includes(agent.kind)) return;
+    loadModels(agent.kind).then(() => { if (selectedId === agent.id) openModelPicker(chatPicker(agent)); });
   });
   // Files wait above the message, images as thumbnails and the rest as chips with their name (× removes one),
   // and go in as paths when it is sent: Claude Code and Codex read files and images from paths.

@@ -1,5 +1,6 @@
-// Real Electron test: the bottom bar has no todos, account or connections buttons; an agent's panel has "Add to a
-// room", which makes a room with it; the room's agent picker groups agents by project.
+// Real Electron test: the bottom bar has no todos, account, connections or Rooms buttons; an agent's Details panel
+// has no Rooms section (Rooms are switched off for now) and no empty sections; Messages reads as the agents'
+// group chat (names and pictures as in the sidebar, you on the right, no composer).
 // (setup shared with gui-queue.cjs)
 // Real Electron test for queued prompts. A stand-in "claude" takes its state from a control file and records what is
 // typed into it. Prompts sent while it works (or waits on a question) wait in the GUI and go in one at a time, in
@@ -73,22 +74,40 @@ const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), 
   for (const cwd of [projA, projB]) await native(`synapse.pty.spawn({ cwd: ${JSON.stringify(cwd)}, kind: 'claude', command: ${JSON.stringify(`exec ${claude}`)}, cols: 80, rows: 24 })`);
   await until(() => fs.existsSync(path.join(ctl, 'slot-1')), 'two agents');
   await until(async () => (await ui(`document.querySelectorAll('.session-row').length`)) >= 2, 'both in the sidebar', 40000);
-  await until(async () => { await ui(`[...document.querySelectorAll('.session-row')].find((r) => /alpha/.test(r.textContent))?.click()`); return ui(`!!document.querySelector('[data-add-to-room]')`); }, 'Add to a room in the panel', 40000).catch(async (e) => { console.error(await ui(`document.getElementById('inspector')?.innerText.slice(0, 600)`)); throw e; });
+  // Rooms are switched off for now (ROOMS in public/workspace.mjs): no button, no panel section
+  await until(async () => { const row = await ui(`!!document.querySelector('.session-row[data-agent^="desktop-"]') && [...document.querySelectorAll('.session-row')].some((r) => /alpha/.test(r.textContent)) && [...document.querySelectorAll('.session-row')].some((r) => /beta/.test(r.textContent))`); if (!row) return false; await ui(`[...document.querySelectorAll('.session-row')].find((r) => /alpha/.test(r.textContent))?.click()`); return ui(`document.querySelector('.det-folder-name')?.textContent === 'alpha'`); }, 'the Details panel of alpha', 40000).catch(async (e) => { console.error(await ui(`document.getElementById('inspector')?.innerText.slice(0, 600)`)); throw e; });
+  assert.equal(await ui(`!!document.querySelector('[data-add-to-room], .room-chip')`), false, 'no Rooms section in Details');
+  assert.equal(await ui(`getComputedStyle(document.getElementById('rooms-nav')).display`), 'none', 'no Rooms button');
   assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Connected agents')`), false, 'no empty connections section');
+  assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Recent messages')`), false, 'no empty messages section');
   assert.equal(await ui(`[...document.querySelectorAll('[data-inspector-tab]')].map((b) => b.dataset.inspectorTab).join()`), 'details,browser');
-  await ui(`document.querySelector('[data-add-to-room]').click()`);
-  await until(() => ui(`!!document.getElementById('room-new-name')`), 'the room dialog');
-  await ui(`document.getElementById('room-new-name').value = 'launch'; document.getElementById('dialog-submit').click()`);
-  await until(() => ui(`[...document.querySelectorAll('.room-chip')].some((c) => c.textContent.includes('launch'))`), 'the panel shows the room', 20000);
   if (process.env.ROOMS_SHOT) fs.writeFileSync(`${process.env.ROOMS_SHOT}-panel.png`, (await win.webContents.capturePage()).toPNG());
-  await ui(`document.querySelector('.room-chip').click()`);
-  await until(() => ui(`!!document.querySelector('[data-room-add-agent]')`), 'the room');
-  await ui(`document.querySelector('[data-room-add-agent]').click()`);
-  await until(() => ui(`!!document.querySelector('.room-picker')`), 'the picker');
-  assert.deepEqual(await ui(`[...document.querySelectorAll('.room-picker-group h4')].map((h) => h.firstChild.textContent)`), ['beta']);
-  if (process.env.ROOMS_SHOT) await new Promise((r) => setTimeout(r, 600)), fs.writeFileSync(`${process.env.ROOMS_SHOT}-picker.png`, (await win.webContents.capturePage()).toPNG());
-  await ui(`document.querySelector('.room-picker input').click(); document.getElementById('dialog-submit').click()`);
-  await until(() => ui(`document.querySelectorAll('.room-agent').length === 2`), 'both agents in the room', 20000);
+  // Messages: the agents' group chat. Names and pictures as in the sidebar, you on the right, a run from one sender
+  // shows the name once, full text (no one-line folds), and no composer: you write to the agent in Conversation.
+  // alpha is the open agent (the stub's id is tm-<pid>); Adversary an agent elsewhere that it talks with
+  const alphaId = `tm-${pidOf(0)}`, betaId = 'adversary-1';
+  assert.ok(await ui(`!!document.querySelector('.session-row[data-agent="${alphaId}"]')`), 'alpha in the sidebar');
+  const t0 = Date.now() - 20 * 60_000, msg = (i, from, fromName, to, toName, text) => ({ id: `m${i}`, from, fromName, to, toName, text, t: t0 + i * 60_000, delivered: true });
+  fs.writeFileSync(path.join(state, 'messages.json'), JSON.stringify([
+    msg(1, betaId, 'Adversary', alphaId, 'alpha', 'Adversarial review of the GaitFM v4 report. Three blockers:\n\n1. The eval channels leak into training.\n2. No clean-vs-leaky table.\n3. The prereg is not frozen.'),
+    msg(2, alphaId, 'alpha', betaId, 'Adversary', 'Thanks, every point is valid and we are fixing all of them before any training.'),
+    msg(3, alphaId, 'alpha', betaId, 'Adversary', 'Audit results are in. Stopping before any training as agreed.'),
+    msg(4, betaId, 'Adversary', alphaId, 'alpha', 'Good audit, and stopping was right. Responses:\n\n- **Leak**: exclude all eval channels.\n- **Table**: run it on the 5 existing checkpoints.'),
+    msg(5, 'synapse-user', 'You', alphaId, 'alpha', 'Go ahead with step 2 once both of you agree.'),
+    msg(6, betaId, 'Adversary', alphaId, 'alpha', 'Verified all 3 fixes in the file. Signed off.'),
+  ]));
+  await ui(`document.querySelector('.session-row[data-agent="${alphaId}"]').click()`);
+  await until(() => ui(`!document.getElementById('messages-tab').hidden`), 'the Messages tab');
+  await ui(`document.getElementById('messages-tab').click()`);
+  await until(() => ui(`document.querySelectorAll('.chat-msg').length === 6`), 'six chat messages', 20000);
+  assert.equal(await ui(`document.querySelector('#thread-view .composer-region').hidden`), true, 'no composer on Messages');
+  const alphaName = await ui(`document.querySelector('.session-row[data-agent="${alphaId}"] .session-name')?.textContent`);
+  assert.deepEqual(await ui(`[...document.querySelectorAll('.chat-msg .chat-head strong')].map((e) => e.textContent)`), ['Adversary', alphaName, 'Adversary', 'You', 'Adversary'], 'names as in the sidebar; a run from one sender shows its name once');
+  assert.equal(await ui(`document.querySelectorAll('.chat-msg.mine').length`), 1, 'yours on the right');
+  assert.match(await ui(`document.querySelector('.chat-msg .chat-bubble').textContent`), /prereg is not frozen/, 'the whole message, not a one-line gist');
+  if (process.env.MSG_SHOT) { await new Promise((r) => setTimeout(r, 700)); fs.writeFileSync(`${process.env.MSG_SHOT}.png`, (await win.webContents.capturePage()).toPNG()); }
+  await ui(`document.getElementById('conversation-tab').click()`);
+  await until(() => ui(`document.querySelector('#thread-view .composer-region').hidden === false`), 'the composer is back in Conversation');
   assert.deepEqual(errors.filter((e) => !/Autofill|favicon/i.test(e)), []);
   if (process.env.ROOMS_SHOT) { await new Promise((r) => setTimeout(r, 600)); fs.writeFileSync(`${process.env.ROOMS_SHOT}-room.png`, (await win.webContents.capturePage()).toPNG()); }
   console.log('gui-rooms: ok');
