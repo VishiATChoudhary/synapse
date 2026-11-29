@@ -26,7 +26,7 @@ const AGENTS = [
   ), { question: 'Allow Claude to run `npm run migrate`?', options: ['Yes', 'Yes, and don\'t ask again', 'No'] }],
   ['rate-limit', 'codex', 0, 'rate-limit', say(
     ['user', 'Add per-tenant rate limits to the public API.'],
-    ['assistant', 'Token bucket per tenant in Redis. Limits live in `config/limits.yaml`. 42 tests passing.'],
+    ['assistant', '## Rate limits\n\nToken bucket per tenant in Redis, refilled every\nsecond. Limits live in `config/limits.yaml`.\n\n| Plan | Requests/min | Burst |\n|---|--:|--:|\n| Free | 60 | 20 |\n| Team | 600 | 200 |\n| Enterprise | 6000 | 2000 |\n\n### What changed\n\n- New `RateLimiter` middleware\n  - reads the tenant from the API key\n  - answers **429** with `Retry-After`\n- [x] 42 tests passing\n- [ ] load test on staging\n\n> Limits are per tenant, not per key, so one noisy key can starve the others.\n\nDocs: [rate limiting](https://example.com/docs/limits).'],
   )],
   ['auth-review', 'claude', 0, 'review', say(
     ['user', 'Review the auth branch before it merges.'],
