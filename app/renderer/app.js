@@ -658,6 +658,40 @@ async function orchAct(action, args) {
       closeSlots(open); await refresh();
       return { removed: w.name, closedSessions: open.length, ...(r?.saved && r.files ? { savedChanges: r.files, onBranch: r.branch } : {}) };
     }
+    case 'integrations': {
+      const [c, plugins, keys] = await Promise.all([synapse.connectors.list(), synapse.plugins.list().catch(() => []), synapse.keys.list().catch(() => [])]);
+      const q = String(args.search || '').trim().toLowerCase();
+      return {
+        connectors: c.connectors.map((x) => ({ name: x.name, label: x.label, status: x.status, agents: Object.keys(x.agents).filter((k) => x.agents[k]), ...(x.url ? { url: x.url } : { command: [x.command, ...(x.args || [])].join(' ') }) })),
+        presets: Object.entries(c.presets).filter(([k]) => k !== 'custom').map(([k, p]) => `${k} (${p.label})`),
+        alsoInAgents: (c.others || []).map((o) => `${o.name} (only in ${o.agent})`),
+        plugins: { installed: plugins.filter((p) => p.installed).map((p) => ({ id: p.id, enabled: p.enabled })), ...(q ? { matches: plugins.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(q)).slice(0, 25).map((p) => ({ id: p.id, installed: p.installed, description: p.description.slice(0, 160) })) } : { available: plugins.length }) },
+        apiKeys: keys.map((k) => ({ provider: k.label, saved: k.saved })),
+      };
+    }
+    case 'connector-add': {
+      const added = await synapse.connectors.paste(String(args.add || ''));
+      return { added: added.map((c) => ({ name: c.name, status: c.status, ...(c.status === 'ready' ? {} : { next: 'call synapse_orch_connector_login' }) })), note: 'New agent sessions get it; running ones when they restart.' };
+    }
+    case 'connector-login': {
+      const c = (await synapse.connectors.list()).connectors.find((x) => x.name === args.connector || x.id === args.connector);
+      if (!c) throw new Error(`No connector called ${args.connector}.`);
+      const r = await synapse.connectors.login(c.id);
+      return { connected: r.label, account: r.account || null };
+    }
+    case 'connector-remove': {
+      const c = (await synapse.connectors.list()).connectors.find((x) => x.name === args.connector || x.id === args.connector);
+      if (!c) throw new Error(`No connector called ${args.connector}.`);
+      await synapse.connectors.remove(c.id);
+      return { removed: c.name };
+    }
+    case 'plugin': {
+      const action = String(args.action || ''), id = String(args.plugin || '').trim();
+      if (action === 'add-marketplace') { const all = await synapse.plugins.market(id); return { added: id, plugins: all.length }; }
+      const p = await synapse.plugins.action(action, id);
+      return { plugin: id, installed: !!p?.installed, enabled: !!p?.enabled, note: 'New Claude sessions have it.' };
+    }
+    case 'settings': { openSettings(String(args.page || 'general')); return { opened: args.page }; }
     default: throw new Error(`Unknown orchestrator action "${action}".`);
   }
 }

@@ -1315,6 +1315,8 @@ handle('connectors:remove', async ({ id }) => { connectors.remove(id); await syn
 handle('connectors:login', ({ id, browser }) => connectorLogin(id, !!browser));
 handle('connectors:adopt', async ({ agent, name }) => { const c = connectors.adopt(agent, name); await syncConnectors(); return connectors.view(c); });
 handle('connectors:sync', () => syncConnectors());
+handle('connectors:paste', async ({ text }) => { const added = connectors.addPasted(String(text || '').slice(0, 20000)); await syncConnectors(); return added.map(connectors.view); });
+handle('plugins:market', ({ source }) => connectors.addMarketplace(source, CLAUDE_CLI, cleanEnv()));
 handle('plugins:list', () => connectors.plugins());
 // paths in the agents' configs follow the app (an update or a move): written again at each start
 app.whenReady().then(() => setTimeout(() => { if (connectors.list().length) syncConnectors(); }, 4000));

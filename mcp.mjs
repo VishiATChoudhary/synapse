@@ -157,6 +157,19 @@ const ORCH_TOOLS = [
   { name: 'synapse_orch_worktree_close', description: 'Delete a worktree: its sessions close and the folder is removed. With safe deletion on (the default), uncommitted work is committed to its branch first. Get the user\'s yes first.',
     inputSchema: { type: 'object', properties: { ...placeArgs, force: { type: 'boolean', description: 'Only when safe deletion is off and the user agreed to lose uncommitted changes' } }, required: ['worktree'] },
     run: (me, a) => orch(me, 'worktree-close', a) },
+  { name: 'synapse_orch_integrations', description: 'What the user\'s agents are connected to: connectors (MCP servers every agent gets: name, status, which agents), the presets that can be added in one step, Claude plugins (installed ones, plus matches for search), and which API keys are saved (never the keys).',
+    inputSchema: { type: 'object', properties: { search: { type: 'string', description: 'Find plugins whose name or description has this' } } }, run: (me, a) => orch(me, 'integrations', a) },
+  { name: 'synapse_orch_connector_add', description: 'Add an MCP server for all the user\'s agents (Claude Code, Codex, OpenCode). Give what you have: a preset name (linear, notion, github, stripe, ...), a server URL, a command (npx -y some-mcp, claude mcp add ..., codex mcp add ...), or a JSON config with mcpServers. If it needs a sign-in, call synapse_orch_connector_login next. Never put a secret the user did not give you in it.',
+    inputSchema: { type: 'object', properties: { add: { type: 'string', description: 'Preset, URL, command or JSON' } }, required: ['add'] }, run: (me, a) => orch(me, 'connector-add', a) },
+  { name: 'synapse_orch_connector_login', description: 'Open the sign-in window for a connector that needs it (status needs-login or reconnect). The user signs in there; this waits until they do.',
+    inputSchema: { type: 'object', properties: { connector: { type: 'string', description: 'Connector name' } }, required: ['connector'] }, run: (me, a) => orch(me, 'connector-login', a) },
+  { name: 'synapse_orch_connector_remove', description: 'Remove a connector from every agent. Ask the user first.',
+    inputSchema: { type: 'object', properties: { connector: { type: 'string' } }, required: ['connector'] }, run: (me, a) => orch(me, 'connector-remove', a) },
+  { name: 'synapse_orch_plugin', description: 'Claude Code plugins: install, uninstall, enable or disable one (name@marketplace, from synapse_orch_integrations search), or add-marketplace with a GitHub repo (owner/repo) or git URL so its plugins can be installed.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['install', 'uninstall', 'enable', 'disable', 'add-marketplace'] }, plugin: { type: 'string', description: 'name@marketplace, or for add-marketplace the repo' } }, required: ['action', 'plugin'] },
+    run: (me, a) => orch(me, 'plugin', a) },
+  { name: 'synapse_orch_settings', description: 'Open Synapse Settings on a page for the user: keys (API keys: the user pastes keys there, never into the chat), connectors, agents, browser, logins, appearance, general.',
+    inputSchema: { type: 'object', properties: { page: { type: 'string', enum: ['keys', 'connectors', 'agents', 'browser', 'logins', 'appearance', 'general'] } }, required: ['page'] }, run: (me, a) => orch(me, 'settings', a) },
 ];
 async function orch(me, action, args = {}) {
   let at;
