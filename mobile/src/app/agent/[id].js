@@ -9,7 +9,8 @@ import { RenameSheet } from '../../Rename';
 import { Shell } from '../../Shell';
 import { SlashMenu, useSlash } from '../../Slash';
 import { source, useAgent, useSynapse } from '../../store';
-import { FONT, R, round, useTheme } from '../../theme';
+import { KindLogo, titleOf } from '../../Sidebar';
+import { FONT, R, round, useDesk, useTheme } from '../../theme';
 import { Button, Dots, FadeIn, Mark, Markdown, Meta, Press, haptic } from '../../ui';
 
 const IOS = Platform.OS === 'ios';
@@ -58,6 +59,14 @@ function Message({ m, agentId, last, busy }) {
   const media = m.media?.length ? <MediaStrip media={m.media} /> : null;
   if (m.flow) return <View style={{ gap: 10 }}><Flow flow={m.flow} running={busy && last} />{media}</View>;
   if (m.tools) return <View style={{ gap: 10 }}><Tools tools={m.tools} />{media}<LinkChips agentId={agentId} text={m.tools.join('\n')} /></View>;
+  if (m.role === 'user' && t.desk) return (
+    <View style={{ alignSelf: 'flex-end', maxWidth: '88%', gap: 10, marginTop: 8 }}>
+      <View style={{ backgroundColor: t.bubble, borderRadius: 18, paddingVertical: 9, paddingHorizontal: 15 }}>
+        <Markdown text={m.text} />
+      </View>
+      {media}
+    </View>
+  );
   if (m.role === 'user') return (
     <View style={{ alignSelf: 'flex-end', maxWidth: '85%', gap: 10 }}>
       {/* the tucked corner points at the sender, like Messages */}
@@ -103,6 +112,65 @@ function Title({ a, onPress }) {
   );
 }
 
+const KIND = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity', opencode: 'OpenCode', 'cursor-agent': 'Cursor', copilot: 'Copilot', amp: 'Amp', shell: 'Shell' };
+
+// the desktop's top bar: project / session title, then the session's state
+function TopBar({ a, onRename }) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const state = a.needs ? ['Needs you', t.sig] : a.status === 'busy' ? ['Working', t.sig] : ['Idle', t.ink3];
+  return (
+    <View style={{ paddingTop: insets.top, backgroundColor: t.paper }}>
+      <View style={{ height: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18 }}>
+        <Press onPress={onRename} sink={0.97} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 }} accessibilityLabel={`${a.name}, rename`}>
+          <Text style={{ fontSize: 15, color: t.ink2, flexShrink: 0, maxWidth: '40%' }} numberOfLines={1}>{a.project.label}{a.worktree ? ` · ${a.worktree}` : ''}</Text>
+          <Text style={{ fontSize: 15, color: t.ink3 }}>/</Text>
+          <Text style={{ fontSize: 15, fontWeight: '600', color: t.ink, flexShrink: 1 }} numberOfLines={1}>{titleOf(a)}</Text>
+        </Press>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: state[1] }} />
+          <Text style={{ fontSize: 13, color: t.ink2 }}>{state[0]}</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// the desktop's composer: a raised box, the agent underneath, send on the right
+function DeskComposer({ a, text, setText, send, busy, ready, menu, bottom }) {
+  const t = useTheme();
+  return (
+    <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: bottom }}>
+      <SlashMenu menu={menu} onPick={setText} />
+      <View style={{ borderWidth: 1, borderColor: t.ruleStrong, borderRadius: 22, paddingTop: 12, paddingRight: 10, paddingBottom: 8, paddingLeft: 16, backgroundColor: t.card,
+        shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 20, shadowOffset: { width: 0, height: 6 } }}>
+        <TextInput value={text} onChangeText={setText} multiline placeholder={busy ? 'Queue a prompt. / commands' : 'Ask anything. / commands'} placeholderTextColor={t.ink3}
+          style={{ minHeight: 44, maxHeight: 200, fontSize: 15, lineHeight: 22, color: t.ink, paddingTop: 2, paddingRight: 6, outlineWidth: 0 }} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: t.rule, borderRadius: 10, paddingVertical: 5, paddingHorizontal: 9 }}>
+            <KindLogo kind={a.kind} size={15} />
+            <Text style={{ fontSize: 13, color: t.sec }}>{KIND[a.kind] || a.kind}</Text>
+          </View>
+          <Text style={{ fontSize: 13, color: t.ink2 }}>Live session</Text>
+          <View style={{ flex: 1 }} />
+          {busy && !ready ? (
+            <Press onPress={() => { haptic.tap(); source.stop(a.id); }} sink={0.88} accessibilityLabel="Stop"
+              style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: t.ink, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 10, height: 10, borderRadius: 2, backgroundColor: t.paper }} />
+            </Press>
+          ) : (
+            <Press onPress={send} disabled={!ready} sink={0.88} accessibilityLabel="Send"
+              style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: ready ? t.ink : t.wash, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: ready ? t.paper : t.ink3 }}>↑</Text>
+            </Press>
+          )}
+        </View>
+      </View>
+      <Text style={{ fontSize: 12, color: t.ink3, textAlign: 'center', marginTop: 8 }}>Sent straight to this session; while it works, prompts wait in line and go in order.</Text>
+    </View>
+  );
+}
+
 export default function Agent() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -112,6 +180,7 @@ export default function Agent() {
   const [text, setText] = useState('');
   const [renaming, setRenaming] = useState(null);
   const [keyboard, setKeyboard] = useState(false);
+  const desk = useDesk();
   const menu = useSlash(id, a?.shell || a?.inApp === false ? '' : text);
   const scroll = useRef(null);
   const atEnd = useRef(true); // following the end: content that grows or shrinks (images, a shorter reply) keeps the end in view
@@ -132,8 +201,8 @@ export default function Agent() {
     </View>
   );
   if (a.shell) return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior={IOS ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
-      <Stack.Screen options={{ headerTitle: () => <Title a={a} /> }} />
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior={IOS ? 'padding' : undefined} keyboardVerticalOffset={desk ? 0 : insets.top + 44}>
+      {desk ? <><Stack.Screen options={{ headerShown: false }} /><TopBar a={a} /></> : <Stack.Screen options={{ headerShown: true, headerTitle: () => <Title a={a} /> }} />}
       <Shell a={a} />
     </KeyboardAvoidingView>
   );
@@ -149,15 +218,16 @@ export default function Agent() {
   const about = a.about?.trim();
   const bottom = keyboard ? 8 : insets.bottom + 8;
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior={IOS ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
-      <Stack.Screen options={{ headerTitle: () => <Title a={a} onPress={() => { haptic.pick(); setRenaming(a); }} /> }} />
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.paper }} behavior={IOS ? 'padding' : undefined} keyboardVerticalOffset={desk ? 0 : insets.top + 44}>
+      {desk ? <><Stack.Screen options={{ headerShown: false }} /><TopBar a={a} onRename={() => { haptic.pick(); setRenaming(a); }} /></>
+        : <Stack.Screen options={{ headerShown: true, headerTitle: () => <Title a={a} onPress={() => { haptic.pick(); setRenaming(a); }} /> }} />}
       <ScrollView
-        ref={scroll} contentContainerStyle={{ padding: 20, paddingBottom: 12, gap: 18 }} scrollEventThrottle={100}
+        ref={scroll} contentContainerStyle={desk ? { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12, gap: 18 } : { padding: 20, paddingBottom: 12, gap: 18 }} scrollEventThrottle={100}
         onScroll={({ nativeEvent: e }) => { atEnd.current = e.contentOffset.y + e.layoutMeasurement.height >= e.contentSize.height - 80; }}
         onContentSizeChange={() => { if (atEnd.current) scroll.current?.scrollToEnd({ animated: false }); }}
         keyboardDismissMode={IOS ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled"
       >
-        {!!about && (
+        {!!about && !desk && (
           <Pressable onPress={() => setRenaming(a)} style={{ backgroundColor: t.card, ...round(R.row), paddingVertical: 12, paddingHorizontal: 14, gap: 3 }}>
             <Text style={{ fontFamily: FONT.sansMedium, fontSize: 12, color: t.ink3 }}>About</Text>
             <Text style={{ fontFamily: FONT.sans, fontSize: 14, lineHeight: 20, color: t.ink2 }} numberOfLines={3}>{about}</Text>
@@ -176,6 +246,8 @@ export default function Agent() {
         <View style={{ margin: 12, marginBottom: insets.bottom + 8, backgroundColor: t.card, ...round(R.row), padding: 14 }}>
           <Meta>Runs outside the Synapse app on your computer, so you can only read it here.</Meta>
         </View>
+      ) : desk ? (
+        <DeskComposer a={a} text={text} setText={setText} send={send} busy={busy} ready={ready} menu={menu} bottom={bottom} />
       ) : (
         <View style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: bottom }}>
           <SlashMenu menu={menu} onPick={setText} />

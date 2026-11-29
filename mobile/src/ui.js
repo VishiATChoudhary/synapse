@@ -173,8 +173,8 @@ export function Sheet({ visible, onClose, children }) {
 function inline(text, t, key = 0) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
   return parts.map((p, i) => {
-    if (p.startsWith('**')) return <Text key={`${key}-${i}`} style={{ fontFamily: FONT.sansMedium }}>{p.slice(2, -2)}</Text>;
-    if (p.startsWith('`')) return <Text key={`${key}-${i}`} style={{ fontFamily: FONT.mono, fontSize: 13, backgroundColor: t.wash }}>{p.slice(1, -1)}</Text>;
+    if (p.startsWith('**')) return <Text key={`${key}-${i}`} style={t.desk ? { fontWeight: '600' } : { fontFamily: FONT.sansMedium }}>{p.slice(2, -2)}</Text>;
+    if (p.startsWith('`')) return <Text key={`${key}-${i}`} style={{ fontFamily: t.desk ? 'Menlo' : FONT.mono, fontSize: 13, backgroundColor: t.wash }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith('*') && p.length > 2) return <Text key={`${key}-${i}`} style={{ fontStyle: 'italic' }}>{p.slice(1, -1)}</Text>;
     return p;
   });
@@ -182,15 +182,21 @@ function inline(text, t, key = 0) {
 
 export function Markdown({ text, color }) {
   const t = useTheme();
-  const base = { fontFamily: FONT.sans, fontSize: 16, lineHeight: 24, color: color || t.ink };
+  // wide (iPhone Duo open): the desktop's system font and sizes
+  const base = t.desk ? { fontSize: 15, lineHeight: 23, color: color || t.ink } : { fontFamily: FONT.sans, fontSize: 16, lineHeight: 24, color: color || t.ink };
+  const bold = t.desk ? { fontWeight: '600' } : { fontFamily: FONT.sansMedium };
   // fenced code (and a diagram still being drawn on the computer) shows as code, everything else line by line
-  const parts = String(text).split(/^```[^\n]*\n([\s\S]*?)(?:^```\s*$|(?![\s\S]))/m);
+  // parts: text, language, code, text, language, code, ...
+  const parts = String(text).split(/^```([^\n]*)\n([\s\S]*?)(?:^```\s*$|(?![\s\S]))/m);
   if (parts.length > 1) return (
     <View style={{ gap: 6 }}>
-      {parts.map((p, i) => (i % 2
-        ? <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} style={{ backgroundColor: t.wash, ...round(R.chip) }} contentContainerStyle={{ padding: 12 }}>
-            <Text selectable style={{ fontFamily: FONT.mono, fontSize: 13, lineHeight: 19, color: color || t.ink }}>{p.replace(/\n$/, '')}</Text>
-          </ScrollView>
+      {parts.map((p, i) => (i % 3 === 1 ? null : i % 3 === 2
+        ? <View key={i} style={t.desk ? { backgroundColor: t.card, borderWidth: 1, borderColor: t.rule, borderRadius: 10, overflow: 'hidden', marginVertical: 6 } : { backgroundColor: t.wash, ...round(R.chip), overflow: 'hidden' }}>
+            {t.desk && <Text style={{ fontSize: 11.5, color: t.ink2, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: t.rule }}>{parts[i - 1].trim() || 'code'}</Text>}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12 }}>
+              <Text selectable style={{ fontFamily: t.desk ? 'Menlo' : FONT.mono, fontSize: 13, lineHeight: 19, color: color || t.ink }}>{p.replace(/\n$/, '')}</Text>
+            </ScrollView>
+          </View>
         : p.trim() ? <Markdown key={i} text={p.trim()} color={color} /> : null))}
     </View>
   );
@@ -198,7 +204,7 @@ export function Markdown({ text, color }) {
     <View style={{ gap: 6 }}>
       {text.split('\n').filter((l, i, all) => l.trim() || (i && all[i - 1].trim())).map((line, i) => {
         const h = line.match(/^#{1,3}\s+(.*)/);
-        if (h) return <Text key={i} style={[base, { fontFamily: FONT.sansMedium, color: color || t.ink, marginTop: 4 }]}>{inline(h[1], t, i)}</Text>;
+        if (h) return <Text key={i} style={[base, bold, { color: color || t.ink, marginTop: 4 }]}>{inline(h[1], t, i)}</Text>;
         const li = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/);
         if (li) return (
           <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
