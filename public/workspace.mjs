@@ -2371,36 +2371,37 @@ function initialize() {
     if (arriving) { list.dataset.shownFor = selectedId; list.dataset.waitingFor = ''; list.classList.remove('stale', 'entering'); void list.offsetWidth; list.classList.add('entering'); reset = true; }
     scroller.setAttribute('aria-busy', 'false');
     const data = cached.data, records = messageRecords(data);
-    if (tab === 'conversation' && typeof data.terminal === 'string') {
-      // Codex with no conversation yet (it writes none before the first prompt) is ready for it: its welcome screen is
-      // noise. The terminal shows only while it asks something there (an update or trust question). Other agents
-      // land here before Synapse has matched them to their transcript (a resumed Claude, say): their terminal is the
-      // only view of the conversation, so it stays
-      const asking = /Update available|Update now|Do you trust|trust the (?:files|contents)|Press enter|[›❯>]\s*1\.\s|\(y\/n\)|sign in|log in/i.test(data.terminal);
-      const ready = agent.kind === 'codex' && !agent.exited && !asking && data.terminal.trim().length > 0;
-      const working = agent.status === 'busy';
-      const signature = selectedId + ':' + (ready ? `ready:${working}` : hash(data.terminal));
-      if (ready && (list.dataset.signature !== signature || reset)) {
-        list.dataset.signature = signature;
-        list.innerHTML = working ? emptyState(`${kindName(agent)} is working`, 'The conversation shows here in a moment.', 'show-terminal', 'Show terminal', 'terminal')
-          : emptyState(`${kindName(agent)} is ready`, 'Send your first message below.', 'show-terminal', 'Show terminal', 'terminal');
-      } else if (!ready && (list.dataset.signature !== signature || reset)) {
-        const bottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90;
-        list.dataset.signature = signature;
-        list.innerHTML = `<div class="terminal-transcript-heading"><span>Live terminal output</span><button class="text-button" data-action="show-terminal">Show terminal ${icon('terminal')}</button></div><pre class="terminal-transcript">${escapeHtml(data.terminal || 'Session starting…')}</pre>`;
-        if (bottom || reset) scroller.scrollTop = scroller.scrollHeight;
+    // No transcript matched yet (a new or resumed session, an agent Synapse can't read): the chat never shows the raw
+    // terminal. A question the agent asks there gets a card that opens the terminal; otherwise the session reads as
+    // starting, ready or working, and prompts you send still show as they go.
+    const pendingTerminal = tab === 'conversation' && typeof data.terminal === 'string' && !records.some((r) => r.type === 'transcript');
+    if (pendingTerminal) {
+      const asking = !agent.exited && /Update available|Update now|Do you trust|trust the (?:files|contents)|Press enter|[›❯>]\s*1\.\s|\(y\/n\)|sign in|log in/i.test(data.terminal);
+      if (asking) {
+        const signature = `${selectedId}:asking`;
+        if (list.dataset.signature !== signature || reset) {
+          list.dataset.signature = signature;
+          list.innerHTML = emptyState(`${kindName(agent)} needs an answer`, 'It asks something before it starts (a sign-in, an update or a trust question). Answer below, or in its terminal; the conversation shows here after.', 'show-terminal', 'Open terminal', 'terminal');
+        }
+        $('message-count').textContent = '0';
+        return;
       }
-      $('message-count').textContent = '0';
-      return;
     }
     $('message-count').textContent = data.chat?.length || 0;
     $('messages-tab').setAttribute('aria-label', `Messages (${data.chat?.length || 0})`);
-    const signature = JSON.stringify([selectedId, tab, limit, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key)]); // status: the live line ends when it stops
+    const signature = JSON.stringify([selectedId, tab, limit, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key), pendingTerminal ? `${!!data.terminal.trim()}:${!!agent.exited}` : 0]); // status: the live line ends when it stops
     if (list.dataset.signature === signature && !reset) return;
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90, previousTop = scroller.scrollTop;
     list.dataset.signature = signature;
     renderedMessages = new Map(records.map((record) => [record.key, record]));
-    if (!records.length) {
+    const sentNow = (outgoing.get(agent.id) || []).some((o) => Date.now() - o.at < 60_000);
+    if (!records.length && pendingTerminal && !sentNow) {
+      const started = !!data.terminal.trim(), working = agent.status === 'busy';
+      list.innerHTML = agent.exited ? emptyState(`${kindName(agent)} has ended`, 'This session ended before it wrote a conversation Synapse can read.', 'show-terminal', 'Show terminal', 'terminal')
+        : emptyState(!started ? `Starting ${kindName(agent)}…` : working ? `${kindName(agent)} is working` : `${kindName(agent)} is ready`, !started ? 'It opens in a moment.' : working ? 'The conversation shows here in a moment.' : 'Send your first message below.', 'show-terminal', 'Show terminal', 'terminal');
+      $('jump-latest').hidden = true; return;
+    }
+    if (!records.length && !sentNow) {
       list.innerHTML = tab === 'messages' ? emptyState('The conversation starts with a connection', 'Messages sent here and between linked agents appear in this view.', 'add-connection', 'Connect an agent', 'message') : emptyState('This session is ready to connect', agent.transcript ? 'Waiting for the first conversation entry. You can connect another agent or leave a message below.' : 'A readable transcript isn’t available for this agent yet. You can still share context and send messages.', 'add-connection', 'Add connection', 'message');
       $('jump-latest').hidden = true; return;
     }
