@@ -312,6 +312,7 @@ export function sessionTree(agents) {
 }
 
 const ICONS = {
+  download: '<path d="M12 4v11m-5-5 5 5 5-5M5 19h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   shield: '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>',
@@ -2945,7 +2946,7 @@ function initialize() {
     ['new', 'New', 'my-project', 'Create'],
   ];
   const WS_HINTS = {
-    library: 'Workspaces in ~/.synapse/workspaces. The ones in your sidebar are marked.',
+    library: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.',
     clone: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.',
     open: 'Any repo, worktree or folder on this Mac.',
     new: 'Makes ~/.synapse/workspaces/<name> as a new git repo.',
@@ -2956,7 +2957,7 @@ function initialize() {
     try { const r = await desktopCall('project-library'); wsLibrary = r?.library || []; wsHome = r?.home || ''; } catch { wsLibrary = []; }
     wsMode = mode || (wsLibrary.some((w) => !w.added) ? 'library' : 'clone'); wsPick = 0;
     openModal('Add a workspace', `<div class="ws-add">
-      <div class="segmented-control ws-tabs" role="tablist" aria-label="How to add it">${WS_TABS.map(([k, label]) => `<button type="button" role="tab" data-ws-tab="${k}">${label}</button>`).join('')}</div>
+      <div class="segmented-control ws-tabs" role="tablist" aria-label="How to add it">${WS_TABS.map(([k, label]) => `<button type="button" role="tab" data-ws-tab="${k}">${icon({ library: 'grid', clone: 'download', open: 'folder', new: 'plus' }[k])}${label}</button>`).join('')}</div>
       <div class="ws-input"><input class="field" id="ws-value" spellcheck="false" autocomplete="off"><button type="button" class="button secondary" id="ws-browse">${icon('folder-plus')}Choose…</button></div>
       <div class="ws-list" id="ws-list" role="listbox" aria-label="Your workspaces"></div>
       <p class="ws-hint" id="ws-hint"></p>
@@ -2996,6 +2997,8 @@ function initialize() {
       const name = w.label || w.name;
       return `<button type="button" class="ws-row${i === wsPick ? ' on' : ''}" role="option" aria-selected="${i === wsPick}" data-i="${i}"><span class="ws-badge" style="--badge:oklch(70% 0.13 ${hueOf(w.path)})">${escapeHtml(name.slice(0, 1).toUpperCase())}</span><span class="ws-name">${escapeHtml(name)}</span><span class="ws-path">${escapeHtml(short(w.path))}</span>${w.added ? '<span class="ws-tag">In sidebar</span>' : ''}</button>`;
     }).join('') : `<p class="ws-empty">${wsLibrary.length ? 'No workspace matches.' : 'Nothing here yet. Clone a repo, add a folder or start a new one.'}</p>`;
+    // the project's picture over its letter, as in the sidebar
+    $('ws-list').querySelectorAll('.ws-row').forEach((row) => { const img = avatarImg(list[Number(row.dataset.i)]?.path, 'ws-logo'); if (img) row.querySelector('.ws-badge').append(img); });
     $('ws-list').querySelector('.ws-row.on')?.scrollIntoView({ block: 'nearest' });
     $('dialog-submit').disabled = !list.length;
   }

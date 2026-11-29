@@ -26,10 +26,28 @@ function gitIcon(kind) {
     CLOSED: '<circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><path d="M5 6v8m7-10 5 5m0-5-5 5m2 3v4"/>',
     MERGED: '<circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="4" r="2"/><path d="M5 6v8m0-7c0 5 10 2 10-1"/>',
     trash: '<path d="M3 5h14M8 5V2h4v3M5 5l1 13h8l1-13M8 8v7m4-7v7"/>',
+    clone: '<path d="M10 3v9m-4-4 4 4 4-4M4 14v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2"/>',
+    folder: '<path d="M2.5 5.5a1 1 0 0 1 1-1h4l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/>',
+    plus: '<path d="M10 4v12M4 10h12"/>',
+    library: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/>',
+    list: '<path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/>',
   };
   const icon = el('span', 'git-icon');
   icon.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind] || paths.branch}</svg>`;
   return icon;
+}
+// a project's picture (its GitHub owner's, from the GUI server) over a coloured letter, as in the GUI sidebar
+function projectBadge(dir, name) {
+  let h = 0; for (const c of String(dir || name)) h = (h * 31 + c.charCodeAt(0)) % 360; // the GUI's hueOf, so the colours match
+  const b = el('span', 'proj-badge', String(name || '?').slice(0, 1).toUpperCase());
+  b.style.setProperty('--badge', `oklch(70% 0.13 ${h})`);
+  let origin = ''; try { origin = workspaceFrame.src ? new URL(workspaceFrame.src).origin : ''; } catch {}
+  if (origin && dir) {
+    const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
+    img.onload = () => b.classList.add('has-img'); img.onerror = () => img.remove();
+    img.src = `${origin}/api/avatar?${new URLSearchParams({ dir })}`; b.append(img);
+  }
+  return b;
 }
 const prStatuses = new Map();
 function prBadge(pr) {
@@ -1501,7 +1519,9 @@ function modal(title, build) {
   m.querySelector('.modal-card').dataset.kind = title;
   body.replaceChildren();
   body.onkeydown = null;
-  build(body, () => { m.hidden = true; if (workspaceOpen) workspaceFrame.focus(); else top(focusedSlot())?.term.focus(); });
+  const close = () => { m.hidden = true; if (workspaceOpen) workspaceFrame.focus(); else top(focusedSlot())?.term.focus(); };
+  $('#modal-x').onclick = close;
+  build(body, close);
   m.hidden = false;
   const inp = body.querySelector('input, textarea'); if (inp) inp.focus();
 }
@@ -1710,11 +1730,52 @@ function promptWorktree(project) {
   modal('open branch or worktree', (body, close) => {
     const seg = el('div', 'seg'), inp = el('input'), list = el('div', 'lib branch-list');
     const hint = el('div', 'hint'), row = el('div', 'row');
-    const fetch = el('button', 'btn', 'fetch remotes'), go = el('button', 'btn sig', 'create branch');
+    const fetch = el('button', 'btn', 'Fetch remotes'), go = el('button', 'btn sig', 'Create branch');
     // where a new branch starts: any remote branch (the remote's default one first picked), a local branch, or HEAD
-    const from = el('label', 'branch-from'), fromSel = el('select');
-    fromSel.setAttribute('aria-label', 'Create the branch from');
-    from.append(el('span', '', 'from'), fromSel);
+    // the native select keeps the value (and the tests' hook); people use the searchable picker drawn over it
+    const from = el('div', 'branch-from'), fromSel = el('select'), fromBtn = el('button', 'from-pick'), fromPop = el('div', 'from-pop');
+    const fromFind = el('input', 'from-find'), fromList = el('div', 'from-list');
+    fromSel.setAttribute('aria-label', 'Create the branch from'); fromSel.hidden = true; fromSel.tabIndex = -1;
+    fromBtn.type = 'button'; fromBtn.setAttribute('aria-haspopup', 'listbox'); fromBtn.setAttribute('aria-expanded', 'false');
+    fromFind.type = 'search'; fromFind.placeholder = 'Search branches'; fromFind.setAttribute('aria-label', 'Search branches to start from');
+    fromList.setAttribute('role', 'listbox'); fromPop.hidden = true; fromPop.append(fromFind, fromList);
+    from.append(el('span', 'from-k', 'From'), fromBtn, fromSel, fromPop);
+    let fromItems = [], fromAt = 0;
+    const kindOf = (v) => (!v ? 'HEAD' : [...fromSel.querySelectorAll('optgroup')].find((g) => [...g.children].some((o) => o.value === v))?.label || 'local');
+    const chevron = () => { const c = el('span', 'from-chev'); c.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>'; return c; };
+    const showFrom = () => { const v = fromSel.value; fromBtn.replaceChildren(gitIcon(kindOf(v) === 'remote' ? 'remote' : 'branch'), el('span', 'k', v || 'current HEAD'), el('span', 'c', kindOf(v) === 'HEAD' ? '' : kindOf(v)), chevron()); };
+    const drawFrom = () => {
+      const q = fromFind.value.trim().toLowerCase();
+      fromItems = [...fromSel.options].filter((o) => !q || o.textContent.toLowerCase().includes(q)).map((o) => ({ value: o.value, label: o.textContent, group: o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
+      fromAt = Math.max(0, Math.min(fromAt, fromItems.length - 1));
+      fromList.replaceChildren();
+      let last = null;
+      fromItems.forEach((it, i) => {
+        if (it.group !== last) { last = it.group; if (it.group) fromList.append(el('div', 'from-group', it.group === 'remote' ? 'Remote' : 'Local')); else fromList.append(el('div', 'from-rule')); }
+        const b = el('button', 'from-item' + (i === fromAt ? ' sel' : '') + (it.value === fromSel.value ? ' on' : ''));
+        b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(it.value === fromSel.value));
+        b.append(gitIcon(it.group === 'remote' ? 'remote' : 'branch'), el('span', 'k', it.label));
+        if (it.value === fromSel.value) { const t = el('span', 'tick'); t.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>'; b.append(t); }
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => chooseFrom(it.value);
+        fromList.append(b);
+      });
+      if (!fromItems.length) fromList.append(el('div', 'from-empty', 'No branch matches.'));
+    };
+    const openFrom = (open) => {
+      fromPop.hidden = !open; fromBtn.setAttribute('aria-expanded', String(open)); from.classList.toggle('open', open);
+      if (open) { fromFind.value = ''; fromAt = Math.max(0, [...fromSel.options].findIndex((o) => o.value === fromSel.value)); drawFrom(); fromFind.focus(); fromList.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+    };
+    const chooseFrom = (v) => { fromSel.value = v; fromSel.dispatchEvent(new Event('change')); openFrom(false); };
+    fromBtn.onclick = () => openFrom(fromPop.hidden);
+    fromFind.oninput = () => { fromAt = 0; drawFrom(); };
+    fromFind.onkeydown = (e) => {
+      e.stopPropagation();
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && fromItems.length) { e.preventDefault(); fromAt = (fromAt + (e.key === 'ArrowDown' ? 1 : fromItems.length - 1)) % fromItems.length; drawFrom(); fromList.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }
+      if (e.key === 'Enter') { e.preventDefault(); if (fromItems[fromAt]) chooseFrom(fromItems[fromAt].value); }
+      if (e.key === 'Escape') { e.preventDefault(); openFrom(false); inp.focus(); }
+    };
+    fromFind.onblur = () => setTimeout(() => { if (!from.contains(document.activeElement)) openFrom(false); }, 0);
     let base = null;
     inp.setAttribute('aria-label', 'Search branches and worktrees');
     let mode = 'existing', choices = [], matches = [], sel = 0, busy = false, generation = 0;
@@ -1760,15 +1821,16 @@ function promptWorktree(project) {
         for (const n of names) { const o = document.createElement('option'); o.value = n; o.textContent = n; g.appendChild(o); }
         return g;
       };
-      const uniq = (xs) => [...new Set(xs)].sort((a, b) => a.localeCompare(b));
+      const uniq = (xs) => [...new Set(xs)].sort((a, b) => (b === base) - (a === base) || a.localeCompare(b)); // the remote's default branch first
       const remote = uniq(choices.filter(w => w.kind === 'remote').map(w => w.name));
       const local = uniq(choices.filter(w => w.kind === 'local' || (w.kind === 'worktree' && w.branch)).map(w => w.kind === 'local' ? w.name : w.branch));
       const head = document.createElement('option'); head.value = ''; head.textContent = 'current HEAD';
       fromSel.replaceChildren(...[group('remote', remote), group('local', local), head].filter(Boolean));
       fromSel.value = [...fromSel.options].some(o => o.value === keep) ? keep : '';
+      showFrom();
       if (mode === 'new') hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
     };
-    fromSel.onchange = () => { if (mode === 'new') { hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`; hint.classList.remove('err'); } inp.focus(); };
+    fromSel.onchange = () => { showFrom(); if (mode === 'new') { hint.textContent = `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`; hint.classList.remove('err'); } inp.focus(); };
     const load = async () => {
       const request = ++generation;
       try {
@@ -1776,7 +1838,7 @@ function promptWorktree(project) {
         if (!alive() || request !== generation) return;
         if (base === null) base = start || '';
         choices = loaded; draw(); fillFrom();
-        if (mode === 'existing') { hint.textContent = '↑↓ Enter to open · fetch remotes to update remote branches'; hint.classList.remove('err'); }
+        if (mode === 'existing') { hint.textContent = '↑↓ and Enter to open. Fetch remotes to see new remote branches.'; hint.classList.remove('err'); }
         const result = await synapse.worktree.prs(project.path, loaded);
         if (!alive() || request !== generation) return;
         choices.forEach((w, i) => { w.pr = result.statuses[i]; if (w.path) prStatuses.set(w.path, w.pr); });
@@ -1786,16 +1848,16 @@ function promptWorktree(project) {
     };
     const set = (value) => {
       if (busy) return;
-      mode = value; inp.value = ''; sel = 0;
+      mode = value; inp.value = ''; sel = 0; openFrom(false);
       for (const b of seg.children) b.classList.toggle('on', b.dataset.mode === mode);
       list.hidden = mode !== 'existing'; from.hidden = go.hidden = mode !== 'new';
       inp.placeholder = mode === 'existing' ? 'Search local, remote, and worktrees…' : 'New branch name';
       inp.setAttribute('aria-label', mode === 'existing' ? 'Search branches and worktrees' : 'New branch name');
-      hint.textContent = mode === 'existing' ? '↑↓ Enter to open · fetch remotes to update remote branches' : `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
+      hint.textContent = mode === 'existing' ? '↑↓ and Enter to open. Fetch remotes to see new remote branches.' : `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
       hint.classList.remove('err'); draw(); inp.focus();
     };
-    for (const [value, label] of [['existing', 'existing'], ['new', 'new branch']]) {
-      const b = el('button', '', label); b.dataset.mode = value; b.onclick = () => set(value); seg.appendChild(b);
+    for (const [value, label] of [['existing', 'Existing'], ['new', 'New branch']]) {
+      const b = el('button', '', label); b.dataset.mode = value; b.prepend(gitIcon(value === 'new' ? 'plus' : 'list')); b.onclick = () => set(value); seg.appendChild(b);
     }
     fetch.onclick = async () => {
       if (busy) return;
@@ -1834,10 +1896,10 @@ function promptFork(s = focusedSlot(), t = top(s)) {
 }
 // Add a workspace by cloning, opening a folder, creating a repo, or choosing from the library.
 const WS_MODES = {
-  clone: { label: 'clone', hint: 'git clone into ~/.synapse/workspaces/<repo>', placeholder: 'https://github.com/owner/repo  or  git@github.com:owner/repo.git' },
-  open: { label: 'open folder', hint: 'a repo, a worktree or any folder. Enter adds a typed path.', placeholder: '~/code/repo' },
-  new: { label: 'new', hint: 'git init ~/.synapse/workspaces/<name> with an empty first commit', placeholder: 'name' },
-  library: { label: 'library', hint: '~/.synapse/workspaces · ● already in the sidebar · ↑↓ enter', placeholder: 'Search library by name or path…' },
+  clone: { label: 'Clone', hint: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.', placeholder: 'https://github.com/owner/repo' },
+  open: { label: 'Open folder', hint: 'Any repo, worktree or folder on this Mac. Enter adds a typed path.', placeholder: '~/code/repo' },
+  new: { label: 'New', hint: 'Makes ~/.synapse/workspaces/<name> as a new git repo.', placeholder: 'my-project' },
+  library: { label: 'Library', hint: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.', placeholder: 'Search by name or path' },
 };
 let onCloneLine = null;
 synapse.project.onCloneProgress((line) => onCloneLine?.(line));
@@ -1853,7 +1915,7 @@ async function promptProject(mode) {
     const inp = el('input');
     const hint = el('div', 'hint');
     const row = el('div', 'row');
-    const browse = el('button', 'btn', 'choose folder…');
+    const browse = el('button', 'btn', 'Choose folder…');
     const go = el('button', 'btn sig');
     let busy = false, sel = 0, matches = lib;
     const done = async (dir) => {
@@ -1882,7 +1944,8 @@ async function promptProject(mode) {
       matches.forEach((w, i) => {
         const o = el('div', 'opt' + (i === sel ? ' sel' : ''));
         const shown = home && w.path.startsWith(home) ? `~${w.path.slice(home.length)}` : w.path;
-        o.append(el('span', 'n', w.added ? '●' : ''), el('span', 'k', w.label || w.name), el('span', 'c', shown));
+        o.append(projectBadge(w.path, w.label || w.name), el('span', 'k', w.label || w.name), el('span', 'c', shown));
+        if (w.added) o.append(el('span', 'tag', 'In sidebar'));
         o.title = w.added ? 'already in the sidebar: click to go there' : w.path;
         o.onclick = () => pick(w);
         list.appendChild(o);
@@ -1897,13 +1960,13 @@ async function promptProject(mode) {
       inp.type = isLib ? 'search' : 'text';
       inp.setAttribute('aria-label', isLib ? 'Search library' : WS_MODES[m].label);
       inp.value = ''; inp.placeholder = WS_MODES[m].placeholder; hint.textContent = WS_MODES[m].hint; hint.classList.remove('err');
-      go.textContent = { clone: 'clone', open: 'add', new: 'create' }[m] || '';
+      go.textContent = { clone: 'Clone', open: 'Add', new: 'Create' }[m] || '';
       browse.hidden = m !== 'open';
       if (isLib) { sel = 0; renderLib(); }
       inp.focus();
     };
     for (const m of Object.keys(WS_MODES)) {
-      const b = el('button', '', WS_MODES[m].label); b.dataset.m = m;
+      const b = el('button', '', WS_MODES[m].label); b.dataset.m = m; b.prepend(gitIcon({ clone: 'clone', open: 'folder', new: 'plus', library: 'library' }[m]));
       b.onclick = () => !busy && set(m);
       seg.appendChild(b);
     }

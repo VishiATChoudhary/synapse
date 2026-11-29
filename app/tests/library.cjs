@@ -121,9 +121,9 @@ const config = () => JSON.parse(fs.readFileSync(path.join(state, 'app.json'), 'u
 
   // the + workspace modal opens on the library tab when it has entries, and picking an entry adds it
   await js(`document.querySelector('#add-project').click()`);
-  await until(() => js(`!document.querySelector('#modal').hidden && document.querySelector('.modal .seg button.on')?.textContent === 'library'`), 'library tab');
+  await until(() => js(`!document.querySelector('#modal').hidden && document.querySelector('.modal .seg button.on')?.textContent === 'Library'`), 'library tab');
   await until(() => js(`document.querySelectorAll('.modal .lib .opt').length === 7`), 'seven library rows');
-  assert.deepEqual(await js(`[...document.querySelectorAll('.modal .seg button')].map(b => b.textContent)`), ['clone', 'open folder', 'new', 'library'], 'library is the last tab');
+  assert.deepEqual(await js(`[...document.querySelectorAll('.modal .seg button')].map(b => b.textContent)`), ['Clone', 'Open folder', 'New', 'Library'], 'library is the last tab');
   assert.equal(await js(`document.activeElement === document.querySelector('.modal input[type=search]')`), true, 'search is focused');
   const search = (query) => js(`(() => { const i = document.querySelector('.modal input'); i.value = ${JSON.stringify(query)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const key = (key, shiftKey = false) => js(`document.querySelector('.modal input').dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, shiftKey: ${shiftKey}, bubbles: true }))`);

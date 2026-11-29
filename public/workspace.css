@@ -1397,7 +1397,7 @@ body.sorting .session-row .row-actions { display: none; }
 .ntf-toast { position: absolute; left: 0; right: 0; top: 0; height: 62px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 10px; border-radius: 14px; background: var(--color-raised); color: var(--color-ink); box-shadow: var(--shadow-pop); transform-origin: 50% 100%; cursor: pointer; transition: transform .42s cubic-bezier(.32, 1.18, .44, 1), opacity .3s ease, background-color .15s ease; will-change: transform; }
 .ntf-toast:not([data-front]) { background: color-mix(in srgb, var(--color-raised) 92%, var(--color-ink)); }
 .ntf[data-open] .ntf-toast, .ntf-toast:hover { background: var(--color-raised); }
-.ntf-toast:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ntf-toast:focus-visible { outline: 2px solid var(--bx-focus); outline-offset: 2px; }
 .ntf-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--color-success); background: color-mix(in srgb, var(--color-success) 14%, transparent); }
 .ntf-toast[data-kind='needs'] .ntf-icon { color: var(--color-accent-text); background: var(--color-accent-soft); }
 .ntf-icon .icon { width: 17px; height: 17px; }
@@ -1438,3 +1438,52 @@ body.sorting .session-row .row-actions { display: none; }
 .graphic-error { margin: 0; padding: 8px 14px; color: var(--color-muted); font: var(--text-xs) var(--font-body); border-top: 1px solid var(--color-border); }
 .md .md-image { display: block; max-width: 100%; max-height: 520px; border-radius: 10px; border: 1px solid var(--color-border); margin: 8px 0; }
 .md .md-image-file { display: block; padding: 0; background: none; border: 0; cursor: zoom-in; }
+
+/* ---------------------------------------------------------------- dialogs, fields and buttons (after bencho.dev)
+   One look for every dialog in the app (these, and the desktop's own in app/renderer/workspace.css): a round card,
+   a big quiet title with a round close button, filled fields that light up on focus, pill buttons. */
+dialog { border: 0; border-radius: var(--bx-card-radius); box-shadow: var(--bx-card-shadow); max-width: 480px; }
+dialog::backdrop { background: var(--bx-scrim); backdrop-filter: blur(4px); }
+[data-theme='night'] dialog { background: var(--color-panel); }
+.action-dialog { padding: 26px 28px 24px; }
+.action-dialog .dialog-heading { margin: 0 -10px 14px 0; }
+.action-dialog .dialog-heading h2 { font-size: 21px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; }
+.action-dialog .dialog-heading .icon-button { position: relative; width: 36px; height: 36px; margin: -6px -8px -6px 0; border-radius: 999px; background: none; }
+.action-dialog .dialog-heading .icon-button::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--bx-wash-2); opacity: 0; scale: .86; transition: opacity .15s, scale .26s var(--bx-pop); }
+.action-dialog .dialog-heading .icon-button:hover::before, .action-dialog .dialog-heading .icon-button:focus-visible::before { opacity: 1; scale: 1; }
+.action-dialog .dialog-heading .icon-button > * { position: relative; }
+.action-dialog .dialog-footer { margin-top: 24px; }
+.action-dialog .dialog-copy { font-size: 13.5px; line-height: 1.5; }
+.action-dialog .field-label { margin: 16px 0 6px; font-size: 12.5px; color: var(--color-secondary); }
+.field { min-height: var(--bx-field-h); padding: 0 15px; background-color: var(--bx-field); border: 1px solid transparent; border-radius: var(--bx-field-radius); font-size: var(--text-md); transition: background .15s, border-color .15s, box-shadow .15s; }
+textarea.field { padding: 11px 15px; }
+.field:hover { background-color: var(--bx-field-hover); }
+.field:focus, .field:focus-visible { outline: none; background-color: var(--color-paper); border-color: var(--bx-focus); box-shadow: var(--bx-ring); }
+.field::placeholder { color: var(--color-muted); }
+select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 13px center; background-size: 15px; }
+.button { border-radius: 999px; padding-inline: 16px; transition: background .15s, border-color .15s, opacity .14s, scale .2s var(--bx-pop); }
+.button:active:not(:disabled) { scale: .96; }
+.button.secondary { background: transparent; border-color: var(--bx-line); }
+.button.secondary:hover { background: var(--bx-wash); border-color: color-mix(in oklab, var(--color-ink) 20%, transparent); }
+.action-dialog .dialog-footer .button { min-height: var(--bx-button-h); padding-inline: 18px; font-size: 13.5px; }
+.action-dialog .button:disabled { opacity: .45; }
+/* tabs in a dialog: a pill track with a raised thumb */
+.action-dialog .segmented-control { display: flex; padding: 4px; gap: 2px; border-radius: 999px; background: var(--bx-wash); }
+.action-dialog .segmented-control button { flex: 1; justify-content: center; white-space: nowrap; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; transition: color .15s, background .15s; }
+.action-dialog .segmented-control button .icon { width: 15px; height: 15px; }
+.action-dialog .segmented-control button[aria-pressed='true'] { box-shadow: 0 0 0 1px var(--bx-hair), 0 1px 3px oklch(0% 0 0 / .08); }
+[data-theme='night'] .action-dialog .segmented-control button[aria-pressed='true'] { background: color-mix(in oklab, var(--color-ink) 14%, var(--color-panel)); box-shadow: none; }
+/* Add a workspace */
+.ws-tabs { align-self: stretch; }
+.ws-input .button { min-height: var(--bx-field-h); }
+.ws-list { gap: 2px; margin: 0 -8px; padding: 0 8px; }
+.ws-row { grid-template-columns: 28px minmax(0, auto) minmax(0, 1fr) auto; gap: 12px; min-height: 44px; padding: 6px 12px 6px 8px; border-radius: var(--bx-row-radius); transition: background .12s; }
+.ws-row:hover { background: var(--bx-wash); }
+.ws-row.on { background: var(--bx-wash-2); box-shadow: none; }
+.ws-badge { position: relative; width: 28px; height: 28px; border-radius: 8px; overflow: hidden; font-size: 12.5px; }
+.ws-logo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; }
+.ws-badge.has-img .ws-logo { opacity: 1; }
+.ws-name { font-size: 13.5px; }
+.ws-path { font-size: 12.5px; text-align: right; }
+.ws-tag { border: 0; background: var(--bx-wash); font-weight: 500; }
+.ws-hint { font-size: 13px; }
