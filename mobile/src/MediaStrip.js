@@ -32,6 +32,21 @@ function Thumb({ item: r, onOpen }) {
   );
 }
 
+// a diagram or chart the computer drew from the chat: full width, never cropped, tap to zoom
+function Graphic({ item: r, onOpen }) {
+  const t = useTheme();
+  const s = useSource(r);
+  const [ratio, setRatio] = useState(16 / 9);
+  if (s.state === 'failed') return null;
+  return (
+    <Pressable onPress={() => s.source && onOpen(s.source)} accessibilityLabel="Diagram, tap to zoom"
+      style={{ width: '100%', maxWidth: 720, aspectRatio: ratio, backgroundColor: '#FBFAF7', ...round(R.row), overflow: 'hidden', borderWidth: 1, borderColor: t.rule }}>
+      {s.source && <Image source={s.source} style={{ width: '100%', height: '100%' }} contentFit="contain" transition={120}
+        onLoad={(e) => e.source?.width && setRatio(Math.min(4, Math.max(0.35, e.source.width / e.source.height)))} />}
+    </Pressable>
+  );
+}
+
 function Player({ source }) {
   const player = useVideoPlayer(source, (p) => { p.loop = false; p.play(); });
   return <VideoView player={player} style={{ width: '100%', aspectRatio: 16 / 9 }} nativeControls allowsFullscreen contentFit="contain" />;
@@ -90,9 +105,11 @@ export function MediaStrip({ media }) {
   const [open, setOpen] = useState(null);
   if (!on || !media?.length) return null;
   // a gif the computer could not convert comes as an image
-  const images = media.filter((r) => r.kind === 'image' || r.asImage), videos = media.filter((r) => r.kind === 'video' && !r.asImage);
+  const graphics = media.filter((r) => r.graphic);
+  const images = media.filter((r) => !r.graphic && (r.kind === 'image' || r.asImage)), videos = media.filter((r) => r.kind === 'video' && !r.asImage);
   return (
     <View style={{ gap: 10 }}>
+      {graphics.map((r) => <Graphic key={r.id} item={r} onOpen={setOpen} />)}
       {images.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {images.map((r) => <Thumb key={r.id} item={r} onOpen={setOpen} />)}

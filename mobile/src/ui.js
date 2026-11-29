@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT, R, round, useTheme } from './theme';
 
@@ -170,37 +170,7 @@ export function Sheet({ visible, onClose, children }) {
   );
 }
 
-function inline(text, t, key = 0) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
-  return parts.map((p, i) => {
-    if (p.startsWith('**')) return <Text key={`${key}-${i}`} style={{ fontFamily: FONT.sansMedium }}>{p.slice(2, -2)}</Text>;
-    if (p.startsWith('`')) return <Text key={`${key}-${i}`} style={{ fontFamily: FONT.mono, fontSize: 13, backgroundColor: t.wash }}>{p.slice(1, -1)}</Text>;
-    if (p.startsWith('*') && p.length > 2) return <Text key={`${key}-${i}`} style={{ fontStyle: 'italic' }}>{p.slice(1, -1)}</Text>;
-    return p;
-  });
-}
-
-export function Markdown({ text, color }) {
-  const t = useTheme();
-  const base = { fontFamily: FONT.sans, fontSize: 16, lineHeight: 24, color: color || t.ink };
-  return (
-    <View style={{ gap: 6 }}>
-      {text.split('\n').filter((l, i, all) => l.trim() || (i && all[i - 1].trim())).map((line, i) => {
-        const h = line.match(/^#{1,3}\s+(.*)/);
-        if (h) return <Text key={i} style={[base, { fontFamily: FONT.sansMedium, color: color || t.ink, marginTop: 4 }]}>{inline(h[1], t, i)}</Text>;
-        const li = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/);
-        if (li) return (
-          <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-            <Text style={[base, { fontFamily: FONT.mono, color: color || t.ink3 }]}>{li[1] ? `${li[1]}.` : '•'}</Text>
-            <Text style={[base, { flex: 1 }]}>{inline(li[2], t, i)}</Text>
-          </View>
-        );
-        if (!line.trim()) return <View key={i} style={{ height: 2 }} />;
-        return <Text key={i} style={base}>{inline(line, t, i)}</Text>;
-      })}
-    </View>
-  );
-}
+export { Markdown } from './Markdown';
 
 export function ago(ts) {
   const s = Math.max(0, (Date.now() - ts) / 1000);

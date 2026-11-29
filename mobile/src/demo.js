@@ -26,7 +26,7 @@ const AGENTS = [
   ), { question: 'Allow Claude to run `npm run migrate`?', options: ['Yes', 'Yes, and don\'t ask again', 'No'] }],
   ['rate-limit', 'codex', 0, 'rate-limit', say(
     ['user', 'Add per-tenant rate limits to the public API.'],
-    ['assistant', 'Token bucket per tenant in Redis. Limits live in `config/limits.yaml`. 42 tests passing.'],
+    ['assistant', '## Rate limits\n\nToken bucket per tenant in Redis, refilled every\nsecond. Limits live in `config/limits.yaml`.\n\n| Plan | Requests/min | Burst |\n|---|--:|--:|\n| Free | 60 | 20 |\n| Team | 600 | 200 |\n| Enterprise | 6000 | 2000 |\n\n### What changed\n\n- New `RateLimiter` middleware\n  - reads the tenant from the API key\n  - answers **429** with `Retry-After`\n- [x] 42 tests passing\n- [ ] load test on staging\n\n> Limits are per tenant, not per key, so one noisy key can starve the others.\n\nDocs: [rate limiting](https://example.com/docs/limits).'],
   )],
   ['auth-review', 'claude', 0, 'review', say(
     ['user', 'Review the auth branch before it merges.'],
@@ -101,6 +101,14 @@ export function createDemo(emit) {
   emit({ ...state });
   return {
     name: 'demo',
+    async slash() {
+      return { items: [
+        { name: 'code-review', description: 'Review the current diff for bugs', sigil: '/', source: 'built-in' },
+        { name: 'compact', description: 'Summarize the conversation to free context', sigil: '/', source: 'built-in' },
+        { name: 'init', description: 'Write a CLAUDE.md for this project', sigil: '/', source: 'built-in' },
+        { name: 'ship', description: 'Commit, push and open a pull request', sigil: '/', source: 'personal' },
+      ] };
+    },
     type(id, text) { typeIn(text, OUT[text.trim()] ?? (text.trim() ? `zsh: this is a sample shell, try ls or git branch` : null)); },
     keys(id, keys) { if (id === 'sh-demo' && keys.includes('ctrl-c')) typeIn('^C', null); if (id === 'sh-demo' && keys.includes('ctrl-l')) patch(id, () => ({ screen: { lines: [prompt], cursor: { x: prompt.length, y: 0 } } })); },
     send(id, text) {

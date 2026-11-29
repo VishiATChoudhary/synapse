@@ -1,14 +1,14 @@
 // Home: one room per project, a square per agent in it (outlined: needs you, orange: working). The first
 // question waiting for you sits on top. Tap a room for its agents, by worktree.
 import { Redirect, router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AgentRow } from '../AgentRow';
 import { RenameSheet } from '../Rename';
 import { Squares, rooms, summary } from '../rooms';
 import { byAttention, leaveDemo, useSynapse } from '../store';
-import { FONT, R, round, useTheme } from '../theme';
+import { FONT, R, round, useDesk, useTheme } from '../theme';
 import { minutesLeft } from '../links';
 import { Card, Display, FadeIn, Heading, Meta, Press } from '../ui';
 
@@ -41,11 +41,18 @@ function Room({ r, i }) {
   );
 }
 
+// wide (iPhone Duo open) opens on the latest session, as the desktop does; once per launch, so the sidebar's
+// all-agents button still reaches this screen
+let opened = false;
+
 export default function Home() {
   const t = useTheme();
+  const desk = useDesk();
   const insets = useSafeAreaInsets();
   const { agents, projects, mode, computer, computers, online, access, error, user, shares = [] } = useSynapse();
   const [renaming, setRenaming] = useState(null);
+  const latest = desk && !opened && (mode === 'account' || mode === 'demo') ? byAttention(agents)[0] : null;
+  useEffect(() => { if (latest) { opened = true; router.push(`/agent/${latest.id}`); } }, [latest?.id]);
   if (mode === 'loading') return <View style={{ flex: 1, backgroundColor: t.paper }} />;
   if (mode === 'signed-out') return <Redirect href="/login" />;
   const account = mode === 'account';

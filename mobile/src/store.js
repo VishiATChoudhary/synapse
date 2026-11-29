@@ -101,6 +101,7 @@ export const source = {
   spawn: async (opts) => (current ? current.spawn(opts) : null),
   share: async (id, target) => (current?.share ? current.share(id, target) : { error: 'Not connected to a computer.' }),
   extend: async (share) => current?.extend?.(share),
+  slash: async (id) => (current?.slash ? current.slash(id) : { items: [] }),
   unshare: (share) => current?.unshare?.(share),
 };
 

@@ -20,6 +20,8 @@ import { DATA, readJSON, writeJSON, listAgents, readAgentMessages, projectOf, co
 import { aboutOf } from './history.mjs';
 import * as media from './phone-media.mjs';
 import * as shares from './phone-share.mjs';
+import * as graphics from './phone-graphics.mjs';
+import { slashItems } from '../commands.mjs';
 
 const FILE = path.join(DATA, 'phones.json');
 const ACTIVE = 2 * 60_000;           // a phone that checked in this recently gets live updates
@@ -118,6 +120,7 @@ const spawns = new Map();  // request id -> { phone, at, pty }
 export function start(h) {
   host = h;
   media.setOnChange(() => schedule(100)); // a video copy is ready: tell the phone now
+  graphics.setOnChange(() => { drawn++; schedule(100); }); // a diagram became a picture: send it in place of its code
   shares.sweep();
   shares.attach((list) => { schedule(100); host.changed({ shares: list }); }); // a link went live, got more time or ended
   schedule(1000);
@@ -207,6 +210,13 @@ async function handle(id, phone, m) {
     return;
   }
   if (m.t === 'bye') { live.delete(phone.id); return; }
+  // what the agent's "/" menu holds (commands, skills, plugins), for the phone's own / picker
+  if (m.t === 'slash') {
+    const a = listAgents().find((x) => x.id === m.id && !x.remote);
+    if (!a) throw new Error('that agent is no longer running');
+    const items = slashItems(a.kind, a.cwd).slice(0, 400).map((i) => ({ name: i.name, description: clean(i.description || '', 140), sigil: i.sigil || '/', kind: i.kind, source: i.source }));
+    return send(id, phone, { t: 'slash', req: m.req, id: a.id, items });
+  }
   // any agent here, running in the app or not; the app's tab takes the name too
   if (m.t === 'rename') {
     const a = listAgents().find((x) => x.id === m.id && !x.remote);
@@ -330,11 +340,26 @@ export async function remove(phoneId) {
 // ---------------------------------------------------------------- what the phone sees
 
 const cache = new Map(); // transcript (+ media) -> { stamp, messages }
+let drawn = 0; // pictures drawn so far: a new one makes cached messages stale
+const drawnIds = new Set(); // media ids that are drawn graphics: the phone shows them full width
+
+// mermaid, svg and html preview blocks the Mac has drawn leave the text and come along as images
+function withGraphics(text, refs) {
+  for (const b of graphics.blocksIn(text)) {
+    const pic = graphics.picture(b.kind, b.src);
+    if (!pic) continue;
+    const ref = media.addImage(pic).id;
+    drawnIds.add(ref);
+    refs.push(ref);
+    text = text.replace(b.whole, '');
+  }
+  return text.replace(/\n{3,}/g, '\n\n');
+}
 const MEDIA_PER_MESSAGE = 12;
 function messagesOf(a, withMedia = false) {
   if (!a.transcript) return [];
   let stamp = '';
-  try { const st = fs.statSync(a.transcript); stamp = `${st.size}:${st.mtimeMs}`; } catch { if (a.format !== 'demo') return []; } // demo agents have no file
+  try { const st = fs.statSync(a.transcript); stamp = `${st.size}:${st.mtimeMs}:${withMedia ? drawn : 0}`; } catch { if (a.format !== 'demo') return []; } // demo agents have no file
   const key = `${a.transcript}${withMedia ? '#media' : ''}`;
   const hit = cache.get(key);
   if (hit?.stamp === stamp) return hit.messages;
@@ -346,7 +371,9 @@ function messagesOf(a, withMedia = false) {
         ...x.media.images.map((img) => media.addImage(img).id),
         ...x.media.videos.map((p) => media.addVideo(p, a.cwd)).filter(Boolean),
       ] : [];
-      const text = x.text?.trim() ? x.text.slice(0, MSG_CHARS) : '';
+      let text = x.text?.trim() ? x.text : '';
+      if (withMedia && text && x.role !== 'user' && !x.tool) text = withGraphics(text, refs);
+      text = text.trim() ? text.slice(0, MSG_CHARS) : '';
       // a turn that is only media (a screenshot's tool result) belongs to the message before it
       if (!text) {
         const prev = messages.at(-1);
@@ -361,7 +388,7 @@ function messagesOf(a, withMedia = false) {
   return messages;
 }
 // media ids as the phone sees them, with how far each video is
-const withRefs = (messages) => messages.map((m) => (m.media ? { ...m, media: m.media.map((id) => (id.startsWith('v') ? media.videoRef(id) : { id, kind: 'image' })).filter(Boolean) } : m));
+const withRefs = (messages) => messages.map((m) => (m.media ? { ...m, media: m.media.map((id) => (id.startsWith('v') ? media.videoRef(id) : { id, kind: 'image', ...(drawnIds.has(id) ? { graphic: true } : {}) })).filter(Boolean) } : m));
 
 function snapshot() {
   const projects = host.projects().map((p) => ({
