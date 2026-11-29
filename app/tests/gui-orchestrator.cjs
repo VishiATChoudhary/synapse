@@ -23,7 +23,7 @@ while read line; do echo "$(pwd)|$line" >> ${JSON.stringify(log)}; done
 fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [repo], skipLogin: true, safeWorktreeDelete: true, orchestrator: { on: true, kind: 'gemini' },
   profiles: { shell: { command: '', label: 'shell' }, gemini: { command: path.join(bin, 'gemini'), label: 'Gemini' } } }));
 fs.writeFileSync(path.join(state, 'seen.json'), JSON.stringify({ onboarding: true }));
-Object.assign(process.env, { SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh', HOME: fixture });
+Object.assign(process.env, { SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh', HOME: fixture, SYNAPSE_USER_HOME: fixture, SYNAPSE_CONNECTOR_SECRETS: path.join(state, 'connector-secrets.json') });
 process.chdir(fixture); app.setPath('userData', path.join(fixture, 'electron'));
 let win; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(check, label, ms = 30000) { const d = Date.now() + ms; while (Date.now() < d) { if (await Promise.resolve().then(check).catch(() => false)) return; await sleep(200); } throw new Error(`Timed out: ${label}`); }
@@ -96,6 +96,19 @@ function mcpTools(cwd) {
   assert.equal(gone.closedSessions, 1); assert.ok(!fs.existsSync(wt.path));
   assert.match(git('log', 'feat-x', '--oneline', '-1'), /./); assert.ok(git('show', '--stat', 'feat-x').includes('new.txt'), 'safe deletion kept the change on the branch');
   console.log('PASS it deletes a worktree, its changes kept on the branch; never the main checkout');
+
+  // integrations: it adds an MCP server from a pasted command, lists it, removes it
+  const added = await act('connector-add', { add: 'npx -y @playwright/mcp@latest' });
+  assert.deepEqual(added.added.map((c) => [c.name, c.status]), [['playwright', 'ready']]);
+  let integ = await act('integrations');
+  assert.ok(integ.connectors.some((c) => c.name === 'playwright' && /playwright\/mcp/.test(c.command)));
+  assert.ok(integ.presets.some((p) => p.startsWith('linear')) && integ.apiKeys.some((k) => k.provider === 'OpenAI'));
+  await act('connector-remove', { connector: 'playwright' });
+  integ = await act('integrations'); assert.ok(!integ.connectors.some((c) => c.name === 'playwright'));
+  await act('settings', { page: 'keys' });
+  await until(() => win.webContents.executeJavaScript(`document.querySelector('[data-settings-pane="keys"]')?.getAttribute('aria-current') === 'true'`), 'Settings opened on API keys');
+  await win.webContents.executeJavaScript(`document.querySelector('.set-close').click()`);
+  console.log('PASS it adds, lists and removes a connector, and opens Settings on a page');
 
   await act('close', { session: started.id });
   list = await act('sessions'); assert.equal(agents(list).length, 0);
