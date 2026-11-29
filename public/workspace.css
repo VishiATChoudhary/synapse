@@ -629,7 +629,7 @@ textarea.field { line-height: 1.5; resize: vertical; }
 .file-heading { gap: 6px; margin-bottom: 8px; }
 .file-title { flex: 1; min-width: 0; }
 .file-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-title span { display: block; color: var(--color-muted); font: var(--text-xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.file-title span { display: block; color: var(--color-muted); font: var(--text-xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted); font-size: var(--text-xs); }
 .file-tools > span { margin-inline-end: auto; }
 .file-source { font: var(--text-xs)/1.65 var(--font-mono); color: var(--color-secondary); overflow-x: auto; padding-bottom: 20px; }
@@ -1487,3 +1487,37 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .ws-path { font-size: 12.5px; text-align: right; }
 .ws-tag { border: 0; background: var(--bx-wash); font-weight: 500; }
 .ws-hint { font-size: 13px; }
+
+/* ---------------------------------------------------------------- the Details panel (after bencho.dev)
+   Who it is in one line (kind, status, when), its folder as a row you can open, then grouped cards with a quiet
+   label above each: Changes, People, Connected agents, and Recent messages only once there are some. */
+#inspector-body .inspector-section { padding: 0; margin: 0 0 18px; border: 0; }
+#inspector-body .inspector-label { margin: 0 0 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .01em; color: var(--color-muted); }
+.det-head { display: flex; align-items: center; gap: 12px; margin: 2px 0 14px; }
+.det-head .agent-avatar { width: 40px; height: 40px; flex: none; border-radius: 12px; font-size: 12px; }
+.det-who { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.det-who strong { font-size: 15px; font-weight: 600; letter-spacing: -.005em; overflow-wrap: anywhere; }
+.det-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 12.5px; color: var(--color-muted); }
+.det-sub .status-label { gap: 5px; color: var(--color-secondary); }
+.det-dot { opacity: .6; }
+.det-folder { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; margin: 0 0 20px; padding: 0 12px 0 14px; border-radius: var(--bx-field-radius); background: var(--bx-field); color: var(--color-ink); text-align: left; transition: background .15s; }
+.det-folder:hover { background: var(--bx-field-hover); }
+.det-folder > .icon:first-child { width: 15px; height: 15px; flex: none; color: var(--color-muted); }
+.det-folder-name { flex: none; max-width: 55%; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.det-folder-path { flex: 1; min-width: 0; font-size: 12px; color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.det-folder > .icon:last-child { width: 13px; height: 13px; flex: none; color: var(--color-muted); opacity: 0; transition: opacity .15s; }
+.det-folder:hover > .icon:last-child { opacity: 1; }
+.det-card { padding: 12px 14px; border-radius: 16px; background: var(--color-paper); box-shadow: 0 0 0 1px var(--bx-hair); }
+[data-theme='night'] .det-card { background: color-mix(in oklab, var(--color-ink) 3%, var(--color-paper)); }
+.det-card > .inspector-note:first-child { margin-top: 0; }
+.det-card .branch-row { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--bx-hair); }
+.det-card .branch-row .sync { padding: 2px 8px; border-radius: 999px; background: var(--bx-wash); font-weight: 500; }
+.det-card .detail-row { margin: 0 0 8px; }
+.det-files-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 4px; font-size: 12.5px; color: var(--color-muted); }
+.det-card .change-file { min-height: 32px; padding: 4px 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: 10px; }
+.det-card .change-file:hover { background: var(--bx-wash); }
+.det-card .git-actions { margin-top: 12px; }
+.det-card .git-actions .button { height: 32px; padding-inline: 14px; }
+.det-card .connection-row { margin: 0 -8px; padding: 6px 8px; border-radius: 10px; }
+.det-card .connection-row:hover { background: var(--bx-wash); }
+.det-card .recent-note:last-of-type { margin-bottom: 8px; }

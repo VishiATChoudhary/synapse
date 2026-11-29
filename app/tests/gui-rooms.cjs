@@ -1,5 +1,5 @@
-// Real Electron test: the bottom bar has no todos, account or connections buttons; an agent's panel has "Add to a
-// room", which makes a room with it; the room's agent picker groups agents by project.
+// Real Electron test: the bottom bar has no todos, account, connections or Rooms buttons; an agent's Details panel
+// has no Rooms section (Rooms are switched off for now) and no empty sections.
 // (setup shared with gui-queue.cjs)
 // Real Electron test for queued prompts. A stand-in "claude" takes its state from a control file and records what is
 // typed into it. Prompts sent while it works (or waits on a question) wait in the GUI and go in one at a time, in
@@ -73,22 +73,14 @@ const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), 
   for (const cwd of [projA, projB]) await native(`synapse.pty.spawn({ cwd: ${JSON.stringify(cwd)}, kind: 'claude', command: ${JSON.stringify(`exec ${claude}`)}, cols: 80, rows: 24 })`);
   await until(() => fs.existsSync(path.join(ctl, 'slot-1')), 'two agents');
   await until(async () => (await ui(`document.querySelectorAll('.session-row').length`)) >= 2, 'both in the sidebar', 40000);
-  await until(async () => { await ui(`[...document.querySelectorAll('.session-row')].find((r) => /alpha/.test(r.textContent))?.click()`); return ui(`!!document.querySelector('[data-add-to-room]')`); }, 'Add to a room in the panel', 40000).catch(async (e) => { console.error(await ui(`document.getElementById('inspector')?.innerText.slice(0, 600)`)); throw e; });
+  // Rooms are switched off for now (ROOMS in public/workspace.mjs): no button, no panel section
+  await until(async () => { await ui(`[...document.querySelectorAll('.session-row')].find((r) => /alpha/.test(r.textContent))?.click()`); return ui(`!!document.querySelector('.det-head')`); }, 'the Details panel', 40000).catch(async (e) => { console.error(await ui(`document.getElementById('inspector')?.innerText.slice(0, 600)`)); throw e; });
+  assert.equal(await ui(`!!document.querySelector('[data-add-to-room], .room-chip')`), false, 'no Rooms section in Details');
+  assert.equal(await ui(`getComputedStyle(document.getElementById('rooms-nav')).display`), 'none', 'no Rooms button');
   assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Connected agents')`), false, 'no empty connections section');
+  assert.equal(await ui(`[...document.querySelectorAll('.inspector-label')].some((h) => h.textContent === 'Recent messages')`), false, 'no empty messages section');
   assert.equal(await ui(`[...document.querySelectorAll('[data-inspector-tab]')].map((b) => b.dataset.inspectorTab).join()`), 'details,browser');
-  await ui(`document.querySelector('[data-add-to-room]').click()`);
-  await until(() => ui(`!!document.getElementById('room-new-name')`), 'the room dialog');
-  await ui(`document.getElementById('room-new-name').value = 'launch'; document.getElementById('dialog-submit').click()`);
-  await until(() => ui(`[...document.querySelectorAll('.room-chip')].some((c) => c.textContent.includes('launch'))`), 'the panel shows the room', 20000);
   if (process.env.ROOMS_SHOT) fs.writeFileSync(`${process.env.ROOMS_SHOT}-panel.png`, (await win.webContents.capturePage()).toPNG());
-  await ui(`document.querySelector('.room-chip').click()`);
-  await until(() => ui(`!!document.querySelector('[data-room-add-agent]')`), 'the room');
-  await ui(`document.querySelector('[data-room-add-agent]').click()`);
-  await until(() => ui(`!!document.querySelector('.room-picker')`), 'the picker');
-  assert.deepEqual(await ui(`[...document.querySelectorAll('.room-picker-group h4')].map((h) => h.firstChild.textContent)`), ['beta']);
-  if (process.env.ROOMS_SHOT) await new Promise((r) => setTimeout(r, 600)), fs.writeFileSync(`${process.env.ROOMS_SHOT}-picker.png`, (await win.webContents.capturePage()).toPNG());
-  await ui(`document.querySelector('.room-picker input').click(); document.getElementById('dialog-submit').click()`);
-  await until(() => ui(`document.querySelectorAll('.room-agent').length === 2`), 'both agents in the room', 20000);
   assert.deepEqual(errors.filter((e) => !/Autofill|favicon/i.test(e)), []);
   if (process.env.ROOMS_SHOT) { await new Promise((r) => setTimeout(r, 600)); fs.writeFileSync(`${process.env.ROOMS_SHOT}-room.png`, (await win.webContents.capturePage()).toPNG()); }
   console.log('gui-rooms: ok');

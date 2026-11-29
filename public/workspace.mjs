@@ -383,6 +383,11 @@ const initials = (agent) => (LOGOS.has(agent.kind) ? '' : KIND_INITIALS[agent.ki
 const avatar = (agent) => `<span class="agent-avatar" data-logo="${LOGOS.has(agent.kind) ? escapeHtml(agent.kind) : ''}" title="${escapeHtml(kindName(agent))}" aria-hidden="true">${escapeHtml(initials(agent))}</span>`;
 // a project's badge, like T3's: two letters on a tint of its colour
 const badgeText = (name) => { const words = String(name || '?').split(/[\s_.-]+/).filter(Boolean); return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase(); };
+// Rooms (group chats with people and agents) are switched off for now: no sidebar button, page, palette entry or
+// panel section. The server side (rooms.mjs) stays, so turning this back on brings them back.
+const ROOMS = false;
+// a folder for people: the home folder as ~
+const shortDir = (dir) => String(dir || '').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const activityLabel = (agent) => agent.status === 'busy' ? 'Working' : ['waiting', 'needs_input'].includes(agent.status) ? 'Needs input' : agent.status === 'exited' ? 'Exited' : 'Idle';
 // a spinner drawn again (the state refreshes every second) picks up where a shared clock is, instead of starting
@@ -663,7 +668,7 @@ function initialize() {
 
   function readRoute() {
     const route = location.hash.slice(1);
-    if (['overview', 'connections', 'activity', 'canvas', 'rooms'].includes(route)) view = route;
+    if (['overview', 'connections', 'activity', 'canvas', ...(ROOMS ? ['rooms'] : [])].includes(route)) view = route;
     else if (route === 'new' && embedded) view = 'new';
     else if (route.startsWith('agent=')) { view = 'session'; selectedId = new URLSearchParams(route).get('agent'); }
   }
@@ -1948,6 +1953,8 @@ function initialize() {
     } catch (error) { reply({ ok: false, error: error.message }); }
   });
   document.addEventListener('click', (event) => {
+    const dir = event.target.closest('[data-reveal-dir]');
+    if (dir) { api('/api/file/open', { method: 'POST', body: JSON.stringify({ path: dir.dataset.revealDir }) }).catch((error) => toast(error.message)); return; }
     const link = event.target.closest('[data-file]');
     if (link) { event.preventDefault(); openFile(link.dataset.file, link.dataset.cwd || inspectorFile?.cwd || byId.get(selectedId)?.cwd); return; }
     const act = event.target.closest('[data-file-act]')?.dataset.fileAct;
@@ -2001,17 +2008,17 @@ function initialize() {
   function changesSection(agent) {
     if (!embedded || !agent.owned) return '';
     const c = changeCache.get(agent.id)?.data;
-    if (!c) return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><p class="inspector-note">Reading this checkout…</p></section>`;
+    if (!c) return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><div class="det-card"><p class="inspector-note">Reading this checkout…</p></div></section>`;
     if (!c.git) return '';
     const sync = c.upstream ? `${c.ahead ? `↑${c.ahead}` : ''}${c.behind ? ` ↓${c.behind}` : ''}`.trim() : c.remote ? 'not pushed' : '';
     const files = c.files.slice(0, 14).map((f) => `<button type="button" class="change-file" data-change-file="${escapeHtml(f.path)}" title="${escapeHtml(f.path)}"><span class="change-status s-${escapeHtml(f.status)}">${escapeHtml(f.status)}</span><span class="change-path">${escapeHtml(f.path.split('/').pop())}<small>${escapeHtml(f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '')}</small></span>${plusMinus(f.add, f.del)}</button>`).join('');
-    return `<section class="inspector-section changes">
+    return `<section class="inspector-section changes"><h3 class="inspector-label">Changes</h3><div class="det-card">
       <div class="branch-row">${icon('branch')}<strong>${escapeHtml(c.branch || 'detached HEAD')}</strong>${sync ? `<span class="sync">${escapeHtml(sync)}</span>` : ''}</div>
       ${c.base ? `<div class="detail-row"><span>vs ${escapeHtml(c.base)}</span><span>${plusMinus(c.baseAdd, c.baseDel)}</span></div>` : ''}
-      <div class="inspector-title-row"><h3 class="inspector-label">${c.files.length ? `${c.files.length} changed file${c.files.length === 1 ? '' : 's'}` : 'No uncommitted changes'}</h3>${c.files.length ? `<span class="count">${plusMinus(c.add, c.del)}</span>` : ''}</div>
+      <div class="det-files-head"><span>${c.files.length ? `${c.files.length} changed file${c.files.length === 1 ? '' : 's'}` : 'No uncommitted changes'}</span>${c.files.length ? `<span class="count">${plusMinus(c.add, c.del)}</span>` : ''}</div>
       ${files}${c.files.length > 14 ? `<p class="inspector-note">and ${c.files.length - 14} more</p>` : ''}
       <div class="git-actions">${c.files.length ? `<button type="button" class="button secondary" data-git="commit">${icon('check')}Commit</button>` : ''}${c.remote && c.branch && (c.ahead || !c.upstream) ? `<button type="button" class="button secondary" data-git="push">${icon('arrow-up')}Push</button>` : ''}${c.remote && c.branch && c.upstream && !c.ahead && c.base ? `<button type="button" class="button secondary" data-git="pr">${icon('external')}Pull request</button>` : ''}</div>
-    </section>`;
+    </div></section>`;
   }
   async function gitAction(op) {
     const agent = byId.get(selectedId); if (!agent?.owned) return;
@@ -2109,9 +2116,9 @@ function initialize() {
   // Sharing: for the open agent, who it is shared with, whose agents it reads, and what is still waiting
   function sharingSection(agent) {
     if (!embedded) return '';
-    const head = `<div class="inspector-title-row"><h3 class="inspector-label">People</h3></div>`;
-    if (agent.remote) return `<section class="inspector-section sharing">${head}<div class="share-line">${icon('users')}<span><strong>${escapeHtml(agent.remote.owner)}</strong>'s agent, on their machine</span></div><p class="inspector-note">You can read it${agent.remote.mode === 'talk' ? ' and ask it questions' : ''}. Only ${escapeHtml(agent.remote.owner)} can type into it.</p></section>`;
-    if (!friends?.signedIn) return friends ? `<section class="inspector-section sharing">${head}<p class="inspector-note">Sign in to share this agent with people you trust.</p><button class="button secondary" data-action="friends-sign-in">Sign in</button></section>` : '';
+    const head = `<h3 class="inspector-label">People</h3>`;
+    if (agent.remote) return `<section class="inspector-section sharing">${head}<div class="share-line">${icon('users')}<span><strong>${escapeHtml(agent.remote.owner)}</strong>'s agent, on their machine</span></div><p class="inspector-note">You can read it${agent.remote.mode === 'talk' ? ' and ask it questions' : ''}. Only ${escapeHtml(agent.remote.owner)} can type into it.</p></section>`.replace(head, `${head}<div class="det-card">`).replace(/<\/section>$/, '</div></section>');
+    if (!friends?.signedIn) return friends ? `<section class="inspector-section sharing">${head}<div class="det-card"><p class="inspector-note">Sign in to share this agent with people you trust.</p><div class="git-actions"><button class="button secondary" data-action="friends-sign-in">Sign in</button></div></div></section>` : '';
     const ids = [agent.backendId, agent.id].filter(Boolean), mineOf = (x) => x && ids.includes(x.id);
     const lines = [
       ...friends.links.filter((l) => mineOf(l.local)).map((l) => l.direction === 'out'
@@ -2120,7 +2127,7 @@ function initialize() {
       ...friends.outgoing.filter((r) => mineOf(r.agent)).map((r) => `<div class="share-line">${icon('clock')}<span>${r.kind === 'offer' ? 'Invited' : 'Asked'} <strong>${escapeHtml(r.to?.name || r.to?.handle || 'a friend')}</strong></span><span class="share-state wait">Waiting</span></div>`),
       ...friends.incoming.filter((r) => mineOf(r.agent) || (r.kind === 'ask' && r.best && ids.includes(r.best))).map((r) => `<div class="share-line">${icon('message')}<span><strong>${escapeHtml(r.from?.name || r.from?.handle || 'A friend')}</strong> ${r.kind === 'offer' ? 'offers you an agent' : 'asks for this agent'}</span><button class="text-button" data-view="connections">Answer</button></div>`),
     ];
-    return `<section class="inspector-section sharing">${head}${lines.join('') || '<p class="inspector-note">Not shared with anyone yet.</p>'}<div class="git-actions">${agent.owned || friends.agents.some((a) => ids.includes(a.id)) ? `<button type="button" class="button secondary" data-share-open="share">${icon('users')}Share…</button>` : ''}<button type="button" class="button secondary" data-share-open="ask">${icon('message')}Ask a friend…</button></div></section>`;
+    return `<section class="inspector-section sharing">${head}<div class="det-card">${lines.join('') || '<p class="inspector-note">Only you can see this agent.</p>'}<div class="git-actions">${agent.owned || friends.agents.some((a) => ids.includes(a.id)) ? `<button type="button" class="button secondary" data-share-open="share">${icon('users')}Share…</button>` : ''}<button type="button" class="button secondary" data-share-open="ask">${icon('message')}Ask a friend…</button></div></div></section>`;
   }
 
   // ---------------------------------------------------------------- the agent browser, in the panel
@@ -2284,12 +2291,14 @@ function initialize() {
     if (signature === inspectorSignature) return;
     inspectorSignature = signature;
     inspectorBody(agent).innerHTML = `
-      <section class="inspector-section"><div class="session-summary">${avatar(agent)}<div><strong>${escapeHtml(agent.name)}</strong><span class="session-provider">${escapeHtml(kindName(agent))}</span></div></div><div class="detail-row"><span>Status</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span></div><div class="detail-row"><span>Last activity</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'Just now' : `${relativeTime(usedAt(agent))} ago`}</span></div><div class="folder-path">${icon('folder')}<span>${escapeHtml(agent.cwd)}</span></div></section>
+      <section class="det-head">${avatar(agent)}<div class="det-who"><strong>${escapeHtml(agent.name)}</strong><span class="det-sub">${escapeHtml(kindName(agent))}<span class="det-dot" aria-hidden="true">·</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span><span class="det-dot" aria-hidden="true">·</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'just now' : `${relativeTime(usedAt(agent))} ago`}</span></span></div></section>
+      ${agent.cwd ? `<button type="button" class="det-folder" data-reveal-dir="${escapeHtml(agent.cwd)}" title="${escapeHtml(agent.cwd)}
+Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folder')}<span class="det-folder-name">${escapeHtml(agent.cwd.split(/[\\/]/).filter(Boolean).pop() || agent.cwd)}</span><span class="det-folder-path">${escapeHtml(shortDir(agent.cwd.slice(0, Math.max(1, agent.cwd.replace(/[\\/]+$/, '').search(/[\\/][^\\/]*$/)))))}</span>${icon('external')}</button>` : ''}
       ${changesSection(agent)}
       ${sharingSection(agent)}
       ${roomSection(agent)}
-      ${peers.length ? `<section class="inspector-section"><div class="inspector-title-row"><h3 class="inspector-label">Connected agents</h3><span class="count">${peers.length}</span></div>${peers.map((peer) => `<div class="connection-row">${avatar(peer.agent)}<button class="connection-info" data-agent="${escapeHtml(peer.agent.id)}"><strong>${escapeHtml(peer.agent.name)}</strong><span>${icon(peer.reads && peer.shares ? 'arrows' : peer.reads ? 'arrow-left' : 'arrow-right')}${peer.reads && peer.shares ? 'Two-way context' : peer.reads ? 'Reads context from' : 'Shares context with'}</span></button><button class="icon-button unlink-button" data-remove-links="${peer.edges.map((edge) => escapeHtml(edge.id)).join(',')}" aria-label="Disconnect ${escapeHtml(peer.agent.name)}" title="Disconnect">${icon('unlink')}</button></div>`).join('')}</section>` : ''}
-      <section class="inspector-section"><h3 class="inspector-label">Recent messages</h3>${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.fromName === 'You' ? 'You' : message.fromName)}</strong><p>${escapeHtml(message.text)}</p></div>`).join('') || '<p class="inspector-note">Messages between agents will appear here.</p>'}${chat.length ? '<button class="text-button" data-action="show-messages">View messages ' + icon('arrow-right') + '</button>' : ''}</section>`;
+      ${peers.length ? `<section class="inspector-section"><h3 class="inspector-label">Connected agents</h3><div class="det-card">${peers.map((peer) => `<div class="connection-row">${avatar(peer.agent)}<button class="connection-info" data-agent="${escapeHtml(peer.agent.id)}"><strong>${escapeHtml(peer.agent.name)}</strong><span>${icon(peer.reads && peer.shares ? 'arrows' : peer.reads ? 'arrow-left' : 'arrow-right')}${peer.reads && peer.shares ? 'Two-way context' : peer.reads ? 'Reads context from' : 'Shares context with'}</span></button><button class="icon-button unlink-button" data-remove-links="${peer.edges.map((edge) => escapeHtml(edge.id)).join(',')}" aria-label="Disconnect ${escapeHtml(peer.agent.name)}" title="Disconnect">${icon('unlink')}</button></div>`).join('')}</div></section>` : ''}
+      ${chat.length ? `<section class="inspector-section"><h3 class="inspector-label">Recent messages</h3><div class="det-card">${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.fromName === 'You' ? 'You' : message.fromName)}</strong><p>${escapeHtml(message.text)}</p></div>`).join('')}<button class="text-button" data-action="show-messages">View messages ${icon('arrow-right')}</button></div></section>` : ''}`;
   }
 
   // Friends under Connections: what waits on you (accept picks which of your agents), what waits on them, and
@@ -2812,9 +2821,9 @@ function initialize() {
   let panelRooms = null, panelRoomsAt = 0;
   const loadPanelRooms = () => { if (Date.now() - panelRoomsAt < 5000) return; panelRoomsAt = Date.now(); api('/api/rooms').then((d) => { panelRooms = d; inspectorSignature = ''; renderInspector(); }, () => {}); };
   const roomsOfAgent = (agent) => (panelRooms?.rooms || []).filter((r) => (r.agents || []).some((a) => a.id === agent.id && a.machine === panelRooms.me?.machine));
-  const roomsSigFor = (agent) => roomsOfAgent(agent).map((r) => r.id).join();
+  const roomsSigFor = (agent) => !ROOMS ? '' : roomsOfAgent(agent).map((r) => r.id).join();
   function roomSection(agent) {
-    if (agent.remote || !['claude', 'codex'].includes(agent.kind)) return '';
+    if (!ROOMS || agent.remote || !['claude', 'codex'].includes(agent.kind)) return '';
     loadPanelRooms();
     const mine = roomsOfAgent(agent);
     return `<section class="inspector-section"><div class="inspector-title-row"><h3 class="inspector-label">Rooms</h3><span class="count">${mine.length}</span></div>${mine.map((r) => `<button class="room-chip" data-open-room="${escapeHtml(r.id)}">${icon('users')}<span>${escapeHtml(r.name)}</span></button>`).join('')}<button class="add-context" data-add-to-room="${escapeHtml(agent.id)}">${icon('plus')}Add to a room</button></section>`;
@@ -3468,8 +3477,7 @@ function initialize() {
     }
     add('Go to Overview', 'grid', () => navigate('overview'));
     add('Go to Connections', 'network', () => navigate('connections'));
-    add('Go to Rooms', 'users', () => navigate('rooms'));
-    add('New room', 'users', () => { navigate('rooms'); newRoom(); });
+    if (ROOMS) { add('Go to Rooms', 'users', () => navigate('rooms')); add('New room', 'users', () => { navigate('rooms'); newRoom(); }); }
     if (embedded) add('Go to Activity', 'activity', () => navigate('activity'));
     if (!embedded) add('Go to Canvas', 'canvas', () => (location.href = '/canvas'));
     if (embedded) { add('Settings', 'settings', () => desktopCall('settings').catch((e) => toast(e.message)), '⌘,'); add('Account & sharing', 'user', () => runDesktop('account')); }
