@@ -1751,7 +1751,7 @@ function initialize() {
       $('thread-scroll').setAttribute('aria-labelledby', tab === 'messages' ? 'messages-tab' : 'conversation-tab');
       $('thread-scroll').hidden = tab === 'terminal';
       $('term-host').hidden = tab !== 'terminal';
-      $('thread-view').querySelector('.composer-region').hidden = tab === 'terminal';
+      $('thread-view').querySelector('.composer-region').hidden = tab === 'terminal' || tab === 'messages'; // Messages is the agents' group chat: you read it, you write in Conversation
       if (embedded) { $('open-terminal').hidden = !agent.cwd; $('open-terminal').setAttribute('aria-expanded', String(!$('term-drawer').hidden)); }
       if (drawerCwd && agent.cwd && drawerCwd !== agent.cwd && !$('term-drawer').hidden) openDrawer(true);
       if (reset) { $('message-input').value = drafts[selectedId] || ''; $('send-error').hidden = true; renderAttachments(); }
@@ -2291,14 +2291,14 @@ function initialize() {
     if (signature === inspectorSignature) return;
     inspectorSignature = signature;
     inspectorBody(agent).innerHTML = `
-      <section class="det-head">${avatar(agent)}<div class="det-who"><strong>${escapeHtml(agent.name)}</strong><span class="det-sub">${escapeHtml(kindName(agent))}<span class="det-dot" aria-hidden="true">·</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span><span class="det-dot" aria-hidden="true">·</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'just now' : `${relativeTime(usedAt(agent))} ago`}</span></span></div></section>
+      <section class="det-head">${avatar(agent)}<div class="det-who"><strong>${escapeHtml(titleOf(agent))}</strong><span class="det-sub">${escapeHtml(kindName(agent))}<span class="det-dot" aria-hidden="true">·</span><span class="status-label">${status(agent)}${activityLabel(agent)}</span><span class="det-dot" aria-hidden="true">·</span><span>${relativeTime(agent.lastActivity) === 'now' ? 'just now' : `${relativeTime(usedAt(agent))} ago`}</span></span></div></section>
       ${agent.cwd ? `<button type="button" class="det-folder" data-reveal-dir="${escapeHtml(agent.cwd)}" title="${escapeHtml(agent.cwd)}
 Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folder')}<span class="det-folder-name">${escapeHtml(agent.cwd.split(/[\\/]/).filter(Boolean).pop() || agent.cwd)}</span><span class="det-folder-path">${escapeHtml(shortDir(agent.cwd.slice(0, Math.max(1, agent.cwd.replace(/[\\/]+$/, '').search(/[\\/][^\\/]*$/)))))}</span>${icon('external')}</button>` : ''}
       ${changesSection(agent)}
       ${sharingSection(agent)}
       ${roomSection(agent)}
       ${peers.length ? `<section class="inspector-section"><h3 class="inspector-label">Connected agents</h3><div class="det-card">${peers.map((peer) => `<div class="connection-row">${avatar(peer.agent)}<button class="connection-info" data-agent="${escapeHtml(peer.agent.id)}"><strong>${escapeHtml(peer.agent.name)}</strong><span>${icon(peer.reads && peer.shares ? 'arrows' : peer.reads ? 'arrow-left' : 'arrow-right')}${peer.reads && peer.shares ? 'Two-way context' : peer.reads ? 'Reads context from' : 'Shares context with'}</span></button><button class="icon-button unlink-button" data-remove-links="${peer.edges.map((edge) => escapeHtml(edge.id)).join(',')}" aria-label="Disconnect ${escapeHtml(peer.agent.name)}" title="Disconnect">${icon('unlink')}</button></div>`).join('')}</div></section>` : ''}
-      ${chat.length ? `<section class="inspector-section"><h3 class="inspector-label">Recent messages</h3><div class="det-card">${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.fromName === 'You' ? 'You' : message.fromName)}</strong><p>${escapeHtml(message.text)}</p></div>`).join('')}<button class="text-button" data-action="show-messages">View messages ${icon('arrow-right')}</button></div></section>` : ''}`;
+      ${chat.length ? `<section class="inspector-section"><h3 class="inspector-label">Recent messages</h3><div class="det-card">${chat.slice(-3).reverse().map((message) => `<div class="recent-note"><strong>${icon('message')}${escapeHtml(message.from === 'synapse-user' ? 'You' : byId.has(message.from) ? titleOf(byId.get(message.from)) : message.fromName)}</strong><p>${escapeHtml(String(message.text).replace(/[*_`#>]+/g, '').replace(/^\s*[-\d.]+\s+/gm, '').replace(/\s+/g, ' ').trim())}</p></div>`).join('')}<button class="text-button" data-action="show-messages">View messages ${icon('arrow-right')}</button></div></section>` : ''}`;
   }
 
   // Friends under Connections: what waits on you (accept picks which of your agents), what waits on them, and
@@ -2412,7 +2412,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       $('jump-latest').hidden = true; return;
     }
     if (!records.length && !sentNow) {
-      list.innerHTML = tab === 'messages' ? emptyState('The conversation starts with a connection', 'Messages sent here and between linked agents appear in this view.', 'add-connection', 'Connect an agent', 'message') : emptyState('This session is ready to connect', agent.transcript ? 'Waiting for the first conversation entry. You can connect another agent or leave a message below.' : 'A readable transcript isn’t available for this agent yet. You can still share context and send messages.', 'add-connection', 'Add connection', 'message');
+      list.innerHTML = tab === 'messages' ? emptyState('No messages between agents yet', `When ${agent.name} and the agents it is linked to message each other, the chat shows here.`, 'add-connection', 'Link an agent', 'message') : emptyState('This session is ready to connect', agent.transcript ? 'Waiting for the first conversation entry. You can connect another agent or leave a message below.' : 'A readable transcript isn’t available for this agent yet. You can still share context and send messages.', 'add-connection', 'Add connection', 'message');
       $('jump-latest').hidden = true; return;
     }
     const existing = new Map([...list.querySelectorAll('[data-message-key]')].map((element) => [element.dataset.messageKey, element]));
@@ -2440,8 +2440,30 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     if (out.length) outgoing.set(agent.id, out); else outgoing.delete(agent.id);
     const fresh = [], items = [];
+    let lastFrom = null, lastAt = 0;
     for (const message of records) {
       const user = message.role === 'user' || message.human, tool = message.tool;
+      if (tab === 'messages' && !tool) {
+        // Messages: a group chat. Each agent with its picture and name as in the sidebar, you on the right; a run of
+        // messages from the same sender within five minutes shows the name once.
+        const from = message.human ? 'you' : message.from || message.fromName, cont = from === lastFrom && message.time - lastAt < 5 * 60_000;
+        lastFrom = from; lastAt = message.time;
+        const sig = `chat:${message.key}:${message.delivered}:${cont}:${titleOf(byId.get(message.from) || agent)}:${titleOf(byId.get(message.to) || agent)}`;
+        let element = existing.get(message.key);
+        if (!element || element.tagName !== 'ARTICLE') { element = document.createElement('article'); element.dataset.messageKey = message.key; if (!reset) element.dataset.enter = '1'; }
+        if (element.dataset.signature !== sig) {
+          element.dataset.signature = sig; fresh.push(element);
+          const time = message.time ? new Date(message.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+          const sender = message.human ? null : byId.get(message.from) || { kind: '', name: message.fromName || 'Agent' };
+          const name = message.human ? 'You' : (sender.id ? titleOf(sender) : '') || message.fromName || 'Agent'; // as the sidebar names it
+          const toAgent = byId.get(message.to), toName = toAgent ? titleOf(toAgent) : message.toName || (message.human ? titleOf(agent) : '');
+          const pics = message.human ? sentImages(message.text) : { text: message.text, images: [], files: [] };
+          element.className = `chat-msg ${message.human ? 'mine' : 'theirs'}${cont ? ' cont' : ''}${element.dataset.enter ? ' fresh-in' : ''}`;
+          element.innerHTML = `${message.human ? '' : `<div class="chat-face">${cont ? '' : (message.from && byId.has(message.from) ? `<button type="button" class="chat-who" data-agent="${escapeHtml(message.from)}" title="Open ${escapeHtml(name)}">${avatar(sender)}</button>` : avatar(sender))}</div>`}<div class="chat-col">${cont ? '' : `<header class="chat-head"><strong>${escapeHtml(name)}</strong>${toName && toName !== name && message.to !== agent.id ? `<span class="chat-to">to ${escapeHtml(toName)}</span>` : ''}${time ? `<time>${time}</time>` : ''}</header>`}<div class="chat-bubble">${fileChips(pics.files)}${pics.text.trim() ? `<div class="message-body md">${messageBody(pics.text, !!message.human, false)}</div>` : ''}</div>${message.human ? `<footer class="chat-foot">${icon(message.delivered ? 'check' : 'clock')}${message.delivered ? 'Picked up' : 'Waiting for its next prompt'}</footer>` : ''}</div>`;
+        }
+        items.push({ message, element });
+        continue;
+      }
       const note = !tool && ((message.type === 'shared' && !message.human) || !!message.teammate); // another agent's note: one line, opens on click
       const messageSignature = `${message.key}:${message.delivered}:${agent.name}${message.step != null ? `:${hash(message.text)}` : ''}`;
       let element = existing.get(message.key);

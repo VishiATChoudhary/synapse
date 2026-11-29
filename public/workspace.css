@@ -1521,3 +1521,28 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .det-card .connection-row { margin: 0 -8px; padding: 6px 8px; border-radius: 10px; }
 .det-card .connection-row:hover { background: var(--bx-wash); }
 .det-card .recent-note:last-of-type { margin-bottom: 8px; }
+
+/* ---------------------------------------------------------------- Messages: the agents' group chat
+   Each agent with its picture and name as in the sidebar, on the left; what you sent on the right. A run from the same
+   sender shows the name once. Read only: you write to the agent in Conversation. */
+.chat-msg { display: flex; align-items: flex-start; gap: 10px; max-width: 100%; margin-top: 14px; }
+.chat-msg.cont { margin-top: 4px; }
+.chat-msg.mine { justify-content: flex-end; }
+.chat-face { width: 32px; flex: none; }
+.chat-face .agent-avatar { width: 32px; height: 32px; border-radius: 10px; font-size: 11px; }
+.chat-who { display: block; padding: 0; border-radius: 10px; }
+.chat-who:hover .agent-avatar { box-shadow: 0 0 0 2px var(--bx-line); }
+.chat-col { min-width: 0; max-width: min(640px, 82%); display: flex; flex-direction: column; gap: 4px; }
+.chat-msg.mine .chat-col { align-items: flex-end; }
+.chat-head { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; font-size: 12.5px; color: var(--color-muted); }
+.chat-head strong { font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.chat-head time { font-size: 11.5px; }
+.chat-bubble { min-width: 0; padding: 9px 14px; border-radius: 18px; border-top-left-radius: 6px; background: var(--bx-wash); color: var(--color-ink); overflow-wrap: anywhere; }
+.chat-msg.cont .chat-bubble { border-top-left-radius: 18px; }
+.chat-msg.mine .chat-bubble { border-radius: 18px; border-top-right-radius: 6px; background: var(--color-button); color: var(--color-button-ink); }
+.chat-bubble .message-body { font-size: 14px; line-height: 1.55; }
+.chat-bubble .message-body > :first-child { margin-top: 0; }
+.chat-bubble .message-body > :last-child { margin-bottom: 0; }
+.chat-msg.mine .chat-bubble a, .chat-msg.mine .chat-bubble code { color: inherit; }
+.chat-foot { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; font-size: 11.5px; color: var(--color-muted); }
+.chat-foot .icon { width: 12px; height: 12px; }
