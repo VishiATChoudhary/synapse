@@ -7,6 +7,7 @@ import { LinkChips } from '../../LinkChips';
 import { MediaStrip } from '../../MediaStrip';
 import { RenameSheet } from '../../Rename';
 import { Shell } from '../../Shell';
+import { SlashMenu, useSlash } from '../../Slash';
 import { source, useAgent, useSynapse } from '../../store';
 import { FONT, R, round, useTheme } from '../../theme';
 import { Button, Dots, FadeIn, Mark, Markdown, Meta, Press, haptic } from '../../ui';
@@ -17,6 +18,8 @@ function group(messages) {
   const out = [];
   for (const m of messages) {
     const prev = out.at(-1);
+    const flow = m.tool && m.text.match(/^\[(Workflow|Agent|Task)(?::\s*(.*?))?\]$/);
+    if (flow) { out.push({ flow: { kind: flow[1] === 'Workflow' ? 'Workflow' : 'Agent', what: flow[2] || '' }, ts: m.ts, media: m.media }); continue; }
     if (m.tool && prev?.tools) { prev.tools.push(m.text); if (m.media) prev.media = [...(prev.media || []), ...m.media]; }
     else out.push(m.tool ? { tools: [m.text], ts: m.ts, media: m.media } : m);
   }
@@ -35,9 +38,25 @@ function Tools({ tools }) {
   );
 }
 
-function Message({ m, agentId }) {
+// a workflow or subagent the agent started: its own card, running while it is the agent's latest step
+function Flow({ flow, running }) {
+  const t = useTheme();
+  return (
+    <View style={{ alignSelf: 'stretch', maxWidth: 720, backgroundColor: t.card, ...round(R.row), paddingVertical: 12, paddingHorizontal: 14, gap: 4, borderLeftWidth: 3, borderLeftColor: running ? t.sig : t.rule }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={{ fontFamily: FONT.sansMedium, fontSize: 14, color: t.ink }}>{flow.kind}</Text>
+        <Meta color={running ? t.sig : t.ink3}>{running ? 'running' : 'done'}</Meta>
+        {running && <Dots />}
+      </View>
+      {!!flow.what && <Meta color={t.ink2} numberOfLines={3}>{flow.what}</Meta>}
+    </View>
+  );
+}
+
+function Message({ m, agentId, last, busy }) {
   const t = useTheme();
   const media = m.media?.length ? <MediaStrip media={m.media} /> : null;
+  if (m.flow) return <View style={{ gap: 10 }}><Flow flow={m.flow} running={busy && last} />{media}</View>;
   if (m.tools) return <View style={{ gap: 10 }}><Tools tools={m.tools} />{media}<LinkChips agentId={agentId} text={m.tools.join('\n')} /></View>;
   if (m.role === 'user') return (
     <View style={{ alignSelf: 'flex-end', maxWidth: '85%', gap: 10 }}>
@@ -93,6 +112,7 @@ export default function Agent() {
   const [text, setText] = useState('');
   const [renaming, setRenaming] = useState(null);
   const [keyboard, setKeyboard] = useState(false);
+  const menu = useSlash(id, a?.shell || a?.inApp === false ? '' : text);
   const scroll = useRef(null);
   const atEnd = useRef(true); // following the end: content that grows or shrinks (images, a shorter reply) keeps the end in view
   const [seen, setSeen] = useState(null); // messages there when the screen opened appear at once, newer ones fade in
@@ -144,7 +164,10 @@ export default function Agent() {
           </Pressable>
         )}
         {a.messages.length
-          ? group(a.messages).map((m, i) => (i < (seen ?? Infinity) ? <Message key={i} m={m} agentId={a.id} /> : <FadeIn key={i}><Message m={m} agentId={a.id} /></FadeIn>))
+          ? group(a.messages).map((m, i, all) => {
+            const msg = <Message m={m} agentId={a.id} last={i === all.length - 1} busy={busy} />;
+            return i < (seen ?? Infinity) ? <View key={i}>{msg}</View> : <FadeIn key={i}>{msg}</FadeIn>;
+          })
           : <Meta>No messages yet. Say what to work on.</Meta>}
         {busy && <FadeIn><Dots /></FadeIn>}
         {a.needs && <Needs a={a} />}
@@ -155,6 +178,7 @@ export default function Agent() {
         </View>
       ) : (
         <View style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: bottom }}>
+          <SlashMenu menu={menu} onPick={setText} />
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', backgroundColor: t.card, ...round(24), paddingLeft: 16, paddingRight: 6, paddingVertical: 6, gap: 8,
             shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 2 } }}>
             <TextInput

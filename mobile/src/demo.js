@@ -101,6 +101,14 @@ export function createDemo(emit) {
   emit({ ...state });
   return {
     name: 'demo',
+    async slash() {
+      return { items: [
+        { name: 'code-review', description: 'Review the current diff for bugs', sigil: '/', source: 'built-in' },
+        { name: 'compact', description: 'Summarize the conversation to free context', sigil: '/', source: 'built-in' },
+        { name: 'init', description: 'Write a CLAUDE.md for this project', sigil: '/', source: 'built-in' },
+        { name: 'ship', description: 'Commit, push and open a pull request', sigil: '/', source: 'personal' },
+      ] };
+    },
     type(id, text) { typeIn(text, OUT[text.trim()] ?? (text.trim() ? `zsh: this is a sample shell, try ls or git branch` : null)); },
     keys(id, keys) { if (id === 'sh-demo' && keys.includes('ctrl-c')) typeIn('^C', null); if (id === 'sh-demo' && keys.includes('ctrl-l')) patch(id, () => ({ screen: { lines: [prompt], cursor: { x: prompt.length, y: 0 } } })); },
     send(id, text) {

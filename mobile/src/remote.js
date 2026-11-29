@@ -44,6 +44,7 @@ export function createRemote(emit, acc, computer) {
     else if (m.t === 'media' || m.t === 'piece') media.receive(m);
     else if (m.t === 'spawned') { waiting.get(m.req)?.(m.id); waiting.delete(m.req); }
     else if (m.t === 'shared') { opening.get(m.req)?.({ share: m.share }); opening.delete(m.req); }
+    else if (m.t === 'slash') { opening.get(m.req)?.({ items: m.items || [] }); opening.delete(m.req); }
     else if (m.t === 'renamed') { opening.get(m.req)?.({ ok: true, name: m.name }); opening.delete(m.req); }
     else if (m.t === 'error' && m.req && opening.has(m.req)) { opening.get(m.req)({ error: m.error }); opening.delete(m.req); } // shown where it was asked
     else if (m.t === 'error') { if (m.req && waiting.has(m.req)) { waiting.get(m.req)(null); waiting.delete(m.req); } fail(new Error(m.error)); }
@@ -111,6 +112,7 @@ export function createRemote(emit, acc, computer) {
     // a link or file from an agent's chat, opened through a tunnel on the computer: resolves once it is live
     share(id, target) { return request({ t: 'share', id, target }, 90_000); }, // a tunnel plus its name appearing in DNS: about 10 s, at most about 70
     extend(share) { return request({ t: 'extend', share }, 20_000); },
+    slash(id) { return request({ t: 'slash', id }, 15_000); }, // the agent's / menu: commands and skills
     unshare(share) { say({ t: 'unshare', share }); snap = { ...snap, shares: snap.shares.filter((s) => s.id !== share) }; publish(); },
     spawn({ cwd, kind, prompt }) {
       const req = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

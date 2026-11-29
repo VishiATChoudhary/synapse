@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT, R, round, useTheme } from './theme';
 
@@ -183,6 +183,17 @@ function inline(text, t, key = 0) {
 export function Markdown({ text, color }) {
   const t = useTheme();
   const base = { fontFamily: FONT.sans, fontSize: 16, lineHeight: 24, color: color || t.ink };
+  // fenced code (and a diagram still being drawn on the computer) shows as code, everything else line by line
+  const parts = String(text).split(/^```[^\n]*\n([\s\S]*?)(?:^```\s*$|(?![\s\S]))/m);
+  if (parts.length > 1) return (
+    <View style={{ gap: 6 }}>
+      {parts.map((p, i) => (i % 2
+        ? <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} style={{ backgroundColor: t.wash, ...round(R.chip) }} contentContainerStyle={{ padding: 12 }}>
+            <Text selectable style={{ fontFamily: FONT.mono, fontSize: 13, lineHeight: 19, color: color || t.ink }}>{p.replace(/\n$/, '')}</Text>
+          </ScrollView>
+        : p.trim() ? <Markdown key={i} text={p.trim()} color={color} /> : null))}
+    </View>
+  );
   return (
     <View style={{ gap: 6 }}>
       {text.split('\n').filter((l, i, all) => l.trim() || (i && all[i - 1].trim())).map((line, i) => {
