@@ -2384,6 +2384,8 @@ async function openSettings(start) {
     const card = (...children) => { const c = el('div', 'set-card'); c.append(...children); return c; };
     const group = (title, ...children) => { const g = el('section', 'set-group'); if (title) g.append(el('h3', 'set-group-title', title)); g.append(...children); return g; };
     const panes = {};
+    // groups that search their own long lists (plugins): the Settings search asks them instead of reading what is drawn
+    const searchHooks = new Map();
     const pane = (key, intro, ...groups) => { const p = el('div', 'set-pane'); p.dataset.pane = key; p.dataset.title = SETTINGS_PANES.find(([k]) => k === key)?.[1] || ''; if (intro) p.append(el('p', 'set-intro', intro)); p.append(...groups); panes[key] = p; };
 
     // ---- General
@@ -2781,10 +2783,12 @@ async function openSettings(start) {
     const plugSearch = el('input', 'set-input'); plugSearch.type = 'search'; plugSearch.placeholder = 'Search plugins';
     const plugList = el('div', 'login-list plug-list');
     let plugAll = null;
-    const drawPlugins = async () => {
+    // every word of the query has to appear in the plugin's name, marketplace or description
+    const plugMatch = (q) => { const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean); return (p) => words.every((w) => `${p.name} ${p.market} ${p.description}`.toLowerCase().includes(w)); };
+    const drawPlugins = async (q = plugSearch.value) => {
       if (!plugAll) { try { plugAll = await synapse.plugins.list(); } catch (e) { plugList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; } }
-      const q = plugSearch.value.trim().toLowerCase();
-      const shown = plugAll.filter((p) => !q || `${p.name} ${p.market} ${p.description}`.toLowerCase().includes(q)).slice(0, q ? 200 : 80);
+      q = q.trim();
+      const shown = plugAll.filter(plugMatch(q)).slice(0, q ? 200 : 80);
       if (!shown.length) { plugList.replaceChildren(el('p', 'login-empty', plugAll.length ? 'No plugin matches.' : 'No marketplaces yet. Add one above (like anthropics/claude-code).')); return; }
       plugList.replaceChildren(...shown.map((p) => {
         const r = el('div', 'login-row'); r.dataset.plugin = p.id;
@@ -2797,7 +2801,15 @@ async function openSettings(start) {
       }));
     };
     plugSearch.oninput = () => drawPlugins();
-    drawPlugins();
+    drawPlugins().then(() => { if (search.value.trim()) search.oninput(); }); // a search typed while the list was loading
+    const plugGroup = group('Plugins', plugSearch, plugList);
+    // the Settings search looks through every plugin, not just the ones drawn; clearing it brings back this box's own filter
+    searchHooks.set(plugGroup, (q) => {
+      if (!plugAll) return null;
+      plugSearch.hidden = !!q;
+      drawPlugins(q || plugSearch.value);
+      return !!q && plugAll.some(plugMatch(q));
+    });
     // connectors and Claude's plugins on one page: both add tools to your agents
     const advanced = el('details', 'conn-advanced');
     advanced.append(el('summary', '', 'Advanced: fill in the details yourself'), connForm, connNote);
@@ -2818,7 +2830,7 @@ async function openSettings(start) {
     };
     pane('plugins', 'Skills, commands, hooks and MCP servers from Claude Code’s marketplaces. They reach every Claude session started after.',
       group('Marketplaces', card(market)),
-      group('Plugins', plugSearch, plugList));
+      plugGroup);
 
     // ---- Appearance, shortcuts, phone, people: drawn by their own helpers
     const looks = el('div', 'looks'); drawLooks(looks);
@@ -2886,6 +2898,7 @@ async function openSettings(start) {
       for (const [k, p] of Object.entries(panes)) { p.hidden = k !== key; p.classList.remove('searching'); }
       for (const [k, b] of links) b.setAttribute('aria-current', String(k === key));
       for (const n of scroller.querySelectorAll('.set-row, .set-group')) n.hidden = false;
+      for (const hook of searchHooks.values()) hook('');
       empty.hidden = true;
       headTitle.textContent = SETTINGS_PANES.find(([k]) => k === key)[1]; crumb.hidden = crumbSep.hidden = false;
       scroller.scrollTop = 0;
@@ -2902,9 +2915,10 @@ async function openSettings(start) {
         for (const g of p.querySelectorAll('.set-group')) {
           const title = g.querySelector('.set-group-title')?.textContent.toLowerCase() || '';
           const rows = [...g.querySelectorAll(':scope > .set-row')];
-          let gHit = title.includes(q);
+          const hook = searchHooks.get(g)?.(q);
+          let gHit = title.includes(q) || !!hook;
           for (const r of rows) { const m = gHit || r.textContent.toLowerCase().includes(q); r.hidden = !m; gHit ||= m; }
-          if (!rows.length) gHit ||= g.textContent.toLowerCase().includes(q);
+          if (!rows.length && hook == null) gHit ||= g.textContent.toLowerCase().includes(q);
           g.hidden = !gHit; hit ||= gHit;
         }
         p.hidden = !hit; any ||= hit;

@@ -21,7 +21,7 @@ fs.writeFileSync(claudeJson, JSON.stringify({ mcpServers: { tools: { type: 'stdi
 fs.writeFileSync(settingsJson, JSON.stringify({ enabledPlugins: {} }));
 fs.writeFileSync(installedJson, JSON.stringify({ version: 2, plugins: {} }));
 fs.writeFileSync(path.join(home, '.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ acme: { installLocation: market } }));
-fs.writeFileSync(path.join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'linter', description: 'Lints things' }, { name: 'deploy', description: 'Ships things' }] }));
+fs.writeFileSync(path.join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'linter', description: 'Lints things' }, { name: 'deploy', description: 'Ships things' }, ...Array.from({ length: 90 }, (_, i) => ({ name: `pad-${String(i).padStart(2, '0')}`, description: 'Pads the list' })), { name: 'zebra', description: 'Finds stripes in code review' }] }));
 fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "x"\n');
 fs.writeFileSync(path.join(home, '.config', 'opencode', 'opencode.json'), JSON.stringify({ mcp: {} }));
 // a stand-in claude CLI: mcp add-json/remove and plugin install/enable/disable, the way the real one keeps them
@@ -135,5 +135,12 @@ async function addAccount(name) {
   await js(`(() => { const s = document.querySelector('[data-plugin="linter@acme"] input.switch'); s.checked = false; s.dispatchEvent(new Event('change')); })()`);
   await until(() => rd(settingsJson).enabledPlugins['linter@acme'] === false, 'turned off');
   console.log('PASS plugins: installed from its marketplace and turned off');
+  // the Settings search finds a plugin past the first screenful, and clearing it brings the list back
+  const settingsSearch = (q) => js(`(() => { const s = document.querySelector('.set-search'); s.value = ${JSON.stringify(q)}; s.dispatchEvent(new Event('input')); })()`);
+  await settingsSearch('stripes review');
+  await until(() => js(`(() => { const r = document.querySelector('[data-plugin="zebra@acme"]'); return !!r && !!r.offsetParent && !document.querySelector('[data-plugin="pad-00@acme"]'); })()`), 'settings search finds zebra');
+  await settingsSearch('');
+  await until(() => js(`!!document.querySelector('[data-plugin="pad-00@acme"]') && !document.querySelector('[data-plugin="zebra@acme"]')`), 'list back after clearing');
+  console.log('PASS plugins: the Settings search looks through every plugin');
   if (process.env.SHOT) { await js(`document.querySelector('[data-settings-pane="connectors"]').click()`); await sleep(500); fs.writeFileSync(process.env.SHOT, (await win.capturePage()).toPNG()); }
 })().catch((e) => { failed = true; console.error(e); }).finally(() => { server.close(); fs.rmSync(fixture, { recursive: true, force: true }); app.exit(failed ? 1 : 0); });
