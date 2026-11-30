@@ -67,6 +67,10 @@ const key = (k) => ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', 
 const site = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
   if (req.url.startsWith('/closes')) return res.end(`<!doctype html><title>Done</title><p>Signed in, closing</p><script>setTimeout(() => window.close(), 300)</script>`);
+  if (req.url.startsWith('/pick')) return res.end(`<!doctype html><title>Pick</title><p id="out">none</p>
+    <label for="size">Size</label><select id="size" onchange="document.getElementById('out').textContent = 'size ' + this.value"><option value="">Choose</option><option value="s">Small</option><option value="l">Large</option></select>
+    <button id="color" aria-haspopup="listbox" aria-expanded="false" onclick="const l = document.getElementById('list'); l.hidden = !l.hidden; this.setAttribute('aria-expanded', String(!l.hidden))">Color</button>
+    <ul id="list" role="listbox" hidden><li role="option" onclick="document.getElementById('out').textContent = 'color red'; this.parentNode.hidden = true">Red</li><li role="option" onclick="document.getElementById('out').textContent = 'color green'; this.parentNode.hidden = true">Green</li></ul>`);
   if (req.url.startsWith('/login')) return res.end(`<!doctype html><title>Sign in</title><h1 id="h">Sign in</h1>
     <form onsubmit="event.preventDefault(); window.got = { u: this.email.value, p: this.password.value }; document.getElementById('h').textContent = 'Welcome ' + this.email.value"><input type="email" name="email" autocomplete="username"><input type="password" name="password"></form>`);
   res.end(`<!doctype html><title>Test shop</title><h1 id="h">Welcome</h1>
@@ -202,6 +206,20 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   const picture = await act('screenshot');
   assert.ok(picture.value.image.length > 1000, 'a screenshot');
   await shot(win, 'panel'); if (process.env.SHOT_DIR) fs.writeFileSync(path.join(process.env.SHOT_DIR, 'browser-page.png'), (await win.contentView.children[0].webContents.capturePage()).toPNG());
+
+  // dropdowns: a native one lists its options and is picked with select (a click does not open the system menu);
+  // one the page draws is opened and its choice clicked
+  const pick = await act('open', { url: `http://shop.example:${site.address().port}/pick` });
+  const sizeRef = Number(/\[(\d+)\] select "Size" value="Choose" options: "Choose" \| "Small" \| "Large"/.exec(pick.value.elements)?.[1]);
+  assert.ok(sizeRef, `the select and its options in the read: ${pick.value.elements}`);
+  assert.match((await act('click', { ref: sizeRef })).value.note, /use action "select"/);
+  assert.match((await act('select', { ref: sizeRef, option: 'large' })).value.text, /size l/);
+  const colorRef = Number(/\[(\d+)\] button "Color" collapsed/.exec(pick.value.elements)?.[1]);
+  assert.ok(colorRef, `the page's dropdown in the read: ${pick.value.elements}`);
+  assert.match((await act('select', { ref: colorRef, option: 'Green' })).value.text, /color green/);
+  assert.match((await act('select', { ref: sizeRef, option: 'Huge' })).error || '', /No option "Huge"/);
+  console.log('PASS dropdowns: native select by option, page-drawn dropdown opened and picked');
+  await act('back');
   assert.doesNotMatch(await ui(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`), /wants to open/, 'no toast for the agent you are looking at');
 
   // you take over: the agent waits; you hand back

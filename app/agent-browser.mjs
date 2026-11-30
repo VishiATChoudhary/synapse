@@ -289,13 +289,13 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     let n = 0; const lines = [];
     const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
     document.querySelectorAll('[data-sref]').forEach((e) => e.removeAttribute('data-sref'));
-    for (const e of document.querySelectorAll('a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [contenteditable=""], [contenteditable=true], summary')) {
+    for (const e of document.querySelectorAll('a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=combobox], [role=listbox], [role=radio], [role=switch], [role=treeitem], [aria-haspopup]:not([aria-haspopup=false]), [contenteditable=""], [contenteditable=true], summary')) {
       if (!vis(e) || n >= 300) continue;
       const ref = ++n; e.setAttribute('data-sref', ref);
       const tag = e.tagName.toLowerCase(), role = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (e.type || 'text') : tag);
       const secret = e.type === 'password' || e.__sSecret;
-      const name = (e.getAttribute('aria-label') || e.innerText || (secret ? '' : e.value) || e.placeholder || e.title || e.name || e.getAttribute('href') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-      const extra = tag === 'input' && secret ? (e.value ? ' (filled)' : '') : tag === 'input' || tag === 'textarea' ? (e.value ? ' value="' + String(e.value).slice(0, 40) + '"' : '') + (e.placeholder ? ' placeholder="' + e.placeholder.slice(0, 40) + '"' : '') : tag === 'select' ? ' value="' + (e.selectedOptions[0]?.text || '') + '"' : '';
+      const name = (e.getAttribute('aria-label') || (tag === 'select' ? (e.labels?.[0]?.innerText || e.name || '') : e.innerText) || (secret ? '' : e.value) || e.placeholder || e.title || e.name || e.getAttribute('href') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+      const extra = tag === 'input' && secret ? (e.value ? ' (filled)' : '') : tag === 'input' || tag === 'textarea' ? (e.value ? ' value="' + String(e.value).slice(0, 40) + '"' : '') + (e.placeholder ? ' placeholder="' + e.placeholder.slice(0, 40) + '"' : '') : tag === 'select' ? ' value="' + (e.selectedOptions[0]?.text || '') + '" options: ' + [...e.options].slice(0, 40).map((o) => '"' + o.text.replace(/\\s+/g, ' ').trim().slice(0, 40) + '"').join(' | ') + (e.options.length > 40 ? ' | … (' + (e.options.length - 40) + ' more)' : '') : (e.getAttribute('aria-expanded') ? ' ' + (e.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed') : '') + (e.getAttribute('aria-selected') === 'true' ? ' selected' : '');
       lines.push('[' + ref + '] ' + role + ' "' + name + '"' + extra + (e.checked ? ' checked' : '') + (e.disabled ? ' disabled' : ''));
     }
     const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
@@ -407,6 +407,8 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       case 'click': {
         const p = await wc.executeJavaScript(where(args.ref), true);
         if (!p) throw new Error(`No element [${args.ref}] on the page. Read the page again: its numbers change.`);
+        // a native dropdown opens a system menu outside the page that cannot be seen or picked from here
+        if (p.tag === 'select') return { ...(await read(t)), note: `[${args.ref}] is a dropdown: use action "select" with ref ${args.ref} and option (the option's text, from its "options" in the read).` };
         await press(wc, args.ref, p);
         await settle(wc); await guard(); return read(t);
       }
@@ -422,6 +424,39 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
         // a field that did not take it (an odd editor): set its value the way frameworks notice
         if (args.ref != null) await wc.executeJavaScript(`(() => { const e = document.querySelector('[data-sref="${Number(args.ref)}"]'); const t = ${JSON.stringify(text)}; if (!e || !('value' in e) || String(e.value).includes(t)) return; const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set; set ? set.call(e, t) : (e.value = t); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`, true).catch(() => {});
         if (args.submit) await key(wc, 'Enter');
+        await settle(wc); await guard(); return read(t);
+      }
+      case 'select': {
+        const want = String(args.option ?? args.text ?? '').trim();
+        if (args.ref == null || !want) throw new Error('Give ref (the dropdown) and option (the text of the choice).');
+        const p = await wc.executeJavaScript(where(args.ref), true);
+        if (!p) throw new Error(`No element [${args.ref}] on the page. Read the page again: its numbers change.`);
+        if (p.tag === 'select') {
+          // a native dropdown: pick the option by its text (or value) and tell the page, as a person picking it would
+          const r = await wc.executeJavaScript(`(() => { const e = document.querySelector('[data-sref="${Number(args.ref)}"]'), w = ${JSON.stringify(want.toLowerCase())};
+            const opts = [...e.options], norm = (o) => o.text.replace(/\\s+/g, ' ').trim().toLowerCase();
+            const o = opts.find((o) => norm(o) === w) || opts.find((o) => o.value.toLowerCase() === w) || opts.find((o) => norm(o).includes(w));
+            if (!o) return { error: 'No option "' + ${JSON.stringify(want)} + '". It has: ' + opts.slice(0, 40).map((o) => '"' + o.text.trim() + '"').join(', ') };
+            if (o.disabled) return { error: 'Option "' + o.text.trim() + '" is disabled.' };
+            e.focus(); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(e, o.value); o.selected = true;
+            e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return { picked: o.text.trim() }; })()`, true);
+          if (r.error) throw new Error(r.error);
+        } else {
+          // a dropdown drawn by the page: open it, then click the choice whose text matches
+          await press(wc, args.ref, p);
+          await settle(wc, 400);
+          const q = await wc.executeJavaScript(`(() => { const w = ${JSON.stringify(want.toLowerCase())};
+            const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
+            const text = (e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            const all = [...document.querySelectorAll('[role=option], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=treeitem], li, a, button, [data-value], div, span')].filter((e) => vis(e) && !e.closest('[data-sref="${Number(args.ref)}"]') && text(e));
+            const leaf = (list) => list.filter((e) => !list.some((x) => x !== e && e.contains(x)));
+            const hit = leaf(all.filter((e) => text(e) === w))[0] || leaf(all.filter((e) => text(e).includes(w)))[0];
+            if (!hit) return null; hit.scrollIntoView({ block: 'center' }); document.querySelectorAll('[data-spick]').forEach((e) => e.removeAttribute('data-spick')); hit.setAttribute('data-spick', '1');
+            const r = hit.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`, true);
+          if (!q) throw new Error(`Opened [${args.ref}] but no choice "${want}" showed up. Read the page to see what it shows.`);
+          cursor(wc, q.x, q.y);
+          for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp(wc, 'Input.dispatchMouseEvent', { type, x: q.x, y: q.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 }).catch(() => {});
+        }
         await settle(wc); await guard(); return read(t);
       }
       case 'press': {
