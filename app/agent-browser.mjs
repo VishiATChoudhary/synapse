@@ -160,7 +160,10 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     const ok = bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) && bounds.width > 20 && bounds.height > 20;
     if (shown && shown !== id && agents.get(shown)) agents.get(shown).bounds = null;
     shown = ok ? id : (shown === id ? null : shown);
-    if (id) { const a = entry(id); a.bounds = ok ? { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height) } : null; }
+    // the panel measures in its own CSS pixels; with the window zoomed (View > Zoom In) those are not the window's
+    // points, so scale them or the page lands up and to the left of its area, and too small
+    const win = getWin(), z = (win && !win.isDestroyed() && win.webContents.getZoomFactor()) || 1;
+    if (id) { const a = entry(id); a.bounds = ok ? { x: Math.round(bounds.x * z), y: Math.round(bounds.y * z), width: Math.round(bounds.width * z), height: Math.round(bounds.height * z) } : null; }
     place();
   }
 
