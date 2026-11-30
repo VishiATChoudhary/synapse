@@ -37,6 +37,7 @@
     "app/orchestrator.mjs", "app/media.mjs",
     "app/vault.mjs",
     "app/logins.mjs",
+    "app/site-icons.mjs",
     "app/browser-preload.cjs",
     "app/worktrees.mjs", "app/worktree-gc.mjs",
     "app/api-keys.mjs",

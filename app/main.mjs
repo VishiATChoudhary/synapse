@@ -29,6 +29,7 @@ import { createMedia } from './media.mjs';
 import * as vault from './vault.mjs';
 import * as connectors from '../connectors.mjs';
 import { createLogins } from './logins.mjs';
+import { createSiteIcons } from './site-icons.mjs';
 import headless from '@xterm/headless';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -1311,6 +1312,9 @@ async function connectorLogin(id, browser) {
   finally { if (entry.w && !entry.w.isDestroyed()) entry.w.destroy(); signins.delete(id); win?.focus(); }
 }
 handle('connectors:list', () => connectorsOut());
+// logos for Settings rows: a site's icon or a GitHub owner's picture (site-icons.mjs), as data URLs
+let siteIcon = null;
+handle('site-icon', ({ key }) => (siteIcon ||= createSiteIcons(app.getPath('userData')))(key));
 handle('connectors:add', async (input) => { const c = connectors.add(input || {}); await syncConnectors(); return connectors.view(c); });
 handle('connectors:update', async ({ id, patch }) => { const c = connectors.update(id, patch || {}); await syncConnectors(); return connectors.view(c); });
 handle('connectors:remove', async ({ id }) => { connectors.remove(id); await syncConnectors(); return connectorsOut(); });
