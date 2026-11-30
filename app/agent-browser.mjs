@@ -8,6 +8,7 @@ import { BrowserWindow, WebContentsView, session as electronSession, shell, syst
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 
 const PARTITION = 'persist:synapse-browser';
@@ -21,6 +22,20 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   const MIC = path.join(dataDir, 'agent-browser-mic.json'); // sites always allowed your microphone (and camera)
   const TABS = path.join(dataDir, 'agent-browser-tabs.json'); // agent id -> its open pages, for the prompt hook // site -> vault logins agents may always use there
   const token = crypto.randomBytes(24).toString('hex');
+  // what the agent's browser downloads goes here; what it uploads may never be a key or a credential
+  const DOWNLOADS = path.join(os.homedir(), 'Downloads', 'Synapse');
+  const PRIVATE = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gcloud', '.config/gh', 'Library/Keychains', '.synapse', '.netrc', '.npmrc', '.pypirc'].map((p) => path.join(os.homedir(), p)).concat(dataDir);
+  function checkUpload(f) {
+    if (!path.isAbsolute(f)) throw new Error(`Give a full path: ${f}`);
+    let real; try { real = fs.realpathSync(f); } catch { throw new Error(`No file at ${f}`); }
+    const st = fs.statSync(real);
+    if (!st.isFile()) throw new Error(`Not a file: ${f}`);
+    if (st.size > 500e6) throw new Error(`${path.basename(f)} is over 500 MB.`);
+    const base = path.basename(real);
+    if (PRIVATE.some((p) => real === p || real.startsWith(p + path.sep)) || /^\.env(\.|$)/.test(base) || /\.(pem|key|p12|pfx|keychain-db)$/i.test(base) || /^id_(rsa|ed25519|ecdsa|dsa)/.test(base))
+      throw new Error(`${f} looks like a key or credentials: the browser never uploads those.`);
+  }
+  const dl = (d) => ({ file: d.file, state: d.state === 'completed' ? 'done' : d.state, bytes: d.bytes, url: d.url });
   const agents = new Map(); // agent id -> { tabs: [{ id, view }], active, popped, paused, bounds, allowed:Set }
   const asks = new Map(); // ask id -> { agent, origin, resolve }
   let shown = null; // the agent whose tab is in the main window's panel
@@ -106,8 +121,14 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     const a = entry(id);
     const view = new WebContentsView({ webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true } });
     view.setBackgroundColor('#ffffff');
-    const tab = { id: crypto.randomBytes(4).toString('hex'), view };
+    const tab = { id: crypto.randomBytes(4).toString('hex'), view, notes: [] };
     const wc = view.webContents;
+    // the page's pop-up boxes the agent's actions answered (see DIALOGS); and "Leave this page?" lets it leave
+    wc.on('console-message', (e, level, message) => {
+      const m = typeof e?.message === 'string' ? e.message : String(message || '');
+      if (m.startsWith('__synapse_dialog__')) { try { tab.notes.push(JSON.parse(m.slice(18))); tab.notes.splice(0, tab.notes.length - 20); } catch {} }
+    });
+    wc.on('will-prevent-unload', (e) => { if ((tab.armedUntil || 0) > Date.now()) { e.preventDefault(); tab.notes.push({ type: 'leave page', message: 'The page asked whether to leave it', answered: 'Leave' }); } });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
     // a link that opens a new window opens a new tab of the same agent
     wc.setWindowOpenHandler(({ url: u }) => { if (originOf(u)) newTab(id, u); return { action: 'deny' }; });
@@ -284,47 +305,162 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   // a dot where the agent clicks, so you can follow it
   const cursor = (wc, x, y) => wc.executeJavaScript(`(() => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;z-index:2147483647;left:${x - 9}px;top:${y - 9}px;width:18px;height:18px;border-radius:50%;background:rgba(234,108,47,.35);border:2px solid #ea6c2f;pointer-events:none;transition:opacity .6s .5s,transform .3s;transform:scale(1.6)'; document.documentElement.appendChild(d); requestAnimationFrame(() => { d.style.transform = 'scale(1)'; d.style.opacity = '0'; }); setTimeout(() => d.remove(), 1400); })()`, true).catch(() => {});
 
-  // the page as an agent reads it: numbered things it can click or type in, then the text
-  const READ = `(() => {
-    let n = 0; const lines = [];
-    const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
-    document.querySelectorAll('[data-sref]').forEach((e) => e.removeAttribute('data-sref'));
-    for (const e of document.querySelectorAll('a[href], button, input:not([type=hidden]), textarea, select, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=combobox], [role=listbox], [role=radio], [role=switch], [role=treeitem], [aria-haspopup]:not([aria-haspopup=false]), [contenteditable=""], [contenteditable=true], summary')) {
-      if (!vis(e) || n >= 300) continue;
-      const ref = ++n; e.setAttribute('data-sref', ref);
-      const tag = e.tagName.toLowerCase(), role = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (e.type || 'text') : tag);
+  // ---- the page as an agent reads it, in every frame (embedded ones too, like a card form) and inside components'
+  // shadow roots: numbered things it can click or type in, then the text. Each frame numbers its own elements from
+  // where the frame before stopped; the tab remembers which frame each number is in.
+  const MAX_REFS = 400, TEXT_MAX = 6000;
+  const READ = (start, room) => `(() => {
+    const main = window === window.top;
+    if (!main && (innerWidth < 24 || innerHeight < 24)) return { next: ${start}, elements: '', text: '' };
+    let n = ${start}; const lines = [], refs = (window.__sRefs = {});
+    const vis = (e) => { const r = e.getBoundingClientRect(); if (r.width <= 1 || r.height <= 1) return false; const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none'; };
+    const SEL = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=combobox], [role=listbox], [role=radio], [role=switch], [role=treeitem], [role=slider], [aria-haspopup]:not([aria-haspopup=false]), [contenteditable=""], [contenteditable=true], [onclick], [tabindex]:not([tabindex="-1"])';
+    // every element, through open shadow roots
+    const all = [], shadows = [];
+    const walk = (root) => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) { shadows.push(e.shadowRoot); walk(e.shadowRoot); } } };
+    walk(document);
+    // something a page made clickable without saying so (a div with a click handler shows a pointer): the outermost one
+    let checked = 0;
+    const pointer = (e) => { if (checked++ > 3000 || e.childElementCount > 6) return false; const c = getComputedStyle(e).cursor; if (c !== 'pointer') return false; const p = e.parentElement || e.getRootNode().host; return !p || getComputedStyle(p).cursor !== 'pointer'; };
+    for (const e of all) {
+      if (n - ${start} >= ${room}) break;
+      const tag = e.tagName.toLowerCase();
+      if (tag === 'html' || tag === 'body' || tag === 'iframe' || tag === 'frame') continue;
+      if (!(e.matches(SEL) || pointer(e)) || !vis(e)) continue;
+      const ref = ++n; refs[ref] = e;
+      const role = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (e.type || 'text') : ['button', 'select', 'textarea', 'summary'].includes(tag) ? tag : 'clickable');
       const secret = e.type === 'password' || e.__sSecret;
       const name = (e.getAttribute('aria-label') || (tag === 'select' ? (e.labels?.[0]?.innerText || e.name || '') : e.innerText) || (secret ? '' : e.value) || e.placeholder || e.title || e.name || e.getAttribute('href') || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-      const extra = tag === 'input' && secret ? (e.value ? ' (filled)' : '') : tag === 'input' || tag === 'textarea' ? (e.value ? ' value="' + String(e.value).slice(0, 40) + '"' : '') + (e.placeholder ? ' placeholder="' + e.placeholder.slice(0, 40) + '"' : '') : tag === 'select' ? ' value="' + (e.selectedOptions[0]?.text || '') + '" options: ' + [...e.options].slice(0, 40).map((o) => '"' + o.text.replace(/\\s+/g, ' ').trim().slice(0, 40) + '"').join(' | ') + (e.options.length > 40 ? ' | … (' + (e.options.length - 40) + ' more)' : '') : (e.getAttribute('aria-expanded') ? ' ' + (e.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed') : '') + (e.getAttribute('aria-selected') === 'true' ? ' selected' : '');
+      const extra = tag === 'input' && secret ? (e.value ? ' (filled)' : '')
+        : tag === 'input' && e.type === 'file' ? ' (upload: use action upload)'
+        : tag === 'input' || tag === 'textarea' ? (e.value ? ' value="' + String(e.value).slice(0, 40) + '"' : '') + (e.placeholder ? ' placeholder="' + e.placeholder.slice(0, 40) + '"' : '')
+        : tag === 'select' ? ' value="' + (e.selectedOptions[0]?.text || '') + '" options: ' + [...e.options].slice(0, 40).map((o) => '"' + o.text.replace(/\\s+/g, ' ').trim().slice(0, 40) + '"').join(' | ') + (e.options.length > 40 ? ' | … (' + (e.options.length - 40) + ' more)' : '')
+        : (e.getAttribute('aria-expanded') ? ' ' + (e.getAttribute('aria-expanded') === 'true' ? 'expanded' : 'collapsed') : '') + (e.getAttribute('aria-selected') === 'true' ? ' selected' : '') + (e.getAttribute('aria-valuenow') ? ' value="' + e.getAttribute('aria-valuenow') + '"' : '');
       lines.push('[' + ref + '] ' + role + ' "' + name + '"' + extra + (e.checked ? ' checked' : '') + (e.disabled ? ' disabled' : ''));
     }
-    const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-    return { title: document.title, url: location.href, elements: lines.join('\\n'), text: text.slice(0, 6000) + (text.length > 6000 ? '\\n… (' + (text.length - 6000) + ' more characters; scroll or use find)' : '') };
+    // text: the page's own, then what its components draw in their shadow roots
+    let text = (document.body?.innerText || '');
+    for (const s of shadows) { const t = [...s.children].map((c) => c.innerText || '').join('\\n').trim(); if (t) text += '\\n' + t; }
+    return { main, title: document.title, url: location.href, host: location.host, next: n, elements: lines.join('\\n'), text: text.replace(/\\n{3,}/g, '\\n\\n').trim() };
   })()`;
-  const where = (ref) => `(() => { const e = document.querySelector('[data-sref="${Number(ref)}"]'); if (!e) return null; e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: e.tagName.toLowerCase() }; })()`;
+  const EL = (ref) => `(window.__sRefs && window.__sRefs[${Number(ref)}])`;
+  const where = (ref) => `(() => { const e = ${EL(ref)}; if (!e || !e.isConnected) return null; e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: e.tagName.toLowerCase(), type: e.type || '' }; })()`;
+  const framesOf = (wc) => { try { return wc.mainFrame.framesInSubtree.filter((f) => { try { return !f.detached; } catch { return true; } }); } catch { return [wc.mainFrame]; } };
+  // the frame an element number from the last read is in
+  const frameOf = (t, ref) => {
+    if (ref == null || !Number.isFinite(Number(ref))) throw new Error('Give ref: an element number from the last read.');
+    const f = t.refs?.get(Number(ref));
+    if (!f) throw new Error(`No element [${ref}]. Read the page (again): its numbers change.`);
+    return f;
+  };
+  // where a frame sits in the page's viewport, to aim the mouse at what is inside it (null: it cannot be told)
+  async function frameOffset(f) {
+    let x = 0, y = 0;
+    for (let c = f; c.parent; c = c.parent) {
+      const i = c.parent.frames.indexOf(c);
+      const r = await c.parent.executeJavaScript(`(() => { const w = window.frames[${i}]; const e = [...document.querySelectorAll('iframe, frame')].find((e) => e.contentWindow === w); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + e.clientLeft + (parseFloat(getComputedStyle(e).paddingLeft) || 0), y: r.top + e.clientTop + (parseFloat(getComputedStyle(e).paddingTop) || 0) }; })()`, true).catch(() => null);
+      if (!r) return null;
+      x += r.x; y += r.y;
+    }
+    return { x, y };
+  }
+  // an element's middle in the page's viewport: scrolled into view first; null when it is gone
+  async function aim(t, ref) {
+    const f = frameOf(t, ref);
+    const p = await f.executeJavaScript(where(ref), true).catch(() => null);
+    if (!p) throw new Error(`No element [${ref}] on the page any more. Read the page again: its numbers change.`);
+    const wc = t.view.webContents;
+    const o = f === wc.mainFrame ? { x: 0, y: 0 } : await frameOffset(f);
+    return { ...p, f, x: o ? p.x + o.x : null, y: o ? p.y + o.y : null, local: p };
+  }
 
   // the agent's mouse and keys go in through the DevTools protocol: real input events, without taking keyboard
   // focus from whatever you are typing in
   const cdp = async (wc, method, params) => {
-    if (!wc.debugger.isAttached()) { try { wc.debugger.attach('1.3'); await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch {} }
+    if (!wc.debugger.isAttached()) {
+      try {
+        wc.debugger.attach('1.3');
+        await wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+        await wc.debugger.sendCommand('Page.enable');
+        wc.debugger.on('message', (e, m, p) => { for (const fn of [...(wc.__sListen || [])]) fn(m, p); });
+      } catch {}
+    }
     return wc.debugger.sendCommand(method, params);
   };
-  const KEYS = { Enter: [13, '\r'], Tab: [9, ''], Escape: [27, ''], Backspace: [8, ''], Delete: [46, ''], ArrowUp: [38, ''], ArrowDown: [40, ''], ArrowLeft: [37, ''], ArrowRight: [39, ''], Home: [36, ''], End: [35, ''], PageUp: [33, ''], PageDown: [34, ''], Space: [32, ' '] };
-  async function key(wc, name) {
-    const [code, text] = KEYS[name] || [name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0, name.length === 1 ? name : ''];
-    const k = name === 'Space' ? ' ' : name;
-    await cdp(wc, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: code, text: text || undefined });
-    await cdp(wc, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k, windowsVirtualKeyCode: code });
+  // wait for one DevTools event (null when it does not come in time)
+  const event = (wc, name, ms) => new Promise((r) => {
+    const list = (wc.__sListen ||= []);
+    const fn = (m, p) => { if (m === name) { done(); r(p); } };
+    const done = () => { clearTimeout(timer); wc.__sListen = (wc.__sListen || []).filter((x) => x !== fn); };
+    const timer = setTimeout(() => { done(); r(null); }, ms);
+    list.push(fn);
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mouse = (wc, type, x, y, o = {}) => cdp(wc, 'Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: o.button || (type === 'mouseMoved' && !o.buttons ? 'none' : 'left'), buttons: o.buttons ?? 0, clickCount: o.clickCount ?? 1 }).catch(() => {});
+  async function clickAt(wc, x, y, { button = 'left', double = false } = {}) {
+    cursor(wc, x, y);
+    await mouse(wc, 'mouseMoved', x, y);
+    for (let c = 1; c <= (double ? 2 : 1); c++) {
+      await mouse(wc, 'mousePressed', x, y, { button, buttons: button === 'right' ? 2 : 1, clickCount: c });
+      await mouse(wc, 'mouseReleased', x, y, { button, clickCount: c });
+    }
+  }
+
+  // keys, alone or held with others: Enter, Tab, a, Shift+Tab, Meta+A (Cmd), Control+Enter
+  const KEYS = { Enter: [13, '\r'], Tab: [9, ''], Escape: [27, ''], Backspace: [8, ''], Delete: [46, ''], ArrowUp: [38, ''], ArrowDown: [40, ''], ArrowLeft: [37, ''], ArrowRight: [39, ''], Home: [36, ''], End: [35, ''], PageUp: [33, ''], PageDown: [34, ''], Space: [32, ' '],
+    F1: [112, ''], F2: [113, ''], F3: [114, ''], F4: [115, ''], F5: [116, ''], F6: [117, ''], F7: [118, ''], F8: [119, ''], F9: [120, ''], F10: [121, ''], F11: [122, ''], F12: [123, ''] };
+  const MODS = { alt: 1, option: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
+  // what Cmd+key does on a Mac, which a key event alone does not do in Chromium
+  const MAC_COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' };
+  async function key(wc, combo) {
+    const parts = String(combo).split('+');
+    let name = parts.pop(); if (name === '' && parts.length) { parts.pop(); name = '+'; }
+    let mods = 0;
+    for (const m of parts) { const b = MODS[m.trim().toLowerCase()]; if (!b) throw new Error(`Unknown modifier "${m}". Use Shift, Control, Alt or Meta (Cmd), like Meta+A or Shift+Tab.`); mods |= b; }
+    const known = Object.keys(KEYS).find((k) => k.toLowerCase() === name.toLowerCase());
+    if (!known && name.length !== 1) throw new Error(`Unknown key "${name}". Use one character or ${Object.keys(KEYS).slice(0, 14).join(', ')}.`);
+    const [code, plain] = known ? KEYS[known] : [name.toUpperCase().charCodeAt(0), name];
+    const k = known === 'Space' ? ' ' : known || ((mods & 8) ? name.toUpperCase() : name);
+    const typing = !(mods & 7) && plain; // Shift alone still types
+    const text = typing ? ((mods & 8) && name.length === 1 ? name.toUpperCase() : plain) : undefined;
+    const commands = process.platform === 'darwin' && (mods & 4) ? [(mods & 8) && name.toLowerCase() === 'z' ? 'redo' : MAC_COMMANDS[name.toLowerCase()]].filter(Boolean) : [];
+    const codeName = known ? (known === 'Space' ? 'Space' : known) : /[a-z]/i.test(name) ? `Key${name.toUpperCase()}` : /\d/.test(name) ? `Digit${name}` : '';
+    await cdp(wc, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code: codeName, windowsVirtualKeyCode: code, modifiers: mods, text, commands });
+    await cdp(wc, 'Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: codeName, windowsVirtualKeyCode: code, modifiers: mods });
   }
   // a real click where the element is (sites trust it); if it did not reach the element (the view was just placed,
-  // something covers it), the element is clicked in the page instead
-  async function press(wc, ref, p) {
-    const sel = `document.querySelector('[data-sref="${Number(ref)}"]')`;
-    await wc.executeJavaScript(`(() => { const e = ${sel}; if (e) { e.__sHit = false; e.addEventListener('click', () => { e.__sHit = true; }, { once: true, capture: true }); } })()`, true);
-    cursor(wc, p.x, p.y);
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp(wc, 'Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 }).catch(() => {});
-    await new Promise((r) => setTimeout(r, 80));
-    await wc.executeJavaScript(`(() => { const e = ${sel}; if (e && !e.__sHit) { e.focus?.(); e.click(); } })()`, true).catch(() => {});
+  // something covers it, the frame's place cannot be told), the element is clicked in the page instead
+  async function press(wc, p, ref, opts = {}) {
+    const el = EL(ref);
+    await p.f.executeJavaScript(`(() => { const e = ${el}; if (e) { e.__sHit = false; e.addEventListener('click', () => { e.__sHit = true; }, { once: true, capture: true }); } })()`, true).catch(() => {});
+    if (p.x != null) await clickAt(wc, p.x, p.y, opts);
+    await sleep(80);
+    if (opts.button === 'right') return;
+    await p.f.executeJavaScript(`(() => { const e = ${el}; if (e && !e.__sHit) { e.focus?.(); e.click(); } })()`, true).catch(() => {});
+  }
+
+  // ---- the page's own pop-up boxes (alert, confirm, prompt) while an agent drives: answered for it (OK, unless it
+  // asked to cancel), and what they said goes back with the result. Otherwise they would wait for a click no one
+  // sees. When you browse yourself, they show as usual.
+  const DIALOGS = (until, accept, answer) => `(() => {
+    window.__sAutoUntil = ${until}; window.__sAccept = ${accept ? 'true' : 'false'}; window.__sAnswer = ${JSON.stringify(answer ?? null)};
+    if (window.__sDlg) return; window.__sDlg = 1;
+    const o = { alert: window.alert, confirm: window.confirm, prompt: window.prompt };
+    const auto = () => (window.__sAutoUntil || 0) > Date.now();
+    const say = (d) => { try { console.debug('__synapse_dialog__' + JSON.stringify(d)); } catch {} };
+    window.alert = function (m) { if (!auto()) return o.alert.apply(this, arguments); say({ type: 'alert', message: String(m ?? '') }); };
+    window.confirm = function (m) { if (!auto()) return o.confirm.apply(this, arguments); say({ type: 'confirm', message: String(m ?? ''), answered: window.__sAccept ? 'OK' : 'Cancel' }); return window.__sAccept; };
+    window.prompt = function (m, d) { if (!auto()) return o.prompt.apply(this, arguments); const v = window.__sAccept ? String(window.__sAnswer ?? d ?? '') : null; say({ type: 'prompt', message: String(m ?? ''), answered: v === null ? 'Cancel' : v }); return v; };
+  })()`;
+  async function arm(t, args = {}) {
+    const wc = t.view.webContents, until = Date.now() + 30_000, accept = args.dialog !== 'dismiss';
+    const src = DIALOGS(until, accept, args.answer);
+    t.armedUntil = until;
+    try {
+      if (t.dlgScript) await cdp(wc, 'Page.removeScriptToEvaluateOnNewDocument', { identifier: t.dlgScript }).catch(() => {});
+      t.dlgScript = (await cdp(wc, 'Page.addScriptToEvaluateOnNewDocument', { source: src, runImmediately: true })).identifier;
+    } catch {}
+    await Promise.all(framesOf(wc).map((f) => f.executeJavaScript(src, true).catch(() => {})));
   }
   // a vault login into the page: the username and password fields of its sign-in form (or the one there is, on a
   // two-step sign-in), typed in like keys, then Enter. The values go from the Keychain to the page, nowhere else.
@@ -387,7 +523,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       if (ok === null) throw new Error(`The user has not answered whether you may use ${origin} yet. Ask them in chat to allow it in Synapse's browser panel, then try again.`);
       if (!ok) throw new Error(`The user did not allow ${origin}.`);
       if (!t || action === 'new_tab') t = newTab(id, url);
-      else await t.view.webContents.loadURL(url).catch(() => {});
+      else { await arm(t, args); await t.view.webContents.loadURL(url).catch(() => {}); }
       onAgentOpened(id);
       await settle(t.view.webContents, 800);
       return read(t);
@@ -396,44 +532,87 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     const wc = t.view.webContents;
     // after any action, a page on a site you have not allowed is not read back
     const guard = async () => { const o = originOf(wc.getURL()); if (o && !allowedFor(id, o)) { const ok = await ask(id, o); if (!ok) { wc.navigationHistory.goBack(); throw new Error(`The page moved to ${o}, which the user has not allowed.`); } } };
-    switch (action) {
-      case 'read': await guard(); return read(t);
+    await arm(t, args);
+    const started = Date.now();
+    let result = await (async () => { switch (action) {
+      case 'read': await guard(); return read(t, args);
       case 'screenshot': {
         await guard();
         // a filled password shown as text is blacked out for the picture
         const hid = await wc.executeJavaScript(`(() => { let n = 0; for (const e of document.querySelectorAll('input')) if (e.__sSecret && e.type !== 'password') { e.__sStyle = e.style.webkitTextSecurity; e.style.webkitTextSecurity = 'disc'; n++; } return n; })()`, true).catch(() => 0);
         const img = await wc.capturePage();
-        if (hid) await wc.executeJavaScript(`document.querySelectorAll('input').forEach((e) => { if ('__sStyle' in e) { e.style.webkitTextSecurity = e.__sStyle; delete e.__sStyle; } })`, true).catch(() => {}); return { image: img.toJPEG(70).toString('base64'), mime: 'image/jpeg', url: wc.getURL() }; }
+        if (hid) await wc.executeJavaScript(`document.querySelectorAll('input').forEach((e) => { if ('__sStyle' in e) { e.style.webkitTextSecurity = e.__sStyle; delete e.__sStyle; } })`, true).catch(() => {});
+        const size = img.getSize();
+        return { image: img.toJPEG(70).toString('base64'), mime: 'image/jpeg', url: wc.getURL(), width: size.width, height: size.height, note: 'x and y for click, hover and drag are pixels of this picture, from its top left.' };
+      }
       case 'click': {
-        const p = await wc.executeJavaScript(where(args.ref), true);
-        if (!p) throw new Error(`No element [${args.ref}] on the page. Read the page again: its numbers change.`);
-        // a native dropdown opens a system menu outside the page that cannot be seen or picked from here
-        if (p.tag === 'select') return { ...(await read(t)), note: `[${args.ref}] is a dropdown: use action "select" with ref ${args.ref} and option (the option's text, from its "options" in the read).` };
-        await press(wc, args.ref, p);
+        const opts = { button: args.button === 'right' ? 'right' : 'left', double: !!args.double };
+        if (args.ref == null) {
+          // a place rather than an element: a map, a canvas, a spot the read has no number for
+          if (!Number.isFinite(args.x) || !Number.isFinite(args.y)) throw new Error('Give ref (from the last read), or x and y (pixels of a screenshot).');
+          await clickAt(wc, args.x, args.y, opts);
+        } else {
+          const p = await aim(t, args.ref);
+          // a native dropdown opens a system menu outside the page that cannot be seen or picked from here
+          if (p.tag === 'select') return { ...(await read(t)), note: `[${args.ref}] is a dropdown: use action "select" with ref ${args.ref} and option (the option's text, from its "options" in the read).` };
+          if (p.tag === 'input' && p.type === 'file') return { ...(await read(t)), note: `[${args.ref}] picks files: use action "upload" with ref ${args.ref} and files (full paths).` };
+          await press(wc, p, args.ref, opts);
+        }
         await settle(wc); await guard(); return read(t);
       }
-      case 'type': {
+      case 'hover': {
+        let x = args.x, y = args.y;
         if (args.ref != null) {
-          const p = await wc.executeJavaScript(where(args.ref), true);
-          if (!p) throw new Error(`No element [${args.ref}] on the page. Read the page again: its numbers change.`);
-          await press(wc, args.ref, p);
-          if (args.replace !== false) await wc.executeJavaScript(`(() => { const e = document.querySelector('[data-sref="${Number(args.ref)}"]'); if (e && 'value' in e) { e.select?.(); } })()`, true);
+          const p = await aim(t, args.ref);
+          if (p.x == null) await p.f.executeJavaScript(`(() => { const e = ${EL(args.ref)}; if (!e) return; for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) e.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: !type.endsWith('enter'), composed: true })); })()`, true).catch(() => {});
+          else ({ x, y } = p);
+        } else if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Give ref (from the last read), or x and y.');
+        if (x != null) { cursor(wc, x, y); await mouse(wc, 'mouseMoved', x, y); }
+        await settle(wc, 350); return read(t);
+      }
+      case 'drag': {
+        const from = args.ref != null ? await aim(t, args.ref) : { x: args.x, y: args.y };
+        const to = args.to_ref != null ? await aim(t, args.to_ref) : { x: args.to_x, y: args.to_y };
+        if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) throw new Error('Give where from (ref, or x and y) and where to (to_ref, or to_x and to_y).');
+        // a page's own drag and drop (draggable="true") is caught and dropped where it should go; a slider, a map or
+        // a pointer-driven list just follows the mouse
+        await cdp(wc, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
+        const caught = event(wc, 'Input.dragIntercepted', 1500);
+        cursor(wc, from.x, from.y);
+        await mouse(wc, 'mouseMoved', from.x, from.y);
+        await mouse(wc, 'mousePressed', from.x, from.y, { buttons: 1 });
+        const steps = 12;
+        for (let i = 1; i <= steps; i++) { await mouse(wc, 'mouseMoved', from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, { buttons: 1 }); await sleep(16); }
+        const drag = await Promise.race([caught, sleep(400).then(() => null)]);
+        if (drag?.data) {
+          for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp(wc, 'Input.dispatchDragEvent', { type, x: to.x, y: to.y, data: drag.data }).catch(() => {});
+        }
+        await mouse(wc, 'mouseReleased', to.x, to.y);
+        await cdp(wc, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
+        cursor(wc, to.x, to.y);
+        await settle(wc); await guard(); return { ...(await read(t)), dragged: drag?.data ? 'dragged and dropped' : 'moved with the button held' };
+      }
+      case 'type': {
+        let p = null;
+        if (args.ref != null) {
+          p = await aim(t, args.ref);
+          await press(wc, p, args.ref);
+          if (args.replace !== false) await p.f.executeJavaScript(`(() => { const e = ${EL(args.ref)}; if (e && 'value' in e) { e.select?.(); } else if (e?.isContentEditable) { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } })()`, true).catch(() => {});
         }
         const text = String(args.text ?? '');
         await cdp(wc, 'Input.insertText', { text });
         // a field that did not take it (an odd editor): set its value the way frameworks notice
-        if (args.ref != null) await wc.executeJavaScript(`(() => { const e = document.querySelector('[data-sref="${Number(args.ref)}"]'); const t = ${JSON.stringify(text)}; if (!e || !('value' in e) || String(e.value).includes(t)) return; const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set; set ? set.call(e, t) : (e.value = t); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`, true).catch(() => {});
+        if (p) await p.f.executeJavaScript(`(() => { const e = ${EL(args.ref)}; const t = ${JSON.stringify(text)}; if (!e || !('value' in e) || String(e.value).includes(t)) return; const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set; set ? set.call(e, t) : (e.value = t); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`, true).catch(() => {});
         if (args.submit) await key(wc, 'Enter');
         await settle(wc); await guard(); return read(t);
       }
       case 'select': {
         const want = String(args.option ?? args.text ?? '').trim();
         if (args.ref == null || !want) throw new Error('Give ref (the dropdown) and option (the text of the choice).');
-        const p = await wc.executeJavaScript(where(args.ref), true);
-        if (!p) throw new Error(`No element [${args.ref}] on the page. Read the page again: its numbers change.`);
+        const p = await aim(t, args.ref);
         if (p.tag === 'select') {
           // a native dropdown: pick the option by its text (or value) and tell the page, as a person picking it would
-          const r = await wc.executeJavaScript(`(() => { const e = document.querySelector('[data-sref="${Number(args.ref)}"]'), w = ${JSON.stringify(want.toLowerCase())};
+          const r = await p.f.executeJavaScript(`(() => { const e = ${EL(args.ref)}, w = ${JSON.stringify(want.toLowerCase())};
             const opts = [...e.options], norm = (o) => o.text.replace(/\\s+/g, ' ').trim().toLowerCase();
             const o = opts.find((o) => norm(o) === w) || opts.find((o) => o.value.toLowerCase() === w) || opts.find((o) => norm(o).includes(w));
             if (!o) return { error: 'No option "' + ${JSON.stringify(want)} + '". It has: ' + opts.slice(0, 40).map((o) => '"' + o.text.trim() + '"').join(', ') };
@@ -442,32 +621,105 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
             e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return { picked: o.text.trim() }; })()`, true);
           if (r.error) throw new Error(r.error);
         } else {
-          // a dropdown drawn by the page: open it, then click the choice whose text matches
-          await press(wc, args.ref, p);
+          // a dropdown drawn by the page: open it, then click the choice whose text matches (it may be drawn in any
+          // frame's top layer, often at the end of the page)
+          await press(wc, p, args.ref);
           await settle(wc, 400);
-          const q = await wc.executeJavaScript(`(() => { const w = ${JSON.stringify(want.toLowerCase())};
+          const q = await p.f.executeJavaScript(`(() => { const w = ${JSON.stringify(want.toLowerCase())}, own = ${EL(args.ref)};
             const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
             const text = (e) => (e.getAttribute('aria-label') || e.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-            const all = [...document.querySelectorAll('[role=option], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=treeitem], li, a, button, [data-value], div, span')].filter((e) => vis(e) && !e.closest('[data-sref="${Number(args.ref)}"]') && text(e));
+            const all = []; const walk = (root) => { for (const e of root.querySelectorAll('[role=option], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=treeitem], li, a, button, [data-value], div, span')) all.push(e); for (const h of root.querySelectorAll('*')) if (h.shadowRoot) walk(h.shadowRoot); }; walk(document);
+            const live = all.filter((e) => vis(e) && !(own && own.contains(e)) && text(e));
             const leaf = (list) => list.filter((e) => !list.some((x) => x !== e && e.contains(x)));
-            const hit = leaf(all.filter((e) => text(e) === w))[0] || leaf(all.filter((e) => text(e).includes(w)))[0];
-            if (!hit) return null; hit.scrollIntoView({ block: 'center' }); document.querySelectorAll('[data-spick]').forEach((e) => e.removeAttribute('data-spick')); hit.setAttribute('data-spick', '1');
+            const hit = leaf(live.filter((e) => text(e) === w))[0] || leaf(live.filter((e) => text(e).includes(w)))[0];
+            if (!hit) return null; hit.scrollIntoView({ block: 'center' }); window.__sPick = hit;
             const r = hit.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`, true);
           if (!q) throw new Error(`Opened [${args.ref}] but no choice "${want}" showed up. Read the page to see what it shows.`);
-          cursor(wc, q.x, q.y);
-          for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp(wc, 'Input.dispatchMouseEvent', { type, x: q.x, y: q.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 }).catch(() => {});
+          const o = p.f === wc.mainFrame ? { x: 0, y: 0 } : await frameOffset(p.f);
+          if (o) await clickAt(wc, q.x + o.x, q.y + o.y);
+          else await p.f.executeJavaScript(`window.__sPick?.click()`, true).catch(() => {});
         }
         await settle(wc); await guard(); return read(t);
       }
+      case 'upload': {
+        const files = (Array.isArray(args.files) ? args.files : [args.files ?? args.file]).filter(Boolean).map(String);
+        if (args.ref == null || !files.length) throw new Error('Give ref (the upload field or its button) and files (full paths).');
+        for (const f of files) checkUpload(f);
+        const p = await aim(t, args.ref);
+        // the page's file picker is caught (it would open a Finder window no one answers) and given the files
+        await cdp(wc, 'Page.setInterceptFileChooserDialog', { enabled: true });
+        try {
+          let done = false;
+          if (p.tag === 'input' && p.type === 'file' && p.f === wc.mainFrame) {
+            const { result } = await cdp(wc, 'Runtime.evaluate', { expression: EL(args.ref) });
+            if (result?.objectId) { await cdp(wc, 'DOM.setFileInputFiles', { files, objectId: result.objectId }); done = true; }
+          }
+          if (!done) {
+            const chooser = event(wc, 'Page.fileChooserOpened', 4000);
+            await press(wc, p, args.ref);
+            const c = await chooser;
+            if (!c) throw new Error(`[${args.ref}] did not open a file picker. Read the page: the upload field may be another element.`);
+            if (c.mode === 'selectSingle' && files.length > 1) throw new Error('That picker takes one file.');
+            await cdp(wc, 'DOM.setFileInputFiles', { files, backendNodeId: c.backendNodeId });
+          }
+        } finally { await cdp(wc, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {}); }
+        await settle(wc); await guard(); return { ...(await read(t)), uploaded: files.map((f) => path.basename(f)) };
+      }
+      case 'find': {
+        const want = String(args.text ?? '').trim();
+        if (!want) throw new Error('Give text to find.');
+        const hits = [];
+        for (const f of framesOf(wc)) {
+          const r = await f.executeJavaScript(`(() => { const w = ${JSON.stringify(want.toLowerCase())}, out = [];
+            const nodes = []; const walk = (root) => { const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = it.nextNode())) nodes.push(n); for (const h of root.querySelectorAll('*')) if (h.shadowRoot) walk(h.shadowRoot); }; walk(document.body || document);
+            let first = null;
+            for (const n of nodes) {
+              const s = n.textContent, i = s.toLowerCase().indexOf(w); if (i < 0) continue;
+              const el = n.parentElement; if (!el || !el.getClientRects().length) continue;
+              first ||= el;
+              const around = (el.closest('p, li, td, h1, h2, h3, h4, label, button, a, div') || el).innerText || s;
+              const j = around.toLowerCase().indexOf(w), at = j < 0 ? 0 : j;
+              out.push(around.slice(Math.max(0, at - 90), at + w.length + 90).replace(/\\s+/g, ' ').trim());
+              if (out.length >= 20) break;
+            }
+            first?.scrollIntoView({ block: 'center' });
+            return { host: location.host, main: window === window.top, hits: [...new Set(out)] }; })()`, true).catch(() => null);
+          if (r?.hits.length) hits.push(...r.hits.map((h) => (r.main ? h : `(in a frame from ${r.host}) ${h}`)));
+          if (hits.length >= 20) break;
+        }
+        await settle(wc, 200);
+        return { found: hits.length, matches: hits.slice(0, 20), note: hits.length ? 'Scrolled to the first. Read the page for its elements there.' : `"${want}" is not on the page (as text). Read with offset for more, or scroll.` };
+      }
+      case 'wait': {
+        // for text to show up (or to go, with gone), or just a few seconds
+        const secs = Math.min(Math.max(Number(args.seconds) || (args.text ? 10 : 2), 0.2), 30);
+        const want = String(args.text ?? '').trim().toLowerCase();
+        const end = Date.now() + secs * 1000;
+        let met = !want;
+        if (want) {
+          while (Date.now() < end) {
+            const texts = await Promise.all(framesOf(wc).map((f) => f.executeJavaScript(`(document.body?.innerText || '').toLowerCase()`, true).catch(() => '')));
+            const here = texts.some((x) => x.includes(want));
+            if (here !== !!args.gone) { met = true; break; }
+            await sleep(250);
+          }
+        } else await sleep(secs * 1000);
+        await settle(wc, 200);
+        return { ...(await read(t)), waited: met ? 'done' : `timed out after ${secs}s: "${args.text}" ${args.gone ? 'is still there' : 'did not show up'}` };
+      }
+      case 'downloads': return { downloads: (a.downloads || []).map(dl), folder: DOWNLOADS };
       case 'press': {
         const name = String(args.key || '');
-        if (!name) throw new Error('Name a key, like Enter, Tab, Escape, ArrowDown.');
+        if (!name) throw new Error('Name a key, like Enter, Tab, Escape, ArrowDown, or a combination like Shift+Tab or Meta+A.');
         await key(wc, name);
         await settle(wc); await guard(); return read(t);
       }
       case 'scroll': {
         const [w, h] = [t.view.getBounds().width || 800, t.view.getBounds().height || 600];
-        await cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(w / 2), y: Math.round(h / 2), deltaX: 0, deltaY: (args.direction === 'up' ? -1 : 1) * Math.round(h * 0.8) });
+        const x = Number.isFinite(args.x) ? args.x : Math.round(w / 2), y = Number.isFinite(args.y) ? args.y : Math.round(h / 2);
+        const dy = (args.direction === 'up' ? -1 : args.direction === 'down' || !args.direction ? 1 : 0) * Math.round(h * 0.8);
+        const dx = (args.direction === 'left' ? -1 : args.direction === 'right' ? 1 : 0) * Math.round(w * 0.8);
+        await cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy });
         await settle(wc, 300); return read(t);
       }
       case 'back': wc.navigationHistory.goBack(); await settle(wc); await guard(); return read(t);
@@ -488,10 +740,47 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       }
       case 'select_tab': { if (!a.tabs.some((x) => x.id === args.tab)) throw new Error('No such tab. Action "tabs" lists them.'); a.active = args.tab; place(); return read(tabOf(a)); }
       case 'close_tab': closeTab(id, args.tab || t.id); return agentAct(id, 'status');
-      default: throw new Error(`Unknown action "${action}". Use open, read, click, type, press, scroll, back, forward, screenshot, login, logins, new_tab, tabs, select_tab, close_tab, status.`);
+      default: throw new Error(`Unknown action "${action}". Use ${ACTIONS.join(', ')}.`);
+    } })();
+    // the page opened a new tab (a link to another window): the agent is on it now
+    const now = tabOf(a);
+    if (now && now !== t && !['select_tab', 'close_tab'].includes(action) && result && !result.image) {
+      await settle(now.view.webContents, 800);
+      result = { ...(await read(now)), note: 'That opened a new tab, and you are on it now (action "tabs" lists them, select_tab goes back).' };
     }
+    if (result && typeof result === 'object' && !Array.isArray(result)) {
+      // what the page's pop-up boxes said, and the files it downloaded
+      const notes = [...(t.notes || []).splice(0), ...(now && now !== t ? (now.notes || []).splice(0) : [])];
+      if (notes.length) result.dialogs = notes.map((d) => `${d.type}: "${String(d.message).slice(0, 300)}"${d.answered != null ? ` (answered ${d.answered})` : ''}`);
+      const fresh = (a.downloads || []).filter((d) => d.at >= started);
+      if (fresh.length) {
+        const end = Date.now() + 8000;
+        while (fresh.some((d) => d.state === 'downloading') && Date.now() < end) await sleep(200);
+        result.downloads = fresh.map(dl);
+      }
+    }
+    return result;
   }
-  const read = async (t) => ({ tab: t.id, ...(await t.view.webContents.executeJavaScript(READ, true).catch((e) => ({ url: t.view.webContents.getURL(), error: e.message }))) });
+  async function read(t, args = {}) {
+    const wc = t.view.webContents;
+    t.refs = new Map();
+    let n = 0, top = null;
+    const parts = [], texts = [];
+    for (const f of framesOf(wc)) {
+      const r = await f.executeJavaScript(READ(n, Math.max(0, MAX_REFS - n)), true).catch(() => null);
+      if (!r) continue;
+      for (let i = n + 1; i <= r.next; i++) t.refs.set(i, f);
+      n = r.next;
+      if (f === wc.mainFrame) { top = r; if (r.elements) parts.push(r.elements); texts.push(r.text || ''); }
+      else { if (r.elements) parts.push(`(inside a frame from ${r.host || 'this page'})\n${r.elements}`); if (r.text) texts.push(`(frame from ${r.host || 'this page'})\n${r.text.slice(0, 3000)}`); }
+    }
+    if (!top) return { tab: t.id, url: wc.getURL(), error: 'The page could not be read (it may still be loading). Try read again.' };
+    // the page's own text a window at a time (offset goes further down); each embedded frame's after it, always
+    const [own, ...framed] = texts, all = own || '', from = Math.max(0, Math.floor(Number(args.offset) || 0)), rest = all.length - from - TEXT_MAX;
+    return { tab: t.id, title: top.title, url: top.url, elements: parts.join('\n'),
+      text: (from ? `(from character ${from})\n` : '') + all.slice(from, from + TEXT_MAX) + (rest > 0 ? `\n… (${rest} more characters: read with offset ${from + TEXT_MAX}, or find)` : '') + (framed.length ? `\n\n${framed.join('\n\n')}` : '') };
+  }
+  const ACTIONS = ['open', 'read', 'click', 'type', 'select', 'hover', 'drag', 'upload', 'press', 'scroll', 'find', 'wait', 'back', 'forward', 'screenshot', 'downloads', 'login', 'logins', 'new_tab', 'tabs', 'select_tab', 'close_tab', 'status'];
 
   // ------------------------------------------------------------ the local endpoint
   function start() {
@@ -517,6 +806,19 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       for (const t of types) if (systemPreferences.getMediaAccessStatus(t) !== 'granted' && !(await systemPreferences.askForMediaAccess(t).catch(() => false))) return false;
       return true;
     };
+    // a download from an agent's tab: saved in ~/Downloads/Synapse (never a Save dialog) and told to the agent
+    ses().on('will-download', (e, item, wc) => {
+      try { fs.mkdirSync(DOWNLOADS, { recursive: true }); } catch {}
+      const name = (item.getFilename() || 'download').replace(/[\/\\:]/g, '_'), ext = path.extname(name), base = name.slice(0, name.length - ext.length);
+      let file = path.join(DOWNLOADS, name);
+      for (let i = 2; fs.existsSync(file); i++) file = path.join(DOWNLOADS, `${base} (${i})${ext}`);
+      item.setSavePath(file);
+      const d = { file, url: item.getURL(), state: 'downloading', bytes: 0, at: Date.now() };
+      item.on('updated', () => { d.bytes = item.getReceivedBytes(); });
+      item.once('done', (ev, state) => { d.state = state; d.bytes = item.getReceivedBytes(); });
+      const id = wc && ownerOf(wc);
+      if (id) { const a = entry(id); a.downloads = [...(a.downloads || []), d].slice(-50); }
+    });
     ses().setPermissionRequestHandler((wc, permission, cb, details) => {
       if (permission !== 'media') return cb(['clipboard-sanitized-write', 'fullscreen'].includes(permission));
       const id = ownerOf(wc), origin = originOf(details?.requestingUrl || wc.getURL());
