@@ -145,6 +145,22 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   assert.ok(Math.abs(vb.width - slot.w) <= 2 && Math.abs(vb.height - slot.h) <= 2, `view ${JSON.stringify(vb)} on slot ${JSON.stringify(slot)}`);
   await until(() => ui(`/Test shop/.test(document.querySelector('.browser-tab.on')?.textContent || '')`), 'its tab in the panel');
 
+  // zoomed in (View > Zoom In), the page still sits exactly on its area, not up and to the left of it and too small
+  const where = async () => {
+    const f = await win.webContents.executeJavaScript(`(() => { const r = [...document.querySelectorAll('iframe')].find((i) => i.src.includes('?desktop=1')).getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+    const r = await ui(`(() => { const r = document.getElementById('browser-slot').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    const z = win.webContents.getZoomFactor();
+    return { x: (f.x + r.x) * z, y: (f.y + r.y) * z, width: r.w * z, height: r.h * z };
+  };
+  const onSlot = async () => { const want = await where(), got = win.contentView.children[0]?.getBounds(); return got && ['x', 'y', 'width', 'height'].every((k) => Math.abs(got[k] - want[k]) <= 3); };
+  const size = win.getBounds(); win.setBounds({ ...size, width: 1800, height: 1100 });
+  win.webContents.setZoomFactor(1.25);
+  await until(onSlot, 'zoomed in, the page sits on its area');
+  win.webContents.setZoomFactor(1);
+  await until(onSlot, 'zoom reset, the page sits on its area again');
+  win.setBounds(size); await until(onSlot, 'back to its size');
+  console.log('PASS zoom: the page follows the window zoom');
+
   // Allow covers the whole browser: another site opens without asking again
   const other = await act('open', { url: `http://news.example:${site.address().port}/` });
   assert.ok(!other.error, other.error);
