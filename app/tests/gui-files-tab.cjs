@@ -85,7 +85,7 @@ const row = (rel) => `#inspector .ftree-row[data-ftree="${path.join(fixture, rel
   await until(() => has(row('src')), 'the tree shows the folder');
   const names = await ui(`[...document.querySelectorAll('#inspector .ftree-row')].map((r) => r.querySelector('.ftree-name').textContent)`);
   assert.ok(names.indexOf('src') < names.indexOf('README.md'), `folders come first: ${names}`);
-  assert.equal(await ui(`[...document.querySelectorAll('#inspector [data-inspector-tab]')].map((b) => b.textContent.trim()).join(',')`), 'Details,Files,Browser');
+  assert.equal(await ui(`[...document.querySelectorAll('#inspector [data-inspector-tab]')].map((b) => b.textContent.trim()).join(',')`), 'Details,Files,Browser,Notes');
   console.log('PASS files: a Files tab next to Details shows the agent\'s folder');
 
   // a folder opens in place, its children a step in
