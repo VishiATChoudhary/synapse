@@ -22,6 +22,8 @@
     "browsers.mjs",
     "account.mjs",
     "hook.mjs",
+    "notes.mjs",
+    "handoff.mjs",
     "mcp.mjs",
     "cli.mjs",
     "install.mjs",

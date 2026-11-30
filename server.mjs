@@ -15,6 +15,8 @@ import * as plan from './plan.mjs';
 import * as remote from './remote.mjs';
 import * as talk from './talk.mjs';
 import * as rooms from './rooms.mjs';
+import { notes, saveLocal } from './notes.mjs';
+import { writeHandoff, expandHandoffs } from './handoff.mjs';
 
 const PORT = Number(process.env.PORT || 4747);
 const discovery = createDiscovery();
@@ -234,6 +236,15 @@ async function handleRequest(req, res) {
     res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
     return fs.createReadStream(file).pipe(res);
   }
+  // a project's notes for its agents: the local AGENTS.local.md (edited here) and its own AGENTS.md (notes.mjs)
+  if (p === '/api/notes') {
+    if (!ownPage(req)) return json(res, 403, { error: 'forbidden' });
+    try {
+      if (req.method === 'POST') { const q = await body(req); return json(res, 200, saveLocal(String(q.dir || ''), q.text)); }
+      const n = notes(url.searchParams.get('dir') || '');
+      return n ? json(res, 200, n) : json(res, 404, { error: 'That folder is gone' });
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (p === '/api/avatar' && req.method === 'GET') { // a project's GitHub owner picture, like T3 shows; 404 if none
     const owner = await githubOwner(url.searchParams.get('dir') || '');
     if (!owner) { res.writeHead(404, { 'cache-control': 'max-age=600' }); return res.end(); }
@@ -424,13 +435,24 @@ async function handleRequest(req, res) {
     broadcastState();
     return json(res, 201, sent);
   }
+  // switching a chat to another agent: the conversation so far, for the next one to read (handoff.mjs)
+  const handoff = p.match(/^\/api\/agents\/([\w-]+)\/handoff$/);
+  if (handoff && req.method === 'POST') {
+    if (!ownPage(req)) return json(res, 403, { error: 'forbidden' });
+    const a = agents().find((x) => x.id === handoff[1]);
+    if (!a) return json(res, 404, { error: 'gone' });
+    const { to, model } = await body(req);
+    const messages = expandHandoffs(readAgentMessages(a, null, { tailBytes: 4_000_000, minMessages: 2000 }).messages).filter((m) => !m.handoff);
+    if (!messages.some((m) => !m.tool && m.text?.trim())) return json(res, 200, { prompt: '' }); // nothing said yet: the new agent just starts here
+    return json(res, 200, writeHandoff({ kind: a.kind, name: a.name, model: a.modelName || '', title: a.title || a.name, messages }, String(to || '')));
+  }
   const recent = p.match(/^\/api\/agents\/([\w-]+)\/recent$/);
   if (recent && req.method === 'GET') {
     const a = agents().find((x) => x.id === recent[1]);
     if (!a) return json(res, 404, { error: 'gone' });
     const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get('limit')) || 14));
     // the window widens until it holds one more than asked (so "more" is known) or the whole transcript
-    const { messages } = readAgentMessages(a, null, { tailBytes: 600_000, minMessages: limit + 1 });
+    const messages = expandHandoffs(readAgentMessages(a, null, { tailBytes: 600_000, minMessages: limit + 1 }).messages); // a thread another agent began (handoff.mjs)
     const chat = readJSON(FILES.messages, []).filter((m) => m.from === a.id || m.to === a.id).slice(-100);
     return json(res, 200, {
       messages: messages.slice(-limit).map((m) => ({ ...m, text: m.text.slice(0, 16_000) })),

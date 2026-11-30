@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { FILES, readJSON, gitLocate, listAgents, readAgentMessages, projectOf, projectOfAgent, transcriptFile, transcriptTouched, colorOf, unwrapPaste } from './lib.mjs';
+import { handoffTitle } from './handoff.mjs';
 
 const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
@@ -74,6 +75,9 @@ export function transcriptTitle(file) {
       text = o.payload.content?.map((x) => x?.text).find(ownWords);
     } else if (o.type === 'event_msg' && o.payload?.type === 'user_message') text = o.payload.message;
     if (text) text = unwrapPaste(text).trim();
+    const handed = handoffTitle(text); // a thread another agent began keeps its name (handoff.mjs)
+    if (handed) return clip(handed);
+    if (handed === '') continue;
     if (ownWords(text)) return clip(text);
   }
   return '';

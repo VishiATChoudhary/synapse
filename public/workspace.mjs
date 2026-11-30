@@ -645,7 +645,7 @@ function initialize() {
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
   let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
   // the panel's tabs: Details (the session) or Browser (the agent browser, agent-browser.mjs in the app)
-  const PANEL_TABS = ['details', 'files', 'browser'];
+  const PANEL_TABS = ['details', 'files', 'browser', 'notes'];
   let inspectorTab = PANEL_TABS.includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
   let browserSettle = 0; // while the panel eases to its new width, the page waits to be placed
   let panelFull = false, panelDragging = false;
@@ -2183,7 +2183,7 @@ function initialize() {
     }
     const full = $('panel-full'); if (full && full.dataset.on !== String(panelFull)) { full.dataset.on = String(panelFull); full.innerHTML = icon(panelFull ? 'minimize' : 'maximize'); full.title = full.ariaLabel = panelFull ? 'Back to the side' : 'Full size'; }
     const b = browserOf(agent), live = b?.driving && !b.paused, asking = asksOf(agent).length;
-    const marks = { details: '', files: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
+    const marks = { details: '', files: '', notes: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
     for (const btn of pane.querySelectorAll('[data-inspector-tab]')) {
       const t = btn.dataset.inspectorTab, mark = btn.querySelector('.tab-mark');
       btn.setAttribute('aria-selected', String(t === inspectorTab));
@@ -2401,6 +2401,59 @@ function initialize() {
     openFile(p, t.root);
   });
 
+  // ---- Notes: the project's notes for its agents (notes.mjs). Local is AGENTS.local.md, only on this Mac and out of
+  // git, edited here and saved as you type; every agent in the project reads it when it starts. AGENTS.md is the
+  // project's own file (or CLAUDE.md), shown read-only, only when there is one.
+  let notesShown = '', notesData = null, notesView = 'local', notesTimer = null;
+  async function renderNotes(agent) {
+    const dir = agent.cwd, key = `${dir}|${notesView}`;
+    if (notesData && notesData.dir !== dir) saveNotes(); // another agent's project: what was typed goes to its own
+    if (!dir) { inspectorBody(agent).innerHTML = '<p class="inspector-note">This agent has no folder.</p>'; notesShown = ''; return; }
+    if (notesShown === key) return;
+    notesShown = key;
+    if (notesData?.dir !== dir) {
+      try { notesData = { dir, ...(await api(`/api/notes?${new URLSearchParams({ dir })}`)) }; }
+      catch (e) { notesShown = ''; inspectorBody(agent).innerHTML = `<p class="inspector-note">${escapeHtml(e.message)}</p>`; return; }
+      if (byId.get(selectedId) !== agent || inspectorTab !== 'notes') return;
+    }
+    const n = notesData, shared = n.shared, view = shared ? notesView : 'local';
+    const project = n.root.split(/[\\/]/).filter(Boolean).pop() || n.root;
+    inspectorBody(agent).innerHTML = `<div class="notes-panel">
+      ${shared ? `<div class="segmented-control notes-tabs" role="tablist"><button type="button" data-notes-tab="local" aria-pressed="${view === 'local'}">Local</button><button type="button" data-notes-tab="shared" aria-pressed="${view === 'shared'}">${escapeHtml(shared.name)}</button></div>` : ''}
+      ${view === 'local' ? `<p class="notes-hint">Every agent in <b>${escapeHtml(project)}</b> reads these when it starts. Only on this Mac, kept out of git.</p>
+        <textarea class="field notes-text" id="notes-text" spellcheck="false" placeholder="e.g. Run the tests before you finish. Never touch the deploy folder.">${escapeHtml(n.local.text)}</textarea>
+        <p class="notes-foot"><span id="notes-state">${n.local.exists ? 'Saved' : 'Not written yet'}</span><span>${escapeHtml(shortDir(n.local.path))}</span></p>`
+      : `<p class="notes-hint">The project's own ${escapeHtml(shared.name)}, shared through git. Agents read it by themselves.</p>
+        <div class="notes-shared message-body md">${messageBody(shared.text || '', false, false)}</div>
+        <p class="notes-foot"><button type="button" class="text-button" data-notes-open="${escapeHtml(shared.path)}">Open in editor ${icon('external')}</button></p>`}
+    </div>`;
+  }
+  // what you typed waits here until it is saved, so leaving the tab or the agent mid-word loses nothing
+  let notesPending = null;
+  async function saveNotes() {
+    const p = notesPending; notesPending = null; clearTimeout(notesTimer); notesTimer = null;
+    if (!p) return;
+    const { text, dir } = p;
+    try {
+      const r = await api('/api/notes', { method: 'POST', body: JSON.stringify({ dir, text }) });
+      if (notesData?.dir === dir) { notesData.local = { ...notesData.local, text, exists: r.exists }; }
+      if ($('notes-state')) $('notes-state').textContent = r.exists ? 'Saved' : 'Empty, file removed';
+    } catch (e) { if ($('notes-state')) $('notes-state').textContent = e.message; }
+  }
+  document.addEventListener('input', (event) => {
+    if (event.target.id !== 'notes-text') return;
+    if ($('notes-state')) $('notes-state').textContent = 'Saving…';
+    notesPending = { text: event.target.value, dir: notesData?.dir };
+    clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 600);
+  });
+  document.addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-notes-tab]'), open = event.target.closest('[data-notes-open]');
+    if (open) { fetch('/api/file/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: open.dataset.notesOpen }) }); return; }
+    if (!tab || tab.dataset.notesTab === notesView) return;
+    saveNotes();
+    notesView = tab.dataset.notesTab; notesShown = ''; renderInspector();
+  });
+
   function renderInspector() {
     const agent = byId.get(selectedId); if (!agent) return;
     if (inspectorFile?.agent === selectedId) {
@@ -2411,10 +2464,12 @@ function initialize() {
     inspectorFile = null; fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
     $('inspector').classList.toggle('files-mode', inspectorTab === 'files');
+    if (inspectorTab !== 'notes' && notesShown) { saveNotes(); notesShown = ''; notesData = null; } // left the tab: read it fresh next time
     if (inspectorTab === 'browser') { renderBrowser(agent); return; }
     browserSignature = '';
     if (inspectorTab === 'files') { renderFiles(agent); return; }
     filesSignature = '';
+    if (inspectorTab === 'notes') { renderNotes(agent); return; }
     const peers = relations(agent.id), chat = recentCache.get(agent.id)?.data.chat || [];
     loadChanges(agent);
     const signature = JSON.stringify([agent.id, agent.name, agent.status, agent.lastActivity, roomsSigFor(agent), peers, chat.slice(-3), Math.floor(Date.now() / 60000), changeCache.get(agent.id)?.data, friends?.links?.length, friends?.outgoing?.length, friends?.incoming?.length]);
@@ -2572,6 +2627,15 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const fresh = [], items = [];
     let lastFrom = null, lastAt = 0;
     for (const message of records) {
+      // where another agent took over the thread (handoff.mjs): one line, not the prompt that handed it over
+      if (message.handoff) {
+        let element = existing.get(message.key);
+        if (!element || !element.classList.contains('handoff-divider')) { element = document.createElement('div'); element.className = 'handoff-divider'; element.dataset.messageKey = message.key; }
+        const to = `${kindName(agent)}${agent.modelName ? ` · ${agent.modelName}` : ''}`;
+        const html = `<span>${icon('arrow-right')}Switched from ${escapeHtml(message.handoff.from)}${message.handoff.model ? ` · ${escapeHtml(message.handoff.model)}` : ''} to ${escapeHtml(to)}</span>`;
+        if (element.innerHTML !== html) element.innerHTML = html;
+        items.push({ message, element }); lastFrom = null; continue;
+      }
       const user = message.role === 'user' || message.human, tool = message.tool;
       if (tab === 'messages' && !tool) {
         // Messages: a group chat. Each agent with its picture and name as in the sidebar, you on the right; a run of
@@ -2889,7 +2953,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   function openModal(title, content, submitLabel, submit) {
     modalVersion++;
     $('dialog-title').textContent = title; $('dialog-content').innerHTML = content;
-    $('dialog-submit').textContent = submitLabel || 'Done'; $('dialog-submit').disabled = false;
+    $('dialog-submit').textContent = submitLabel || 'Done'; $('dialog-submit').disabled = false; $('dialog-submit').hidden = false;
     $('cancel-dialog').hidden = !submit; $('dialog-error').hidden = true;
     modalSubmit = submit || null;
     if (!$('action-dialog').open) $('action-dialog').showModal();
@@ -4295,15 +4359,29 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
     } catch (e) { toast(e.message, true); }
   }
+  // another agent takes over the thread: the server writes the conversation so far (handoff.mjs), the desktop closes
+  // this session and starts the new agent in the same place with a first prompt that points at it
+  async function switchAgent(agent, kind, model) {
+    const label = desktop.profiles[kind]?.label || kind;
+    try {
+      // a session Synapse has not read a conversation from yet (404) has nothing to hand over: the new agent just starts
+      const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+      const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
+      chatModels.set(r.id, { model, effort: '' });
+      toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
+      desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
+    } catch (e) { toast(e.message, true); }
+  }
   function chatPicker(agent) {
     return {
-      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind], chat: true, modes: false,
-      choose: () => {}, picked: () => chatModelOf(agent, knownModels(agent.kind)),
+      // the other agents too: picking one of theirs hands the conversation over (switchAgent)
+      anchor: $('provider-label'), kind: agent.kind, kinds: [agent.kind, ...SWITCHABLE.filter((k) => k !== agent.kind && desktop?.profiles?.[k])], chat: true, modes: false,
+      choose: () => {}, picked: (k) => (k === agent.kind ? chatModelOf(agent, knownModels(agent.kind)) : ''),
       effort: () => chatModels.get(agent.id)?.effort || '',
-      noEffort: (k) => k === 'claude', // Claude Code sets effort when a session starts
-      note: (k) => (k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
-      pick: (k, id) => { if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
-      setEffort: (k, e) => switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
+      noEffort: (k) => k === 'claude' || k !== agent.kind, // Claude Code sets effort when a session starts; another agent starts on its default
+      note: (k) => (k !== agent.kind ? `Hands this conversation to ${desktop.profiles[k]?.label || k}: it starts here with everything said so far, in this same thread.` : k === 'claude' ? 'Switches in this conversation.' : 'Continues this conversation on the new model (it restarts the agent).'),
+      pick: (k, id) => { if (k !== agent.kind) { if (id) switchAgent(agent, k, id); } else if (id && id !== chatModelOf(agent, knownModels(k))) switchModel(agent, id, chatModels.get(agent.id)?.effort || ''); },
+      setEffort: (k, e) => k === agent.kind && switchModel(agent, chatModelOf(agent, knownModels(k)) || knownModels(k)?.models[0]?.id, e),
       focus: () => $('message-input').focus(),
     };
   }

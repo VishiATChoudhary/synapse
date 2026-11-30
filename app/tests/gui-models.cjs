@@ -118,12 +118,25 @@ async function newSession(kind, model, { effort, mode } = {}) {
   await until(() => ui(`!!document.querySelector('.model-picker.in-chat')`), 'chat picker open');
   await until(async () => (await names()).length > 1, 'chat models');
   assert.deepEqual(await names(), ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.2'], 'no Default in a running chat');
-  assert.equal(await ui(`document.querySelectorAll('.model-picker .mp-agent').length`), 1, 'only this agent');
+  assert.deepEqual(await ui(`[...document.querySelectorAll('.model-picker .mp-agent')].map((b) => b.dataset.kind)`), ['claude', 'codex', 'opencode', 'antigravity'], 'this agent first, then the others it can hand over to');
   await ui(`[...document.querySelectorAll('.model-picker .mp-model')].find((b) => b.textContent.includes('Haiku')).click()`);
   await until(() => { try { return fs.readFileSync(typed, 'utf8').includes('/model haiku'); } catch { return false; } }, '/model haiku typed into the session');
   await until(() => ui(`document.getElementById('provider-label').textContent.includes('Haiku 5.5')`), 'chip shows Haiku');
   if (process.env.CHAT_SHOT) { await sleep(800); fs.writeFileSync(process.env.CHAT_SHOT, (await win.webContents.capturePage()).toPNG()); }
   console.log('PASS chat: same picker, Claude switches model in the thread');
+  // another agent in the same thread: Codex starts in the same place on the model picked and the Claude session ends
+  // (nothing said yet, so no handoff prompt; tests/handoff covers the conversation going over)
+  const before = started().length;
+  await pick('#provider-label');
+  await until(() => ui(`!!document.querySelector('.model-picker.in-chat')`), 'chat picker open again');
+  await pick('.model-picker [data-kind="codex"]');
+  await until(async () => (await names()).includes('GPT A'), 'codex models in the chat picker');
+  assert.match(await ui(`document.querySelector('.model-picker').textContent`), /Hands this conversation to codex/);
+  await ui(`[...document.querySelectorAll('.model-picker .mp-model')].find((b) => b.textContent.includes('GPT A')).click()`);
+  await until(() => started().length > before && started().at(-1)[0] === 'codex', 'codex started');
+  assert.match(started().at(-1)[1], /-m gpt-a/);
+  await until(() => ui(`document.getElementById('provider-label').textContent.includes('GPT A')`), 'chip shows GPT A');
+  console.log('PASS chat: hands the thread to another agent (Codex on GPT A)');
   if (process.env.MODELS_SHOT) { // a picture of the picker, for looking at it
     await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`);
     await openPicker(); await pick('.model-picker [data-kind="claude"]'); await sleep(400);

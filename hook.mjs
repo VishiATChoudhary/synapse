@@ -13,6 +13,7 @@ import {
 import path from 'node:path';
 import { isConnected, sync } from './remote.mjs';
 import { browserRule } from './browsers.mjs';
+import { sessionNote } from './notes.mjs';
 
 const BUDGET = Number(process.env.SYNAPSE_BUDGET || 8000);
 const INTRO = fs.readFileSync(new URL('./skill/bootstrap.md', import.meta.url), 'utf8').trim();
@@ -67,6 +68,8 @@ async function main() {
   }
 
   if (event === 'SessionStart' || event === 'SubagentStart') {
+    // the project's AGENTS.local.md (notes.mjs), for every agent in it, whatever worktree it runs in
+    const localNotes = () => { try { const n = sessionNote(input.cwd || process.cwd()); return n ? `\n\n${n}` : ''; } catch { return ''; } };
     const ins = edgesAll.filter((e) => e.to === me).map((e) => e.fromName);
     const outs = edgesAll.filter((e) => e.from === me).map((e) => e.toName || '?');
     const parts = [];
@@ -76,7 +79,7 @@ async function main() {
       ...(parts.length ? { systemMessage: `synapse  ${parts.join('  ·  ')}` } : {}),
       hookSpecificOutput: {
         hookEventName: event,
-        additionalContext: INTRO + (me && me !== input.session_id ? `\n\nYour Synapse agent id is ${me}.` : '') + (root ? `\n\n${protectRule(root)}` : '') + (browser ? `\n\n${browser}` : ''),
+        additionalContext: INTRO + (me && me !== input.session_id ? `\n\nYour Synapse agent id is ${me}.` : '') + (root ? `\n\n${protectRule(root)}` : '') + (browser ? `\n\n${browser}` : '') + localNotes(),
       },
     }));
     return;
