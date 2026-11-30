@@ -663,8 +663,52 @@ async function orchAct(action, args) {
         : await synapse.worktree.add({ repo: p.path, name, base: args.base || await synapse.worktree.base(p.path).catch(() => '') || '' });
       await refresh(); M.open.add(p.key); render();
       const out = { path: dir, branch: name, project: p.label, created: !hit };
+      // a new worktree is made ready to run (files git leaves out, node_modules, its own port, install, setup script)
+      // before an agent starts in it
+      if (!hit && args.setup !== false) {
+        const r = await synapse.worktree.setup({ repo: p.path, dir, choose: {} });
+        out.setup = r.steps.filter((x) => x.state !== 'skip').map((x) => `${x.label}: ${x.state}${x.detail ? ` (${x.detail})` : ''}`);
+        if (r.values?.PORT) out.port = Number(r.values.PORT);
+      }
       if (args.kind || args.prompt) out.session = await orchStart(dir, args);
       return out;
+    }
+    case 'worktrees': {
+      const { p } = orchPlace({ project: args.project });
+      const b = await synapse.worktree.board(p.path);
+      return { project: p.label, comparedWith: b.base,
+        worktrees: b.items.map((w) => ({ name: w.label, branch: w.branch || null, path: w.path, main: !!w.home, missing: !!w.missing, changedFiles: w.changed || 0, ahead: w.ahead || 0, behind: w.behind || 0, notPushed: w.unpushed || 0, merged: !!w.merged, port: w.port || null, sizeMB: w.size ? Math.round(w.size / 1e6) : null, agents: (w.agents || []).map((a) => `${a.name || a.kind} (${a.status})`) })),
+        overlaps: b.overlaps.map((o) => `${o.files.join(', ')} changed in both ${o.a} and ${o.b}: merging both will conflict`),
+        canCleanUp: b.items.filter((w) => b.tidy.includes(w.path)).map((w) => w.label) };
+    }
+    case 'worktree-check': {
+      const { p, w } = orchPlace({ project: args.project, worktree: args.worktree });
+      if (w.home) throw new Error(`${w.name} is the main checkout.`);
+      const r = await synapse.worktree.loss(p.path, w.path);
+      return { worktree: w.name, branch: r.branch, blockedBecause: r.blocked || null, commitsNotPushed: r.commits, uncommittedFiles: r.changes, ignoredFilesKeptOnRemove: r.ignored, regenerable: r.regenerable,
+        note: r.blocked ? 'It cannot be removed now.' : 'On removal: uncommitted files are committed to the branch (safe delete), ignored files are copied to ~/.synapse/removed, the branch stays.' };
+    }
+    case 'worktree-catchup': {
+      const { p, w } = orchPlace({ project: args.project, worktree: args.worktree });
+      if (w.home) throw new Error('The main checkout is not rebased; pull it instead.');
+      return synapse.worktree.catchUp(p.path, w.path);
+    }
+    case 'worktree-tidy': {
+      const { p } = orchPlace({ project: args.project });
+      const b = await synapse.worktree.board(p.path);
+      const removed = [], failed = [];
+      for (const dir of b.tidy) {
+        const w = b.items.find((x) => x.path === dir);
+        try { const open = slotsIn([dir]); await synapse.worktree.remove({ repo: p.path, dir, force: true }); closeSlots(open); removed.push(w?.label || dir); } catch (e) { failed.push(`${w?.label || dir}: ${e.message}`); }
+      }
+      await refresh();
+      return { removed, failed, note: removed.length ? 'Their branches are kept.' : 'Nothing merged and idle to clean up.' };
+    }
+    case 'worktree-settings': {
+      const { p } = orchPlace({ project: args.project });
+      const s = args.patch && Object.keys(args.patch).length ? await synapse.worktree.settings(p.path, args.patch) : await synapse.worktree.settings(p.path);
+      const { found, ...rest } = s;
+      return { project: p.label, ...rest, file: '.synapse/worktrees.json' };
     }
     case 'worktree-close': {
       const { p, w } = orchPlace({ project: args.project, worktree: args.worktree });
@@ -674,7 +718,7 @@ async function orchAct(action, args) {
       const open = slotsIn([w.path]);
       const r = await synapse.worktree.remove({ repo: p.path, dir: w.path, force: true });
       closeSlots(open); await refresh();
-      return { removed: w.name, closedSessions: open.length, ...(r?.saved && r.files ? { savedChanges: r.files, onBranch: r.branch } : {}) };
+      return { removed: w.name, closedSessions: open.length, ...(r?.saved && r.files ? { savedChanges: r.files, onBranch: r.branch } : {}), ...(r?.kept ? { ignoredFilesKeptIn: r.kept } : {}) };
     }
     case 'integrations': {
       const [c, plugins, keys] = await Promise.all([synapse.connectors.list(), synapse.plugins.list().catch(() => []), synapse.keys.list().catch(() => [])]);

@@ -89,13 +89,25 @@ function mcpTools(cwd) {
   list = await act('sessions');
   assert.ok(list.projects[0].worktrees.some((w) => w.branch === 'feat-x' && w.sessions === 1), JSON.stringify(list.projects));
   console.log('PASS it opens a worktree on a new branch and starts a session there');
+  assert.ok(Array.isArray(wt.setup) && wt.setup.some((x) => /port/i.test(x)), `set up first: ${JSON.stringify(wt.setup)}`);
+  assert.ok(wt.port > 0, 'it has its own port');
+  const board = await act('worktrees', { project: 'proj' });
+  const fx = board.worktrees.find((w) => w.branch === 'feat-x');
+  assert.ok(fx && fx.port === wt.port && fx.main === false, JSON.stringify(board));
+  assert.ok(board.worktrees.some((w) => w.main), 'the main checkout is listed');
+  const settings = await act('worktree-settings', { project: 'proj' });
+  assert.ok(Array.isArray(settings.include) && settings.portFrom > 0, JSON.stringify(settings));
+  console.log('PASS the new worktree was set up (its own port); board and settings readable');
 
   fs.writeFileSync(path.join(wt.path, 'new.txt'), 'unsaved\n');
   await assert.rejects(act('worktree-close', { project: 'proj', worktree: 'main' }), /main checkout/);
+  const check = await act('worktree-check', { project: 'proj', worktree: 'feat-x' });
+  assert.ok(check.uncommittedFiles.includes('new.txt'), JSON.stringify(check));
   const gone = await act('worktree-close', { project: 'proj', worktree: 'feat-x' });
   assert.equal(gone.closedSessions, 1); assert.ok(!fs.existsSync(wt.path));
   assert.match(git('log', 'feat-x', '--oneline', '-1'), /./); assert.ok(git('show', '--stat', 'feat-x').includes('new.txt'), 'safe deletion kept the change on the branch');
   console.log('PASS it deletes a worktree, its changes kept on the branch; never the main checkout');
+  assert.deepEqual((await act('worktree-tidy', { project: 'proj' })).removed, [], 'nothing merged and idle');
 
   // integrations: it adds an MCP server from a pasted command, lists it, removes it
   const added = await act('connector-add', { add: 'npx -y @playwright/mcp@latest' });

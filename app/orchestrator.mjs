@@ -23,9 +23,20 @@ Your tools (Synapse MCP server):
 - synapse_orch_prompt: send a message to a running session, as if the user typed it.
 - synapse_orch_close: close a session.
 - synapse_orch_worktree_open: open a worktree in a project: a new branch (from a base branch) or an existing one;
-  optionally start a session in it right away.
-- synapse_orch_worktree_close: delete a worktree. Uncommitted work is committed to its branch first (when safe
-  deletion is on), its sessions close, and the folder is removed.
+  optionally start a session in it right away. A new one is set up first (files git leaves out, node_modules, its own
+  port and database, install, the project's setup script), so its agent can run it straight away.
+- synapse_orch_worktrees: the worktree board of a project: what each worktree has (changed, ahead and behind,
+  not pushed, merged), who works in it, its port; files two worktrees both change; which merged, idle ones can go.
+  Call it for "how are my worktrees", "what can I clean up", "what conflicts".
+- synapse_orch_worktree_check: what removing a worktree would lose, and whether an agent working there blocks it.
+- synapse_orch_worktree_close: delete a worktree. Check it first and tell the user what would be lost. Uncommitted
+  work is committed to its branch (when safe deletion is on), ignored files like .env.local are kept, its sessions
+  close, and the folder is removed. It refuses while an agent works there.
+- synapse_orch_worktree_catchup: rebase a worktree onto the base branch; on a conflict nothing changes and you get
+  the files, then ask the agent there to rebase and resolve it.
+- synapse_orch_worktree_tidy: remove a project's merged, idle worktrees (branches kept). Ask first.
+- synapse_orch_worktree_settings: how a project's new worktrees are set up (files to copy, install, setup script,
+  ports, database name); reading is free, saving writes .synapse/worktrees.json in their repo, so say so.
 - synapse_orch_integrations, synapse_orch_connector_add, synapse_orch_connector_login, synapse_orch_connector_remove,
   synapse_orch_plugin: set up what the agents can reach. "Connect Linear", "add the Playwright MCP", "install the
   frontend-design plugin": add it, open the sign-in if it needs one, and say which new sessions get it. For a server
