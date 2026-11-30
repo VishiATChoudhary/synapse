@@ -58,3 +58,15 @@ export function sessionNote(cwd) {
   if (!text) return '';
   return `The user's local notes for this project (${n.local.path}, kept on this machine and out of git). Follow them like the project's AGENTS.md:\n\n${text}`;
 }
+
+// a worktree Synapse set up has its own port (and database) in .env.local, between Synapse's markers
+// (app/worktree-setup.mjs): the agent starting there is told, so parallel dev servers and databases never collide
+export function worktreeNote(cwd) {
+  let top = cwd;
+  try { top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim() || cwd; } catch {}
+  const text = read(path.join(top, '.env.local')) || '';
+  const m = /# >>> synapse worktree[^\n]*\n([\s\S]*?)# <<< synapse worktree/.exec(text);
+  if (!m) return '';
+  const values = m[1].trim().split('\n').filter(Boolean).join(', ');
+  return `This is a git worktree with its own place to run, in .env.local: ${values}. Run dev servers on that PORT and use that database, never another worktree's, so parallel work does not collide.`;
+}

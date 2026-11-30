@@ -1707,27 +1707,220 @@ function deleteWorktreeButton(project, w, after) {
   button.setAttribute('aria-label', button.title);
   button.disabled = !!w.locked || !!w.missing;
   if (w.locked) button.title = 'Worktree is locked';
-  button.onclick = (e) => {
-    e.stopPropagation();
-    const sessions = M.slots.filter(s => s.worktree === w.path);
-    const ask = (q, ok) => (M.safeDelete ? confirmWorktreeDelete(w, q, ok) : confirm(`${q} Uncommitted changes prevent deletion.`, ok, { danger: 'Delete worktree' }));
-    ask(`Delete the checkout at ${w.path}? The Git branch is kept.${sessions.length ? ' Sessions in this checkout will close.' : ''}`, async () => {
+  button.onclick = (e) => { e.stopPropagation(); removeWorktreeWithReport(project, w, after); };
+  return button;
+}
+
+
+// ---------------------------------------------------------------- worktrees that work (app/worktree-setup.mjs)
+// The board: every worktree of a project at a glance; setup that makes a new one ready to run; removal that shows
+// what would be lost first and never pulls a folder out from under a working agent.
+const fmtSize = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+const wtChip = (text, tone = '') => el('span', `wt-chip ${tone}`, text);
+const agentOfDir = (dir) => M.slots.find((s) => s.worktree === dir && top(s)?.kind !== 'shell');
+function openWorktreeDir(project, dir) {
+  M.open.add(project.key);
+  const here = M.slots.filter((s) => s.worktree === dir), agent = here.find((s) => top(s)?.kind !== 'shell');
+  if (agent || (here[0] && openWith() !== 'new')) selectSession(agent || here[0]); else openIn(dir);
+}
+
+// the steps of a new worktree's setup, live; it opens when they are done (or on Open anyway after a failure)
+function setupWorktreeThenOpen(project, dir, choose) {
+  let steps = [], done = false, off = null;
+  modal('setting up', (body, close) => {
+    const list = el('ol', 'wt-steps'), hint = el('div', 'hint', dir.replace(/^\/Users\/[^/]+/, '~')), row = el('div', 'row');
+    const open = el('button', 'btn sig', 'Open'); open.disabled = true;
+    open.onclick = () => { close(); openWorktreeDir(project, dir); };
+    row.append(open); body.append(hint, list, row);
+    const draw = () => {
+      list.replaceChildren(...steps.filter((s) => s.state !== 'skip').map((s) => {
+        const li = el('li', `wt-step ${s.state}`);
+        li.append(el('span', 'wt-dot'), el('span', 'wt-step-t', s.label), el('span', 'wt-step-d', s.detail || ''));
+        return li;
+      }));
+      if (!steps.length) list.append(el('li', 'wt-step run', 'Starting…'));
+    };
+    draw();
+    off = synapse.worktree.onSetupStep((e) => { if (e.dir === dir) { steps = e.steps; if (!$('#modal').hidden) draw(); } });
+    synapse.worktree.setup({ repo: project.path, dir, choose }).then((r) => {
+      steps = r.steps; done = true; draw(); off?.();
+      const failed = steps.filter((s) => s.state === 'fail');
+      open.disabled = false;
+      if (!failed.length) { setTimeout(() => { if (!$('#modal').hidden && body.contains(list)) { close(); openWorktreeDir(project, dir); } }, 500); }
+      else { open.textContent = 'Open anyway'; hint.textContent = `${failed.map((s) => s.label).join(', ')} failed. The worktree is there; the agent can finish it.`; hint.classList.add('err'); }
+    }, (e) => { off?.(); open.disabled = false; open.textContent = 'Open anyway'; hint.textContent = e.message; hint.classList.add('err'); });
+  });
+}
+
+// the New worktree dialog's Setup part: what will be done, from the project's settings
+async function setupChoices(project, box) {
+  let s; try { s = await synapse.worktree.settings(project.path); } catch { box.hidden = true; return () => ({}); }
+  const rows = [
+    ['copy', 'Copy files git leaves out', s.include.join(', ') || 'nothing set', s.include.length > 0],
+    ['modules', 'Clone node_modules', 'copy-on-write from the main checkout: seconds, no extra disk', !!s.cloneModules],
+    ['runtime', 'Its own port' + (s.database ? ' and database' : ''), `PORT from ${s.portFrom}${s.database ? ` · database ${s.database}` : ''}${s.compose ? ' · compose project' : ''}, in .env.local`, true],
+    ['install', 'Install dependencies', s.install || 'none found', !!s.install],
+    ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup],
+  ];
+  const head = el('div', 'wt-setup-h'); head.append(el('b', '', 'Setup'), el('span', '', s.saved ? 'from .synapse/worktrees.json' : 'found in this project'));
+  const edit = el('button', 'wt-link', 'Settings'); edit.type = 'button'; edit.onclick = () => worktreeSettings(project); head.append(edit);
+  box.replaceChildren(head);
+  const boxes = {};
+  for (const [id, label, sub, on] of rows) {
+    const l = el('label', 'wt-check' + (on ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !on && id !== 'runtime';
+    const t = el('span'); t.append(el('b', '', label), el('small', '', sub));
+    l.append(c, t); box.append(l); boxes[id] = c;
+  }
+  return () => Object.fromEntries(Object.entries(boxes).map(([k, c]) => [k, c.checked]));
+}
+
+function worktreeSettings(project) {
+  modal('worktree settings', async (body, close) => {
+    body.append(el('div', 'hint', 'Loading…'));
+    let s; try { s = await synapse.worktree.settings(project.path); } catch (e) { body.replaceChildren(el('div', 'hint err', e.message)); return; }
+    const field = (label, value, mono = true) => { const l = el('label', 'wt-field'), i = el('input'); i.value = value ?? ''; if (mono) i.className = 'mono'; l.append(el('span', '', label), i); return [l, i]; };
+    const [inc, incI] = field('Files to copy into each new worktree (git leaves them out)', s.include.join(', '));
+    const [ins, insI] = field('Install', s.install), [set, setI] = field('Setup script (in the repo)', s.setup);
+    const [prt, prtI] = field('Ports from', String(s.portFrom)), [db, dbI] = field('Database name ({project}, {branch})', s.database);
+    const two = (a, b) => { const d = el('div', 'wt-two'); d.append(a, b); return d; };
+    const check = (label, on) => { const l = el('label', 'wt-check'), c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, el('span', '', label)); return [l, c]; };
+    const [cl, clC] = check('Clone node_modules copy-on-write (macOS)', !!s.cloneModules);
+    const [co, coC] = check('A compose project per worktree', !!s.compose);
+    const [td, tdC] = check('Offer to remove merged, idle worktrees', s.tidyMerged !== false);
+    const row = el('div', 'row'), save = el('button', 'btn sig', 'Save'), hint = el('div', 'hint', `Saved in ${project.label}/.synapse/worktrees.json, so everyone on the project gets the same setup.`);
+    save.onclick = async () => {
       try {
-        const r = await synapse.worktree.remove({ repo: project.path, dir: w.path });
+        await synapse.worktree.settings(project.path, { include: incI.value, install: insI.value.trim(), setup: setI.value.trim(), portFrom: Number(prtI.value) || 3001, database: dbI.value.trim(), cloneModules: clC.checked, compose: coC.checked, tidyMerged: tdC.checked });
+        close(); toast('Worktree settings saved');
+      } catch (e) { hint.textContent = e.message; hint.classList.add('err'); }
+    };
+    row.append(save);
+    body.replaceChildren(inc, two(ins, set), two(prt, db), cl, co, td, hint, row);
+  });
+}
+
+// what deleting a worktree would lose, then Save and remove (or why it cannot go now)
+async function removeWorktreeWithReport(project, w, after) {
+  const name = w.label || w.name || w.branch || w.path.split('/').pop();
+  modal(`remove ${name}?`, async (body, close) => {
+    body.append(el('div', 'hint', 'Checking what would be lost…'));
+    let r; try { r = await synapse.worktree.loss(project.path, w.path); } catch (e) { body.replaceChildren(el('div', 'hint err', e.message)); return; }
+    const sessions = M.slots.filter((s) => s.worktree === w.path);
+    const items = el('ul', 'wt-loss');
+    const item = (n, tone, title, sub) => { const li = el('li'); li.append(el('span', `wt-k ${tone}`, String(n)), (() => { const t = el('span'); t.append(el('b', '', title), el('small', '', sub)); return t; })()); items.append(li); };
+    if (r.commits.length) item(r.commits.length, 'bad', `Commit${r.commits.length === 1 ? '' : 's'} not pushed anywhere`, `${r.commits.slice(0, 3).join(' · ')}${r.commits.length > 3 ? ' …' : ''} · kept on branch ${r.branch || '(new branch)'}`);
+    if (r.changes.length) item(r.changes.length, 'warn', `Changed file${r.changes.length === 1 ? '' : 's'} not committed`, `${r.changes.slice(0, 4).join(', ')}${r.changes.length > 4 ? ` +${r.changes.length - 4}` : ''}${M.safeDelete ? ' · committed to the branch first' : ' · lost (safe delete is off)'}`);
+    if (r.ignored.length) item(r.ignored.length, 'warn', `File${r.ignored.length === 1 ? '' : 's'} git leaves out, not in the main checkout`, `${r.ignored.slice(0, 4).join(', ')}${r.ignored.length > 4 ? ` +${r.ignored.length - 4}` : ''} · copied to ~/.synapse/removed first`);
+    if (r.regenerable.length) item('✓', 'ok', 'Things that can be made again', `${r.regenerable.slice(0, 4).join(', ')} · safe to delete`);
+    if (!items.children.length) item('✓', 'ok', 'Nothing would be lost', 'Everything here is committed and pushed');
+    const row = el('div', 'row'), keep = el('button', 'btn', 'Keep'), go = el('button', 'btn danger', r.commits.length || r.changes.length || r.ignored.length ? 'Save and remove' : 'Remove');
+    keep.onclick = close;
+    if (r.blocked) {
+      const note = el('div', 'wt-note'); note.append(el('b', '', 'Not now: '), document.createTextNode(`${r.blocked}. Stop it or let it finish first; removing now would pull the folder out from under it.`));
+      body.replaceChildren(note, items, row);
+      go.disabled = true;
+      const there = agentOfDir(w.path);
+      if (there) { const g = el('button', 'btn', 'Go to the agent'); g.onclick = () => { close(); selectSession(there); }; row.append(g); }
+    } else body.replaceChildren(items, row);
+    if (sessions.length && !r.blocked) body.insertBefore(el('div', 'hint', `${sessions.length} session${sessions.length === 1 ? '' : 's'} in it will close.`), row);
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        const out = await synapse.worktree.remove({ repo: project.path, dir: w.path, force: true });
         for (const s of sessions) closeSession(s, root(s).id);
         prStatuses.delete(w.path);
-        await refresh(); toast(`Worktree deleted; branch kept${savedNote(r)}.`);
-        if (after) after();
-      } catch (e) { toast(e.message, true); }
-    });
-  };
-  return button;
+        close(); await refresh();
+        toast(`Worktree ${name} removed; branch kept${savedNote(out)}${out?.kept ? ' · ignored files kept in ~/.synapse/removed' : ''}.`);
+        after?.();
+      } catch (e) { go.disabled = false; toast(e.message, true); }
+    };
+    row.append(keep, go);
+  });
+}
+
+// the board
+function openWorktreeBoard(project) {
+  modal('worktrees', (body, close) => {
+    let board = null, busy = false;
+    const head = el('div', 'wt-board-head'), banners = el('div', 'wt-banners'), table = el('div', 'wt-table'), row = el('div', 'row');
+    const settings = el('button', 'btn', 'Settings'), add = el('button', 'btn sig', 'New worktree');
+    settings.onclick = () => worktreeSettings(project);
+    add.onclick = () => promptWorktree(project, 'new');
+    row.append(settings, add);
+    body.append(head, banners, table, row);
+    const draw = () => {
+      const items = board.items, total = items.reduce((n, w) => n + (w.size || 0), 0);
+      head.replaceChildren(el('b', '', project.label), el('span', '', `${items.length} worktree${items.length === 1 ? '' : 's'} · ${fmtSize(total)} · compared with ${board.base}`));
+      banners.replaceChildren();
+      if (board.tidy.length) {
+        const b = el('div', 'wt-banner info'), p = el('p'), go = el('button', 'btn', `Clean up ${board.tidy.length}`);
+        const free = items.filter((w) => board.tidy.includes(w.path)).reduce((n, w) => n + (w.size || 0), 0);
+        p.append(el('b', '', `${board.tidy.length} worktree${board.tidy.length === 1 ? ' is' : 's are'} merged and idle`), document.createTextNode(` (no agent, nothing unsaved). Removing frees ${fmtSize(free)}.`));
+        go.onclick = async () => {
+          if (busy) return; busy = true; go.disabled = true;
+          let n = 0;
+          for (const dir of board.tidy) { try { await synapse.worktree.remove({ repo: project.path, dir, force: true }); n++; } catch (e) { toast(e.message, true); } }
+          busy = false; toast(`${n} worktree${n === 1 ? '' : 's'} removed; branches kept.`); await refresh(); load();
+        };
+        b.append(p, go); banners.append(b);
+      }
+      for (const o of board.overlaps) {
+        const b = el('div', 'wt-banner warn'), p = el('p');
+        p.append(el('b', '', 'Overlap: '), el('code', '', o.files.slice(0, 3).join(', ') + (o.files.length > 3 ? ` +${o.files.length - 3}` : '')), document.createTextNode(` ${o.files.length === 1 ? 'is' : 'are'} changed in `), el('b', '', o.a), document.createTextNode(' and '), el('b', '', o.b), document.createTextNode('. Merging both will conflict.'));
+        b.append(p); banners.append(b);
+      }
+      const rows = items.map((w) => {
+        const r = el('div', 'wt-row' + (w.home ? ' home' : ''));
+        const name = el('div', 'wt-name'); name.append(el('b', '', w.home ? (w.branch || 'main checkout') : (w.branch || w.label)), el('small', '', w.path.replace(/^\/Users\/[^/]+/, '~')));
+        const who = el('div', 'wt-who');
+        const working = w.agents.find((a) => a.working), any = w.agents[0];
+        if (any) { who.append(el('span', `wt-av ${any.kind || ''}`, (any.kind || '?')[0].toUpperCase()), el('span', '', any.name || any.kind)); if (working) who.append(el('span', 'wt-live', '')); }
+        else who.append(el('span', 'wt-muted', w.lastCommit ? `idle ${ago(w.lastCommit)}` : '–'));
+        const st = el('div', 'wt-chips');
+        if (w.missing) st.append(wtChip('folder missing', 'bad'));
+        else {
+          st.append(w.changed ? wtChip(`${w.changed} changed`, 'warn') : wtChip('clean', 'ok'));
+          if (w.unpushed && !w.home && !w.merged) st.append(wtChip(`${w.unpushed} not pushed`, 'bad'));
+          if (w.merged) st.append(wtChip('merged', 'ok'));
+          if (w.home) st.append(wtChip('main checkout', 'plain'));
+          const pr = prStatuses.get(w.path); if (pr?.number) st.append(wtChip(`PR #${pr.number}${pr.state ? ` ${String(pr.state).toLowerCase()}` : ''}`, 'info'));
+        }
+        const vs = el('div', 'wt-num', w.home ? (w.behind ? `↓ ${w.behind}` : '') : `↑ ${w.ahead} ↓ ${w.behind}`);
+        const port = el('div', 'wt-num', w.port ? String(w.port) : ''), size = el('div', 'wt-num', fmtSize(w.size));
+        const acts = el('div', 'wt-acts');
+        if (!w.home && !w.missing) {
+          if (w.behind && !w.merged) {
+            const up = el('button', 'wt-btn', 'Catch up'); up.title = `Rebase onto ${board.base}; changes not committed come along`;
+            up.disabled = !!working;
+            up.onclick = async () => { up.disabled = true; up.textContent = 'Catching up…'; try { const res = await synapse.worktree.catchUp(project.path, w.path); toast(res.ok ? `${w.branch} is up to date with ${board.base}` : res.error, !res.ok); } catch (e) { toast(e.message, true); } load(); };
+            acts.append(up);
+          }
+          const op = el('button', 'wt-btn', 'Open'); op.onclick = () => { close(); openWorktreeDir(project, w.path); };
+          const rm = el('button', 'wt-btn', 'Remove'); rm.disabled = !!working; if (working) rm.title = `${working.name || 'An agent'} is working here`;
+          rm.onclick = () => removeWorktreeWithReport(project, w, () => openWorktreeBoard(project));
+          acts.append(op, rm);
+        } else if (!w.home) { const pr = el('button', 'wt-btn', 'Forget'); pr.onclick = () => removeWorktreeWithReport(project, w, () => openWorktreeBoard(project)); acts.append(pr); }
+        r.append(name, who, st, vs, port, size, acts);
+        return r;
+      });
+      const h = el('div', 'wt-row wt-th'); for (const t of ['Branch', 'Agent', 'Status', `vs ${board.base.split('/').pop()}`, 'Port', 'Size', '']) h.append(el('div', '', t));
+      table.replaceChildren(h, ...rows);
+    };
+    const load = async () => {
+      if (!board) table.replaceChildren(el('div', 'hint', 'Reading worktrees…'));
+      try { board = await synapse.worktree.board(project.path); if (!$('#modal').hidden && body.contains(table)) draw(); }
+      catch (e) { table.replaceChildren(el('div', 'hint err', e.message)); }
+    };
+    load();
+  });
 }
 
 // letters, digits and . _ - /, never two dots or slashes in a row, no leading - . or /
 const branchName = (v) => v.replace(/\s+/g, '-').replace(/[^\w./-]/g, '').replace(/\.{2,}/g, '.').replace(/\/{2,}/g, '/').replace(/^[-./]+/, '');
-function promptWorktree(project) {
+function promptWorktree(project, start = 'existing') {
   modal('open branch or worktree', (body, close) => {
+    const setupBox = el('div', 'wt-setup'); let chosen = () => ({});
+    setupChoices(project, setupBox).then((f) => { chosen = f; });
     const seg = el('div', 'seg'), inp = el('input'), list = el('div', 'lib branch-list');
     const hint = el('div', 'hint'), row = el('div', 'row');
     const fetch = el('button', 'btn', 'Fetch remotes'), go = el('button', 'btn sig', 'Create branch');
@@ -1778,7 +1971,7 @@ function promptWorktree(project) {
     fromFind.onblur = () => setTimeout(() => { if (!from.contains(document.activeElement)) openFrom(false); }, 0);
     let base = null;
     inp.setAttribute('aria-label', 'Search branches and worktrees');
-    let mode = 'existing', choices = [], matches = [], sel = 0, busy = false, generation = 0;
+    let mode = start, choices = [], matches = [], sel = 0, busy = false, generation = 0;
     const alive = () => body.contains(inp) && !$('#modal').hidden;
     const fail = (e) => { hint.textContent = e.message; hint.classList.add('err'); };
     const pick = async (choice) => {
@@ -1786,6 +1979,7 @@ function promptWorktree(project) {
       busy = true; go.disabled = fetch.disabled = inp.disabled = true;
       try {
         const dir = choice ? await synapse.worktree.open({ repo: project.path, choice }) : await synapse.worktree.add({ repo: project.path, name: inp.value.trim(), base: fromSel.value });
+        if (!choice) { const what = chosen(); if (alive()) close(); await refresh(); M.open.add(project.key); return setupWorktreeThenOpen(project, dir, what); }
         if (choice?.pr) prStatuses.set(dir, choice.pr);
         if (alive()) close(); await refresh(); M.open.add(project.key);
         // already open there: its agent, rather than a shell (a shell's only view is its terminal)
@@ -1850,7 +2044,7 @@ function promptWorktree(project) {
       if (busy) return;
       mode = value; inp.value = ''; sel = 0; openFrom(false);
       for (const b of seg.children) b.classList.toggle('on', b.dataset.mode === mode);
-      list.hidden = mode !== 'existing'; from.hidden = go.hidden = mode !== 'new';
+      list.hidden = mode !== 'existing'; from.hidden = go.hidden = setupBox.hidden = mode !== 'new';
       inp.placeholder = mode === 'existing' ? 'Search local, remote, and worktrees…' : 'New branch name';
       inp.setAttribute('aria-label', mode === 'existing' ? 'Search branches and worktrees' : 'New branch name');
       hint.textContent = mode === 'existing' ? '↑↓ and Enter to open. Fetch remotes to see new remote branches.' : `Create a branch and worktree from ${fromSel.value || 'the current HEAD'}.`;
@@ -1883,7 +2077,8 @@ function promptWorktree(project) {
       if (e.key === 'Enter') { e.preventDefault(); if (mode === 'new') go.click(); else if (matches[sel]) pick(matches[sel]); }
       if (e.key === 'Escape') close();
     };
-    row.append(fetch, go); body.append(seg, inp, from, list, hint, row); set(mode);
+    const all = el('button', 'btn', 'All worktrees'); all.onclick = () => openWorktreeBoard(project);
+    row.append(all, fetch, go); body.append(seg, inp, from, setupBox, list, hint, row); set(mode);
     hint.textContent = 'Loading branches and worktrees…';
     // modal() makes the dialog visible after this callback.
     queueMicrotask(load);
@@ -2158,14 +2353,7 @@ function closeSlotAsk(s) {
   confirmDirty(s.worktree, `Close "${t.title}"${working ? ', it is still working' : ''}?`, 'Close', () => closeSession(s, root(s).id));
 }
 // a checkout: git worktree remove, forced only after the uncommitted-changes question was answered
-function removeWorktreeAsk(project, w) {
-  const open = slotsIn([w.path]);
-  confirmWorktreeDelete(w, `Delete worktree ${w.name}${open.length ? ` and close ${open.length} session${open.length === 1 ? '' : 's'} in it` : ''}? The folder is removed.`, async () => {
-    try { const r = await synapse.worktree.remove({ repo: project.path, dir: w.path, force: true }); closeSlots(open); toast(`worktree ${w.name} removed${savedNote(r)}`); }
-    catch (e) { toast(e.message, true); }
-    await refresh();
-  });
-}
+function removeWorktreeAsk(project, w) { removeWorktreeWithReport(project, w); }
 // forget a checkout (or a whole project): app.json only, files and library links stay
 // The GUI folds the project away first, then everything goes in one step: closing its sessions one by one and
 // removing each checkout with its own redraw made the list jump several times.
@@ -2227,7 +2415,7 @@ $('.side').addEventListener('contextmenu', async (e) => {
     if (top(s)) items.push(...sessionActions(s, top(s)));
     items.push('-', { label: 'Close session', danger: true, run: () => closeSlotAsk(s) });
   } else if (w) {
-    items.push({ label: 'New agent', sub: agentMenu(w.path) }, { label: 'New worktree', run: () => promptWorktree(p) }, revealItem(w.path));
+    items.push({ label: 'New agent', sub: agentMenu(w.path) }, { label: 'New worktree', run: () => promptWorktree(p) }, { label: 'Worktrees…', run: () => openWorktreeBoard(p) }, revealItem(w.path));
     const b = await browserItem(p);
     items.push(...(b ? [b] : []), '-');
     items.push(w.protected
@@ -2239,7 +2427,7 @@ $('.side').addEventListener('contextmenu', async (e) => {
     const first = p.worktrees[0]?.path;
     if (first) items.push({ label: 'New agent', sub: agentMenu(first) });
     const b = await browserItem(p);
-    items.push({ label: 'New worktree', run: () => promptWorktree(p) }, revealItem(p.path), ...(b ? [b] : []), '-', { label: 'Remove from sidebar', run: () => removeFromSidebar(p.worktrees.map((x) => x.path), p.label, p.key) });
+    items.push({ label: 'New worktree', run: () => promptWorktree(p) }, { label: 'Worktrees…', run: () => openWorktreeBoard(p) }, revealItem(p.path), ...(b ? [b] : []), '-', { label: 'Remove from sidebar', run: () => removeFromSidebar(p.worktrees.map((x) => x.path), p.label, p.key) });
   } else {
     items.push({ label: 'New workspace', run: () => promptProject() });
   }
@@ -4723,7 +4911,7 @@ async function desktopAction(action, args) {
     case 'worktree': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');
-      return promptWorktree(p);
+      return args.board ? openWorktreeBoard(p) : promptWorktree(p);
     }
     case 'project-menu': {
       const p = M.projects.find((p) => p.key === args.key);

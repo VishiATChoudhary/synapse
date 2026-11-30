@@ -491,3 +491,7 @@ body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26
 .settings .set-close { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; display: grid; place-items: center; background: none; color: var(--color-muted); }
 .settings .set-close:hover { background: var(--color-hover); color: var(--color-ink); }
 .settings .set-close svg { display: block; }
+
+/* the worktree board needs room for its table (style.css .wt-*) */
+.modal-card[data-kind="worktrees"] { width: min(1040px, calc(100vw - 40px)); max-height: calc(100vh - 40px); }
+.modal-card[data-kind="new worktree"], .modal-card[data-kind="open branch or worktree"] { width: 540px; }
