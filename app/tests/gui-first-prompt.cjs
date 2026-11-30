@@ -43,7 +43,7 @@ const lines = () => { try { return fs.readFileSync(log, 'utf8').split('\n').filt
   await sleep(10_000); // past the 8 s fallback
   assert.ok(!lines().some((l) => l.startsWith('CHOICE:')), `the prompt went into the menu: ${lines().join(' | ')}`);
   console.log('PASS the first prompt waits while the menu is open');
-  await until(() => ui(`/needs an answer/.test(document.querySelector('#message-list .empty-state h2')?.textContent || '') && !document.querySelector('.terminal-transcript')`), 'the question noted in the conversation');
+  await until(() => ui(`/needs an answer/.test(document.querySelector('#message-list .empty-state h2, #message-list .boot-title')?.textContent || '') && !document.querySelector('.terminal-transcript')`), 'the question noted in the conversation');
   console.log('PASS while it asks something, the conversation says so (never the raw terminal)');
   // you answer the menu (2, Skip): then the prompt goes to the agent's prompt
   const pty = await win.webContents.executeJavaScript(`(async () => { for (let i = 1; i < 10; i++) if (/codex/.test(await synapse.pty.foreground(String(i)).catch(() => ''))) return String(i); return null; })()`);
@@ -53,7 +53,7 @@ const lines = () => { try { return fs.readFileSync(log, 'utf8').split('\n').filt
   assert.equal(lines().find((l) => l.startsWith('CHOICE:')), 'CHOICE:2');
   assert.match(lines().find((l) => l.startsWith('PROMPT:')), /hello from synapse/);
   console.log('PASS after the menu is answered, the first prompt goes to the prompt');
-  await until(() => ui(`/Codex is (ready|working)/.test(document.querySelector('#message-list .empty-state h2')?.textContent || '') && !document.querySelector('.terminal-transcript')`), 'ready state instead of the raw terminal');
+  await until(() => ui(`/Codex is (ready|working)/.test(document.querySelector('#message-list .empty-state h2, #message-list .boot-title')?.textContent || '') && !document.querySelector('.terminal-transcript')`), 'ready state instead of the raw terminal');
   console.log('PASS no conversation yet: a ready state, not the raw terminal');
   app.exit(0);
 })().catch((e) => { console.error(e); app.exit(1); });

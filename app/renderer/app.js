@@ -2324,6 +2324,21 @@ function canvasMenu({ hit, agent, group, x, y, hiddenCount }, r = $('#canvas-fra
 }
 // Settings: a window of its own, sections on the left (with a search across all of them), the chosen one on the right.
 // Every change saves to ~/.synapse/app.json as it is made.
+// a row's badge: its first letter at once, the service's logo once main has it (site-icons.mjs, cached on disk)
+const siteIcons = new Map();
+const hostOf = (u) => { try { return new URL(/^[a-z]+:\/\//i.test(u) ? u : `https://${u}`).hostname.replace(/^www\./, ''); } catch { return ''; } };
+function logoBadge(key, letter) {
+  const b = el('span', 'login-badge', (letter || '?').toUpperCase());
+  if (!key || !synapse.siteIcon) return b;
+  if (!siteIcons.has(key)) siteIcons.set(key, synapse.siteIcon(key).catch(() => null));
+  siteIcons.get(key).then((src) => {
+    if (!src) return;
+    const img = el('img'); img.alt = ''; img.decoding = 'async';
+    img.onload = () => { b.textContent = ''; b.append(img); b.classList.add('has-logo'); };
+    img.src = src;
+  });
+  return b;
+}
 const SETTINGS_PANES = [ // key, label, glyph, the sidebar group it sits under (like T3 Code's settings)
   ['general', 'General', '◐', ''], ['appearance', 'Appearance', '◑', ''], ['notifications', 'Notifications', '◔', ''], ['shortcuts', 'Shortcuts', '⌘', ''],
   ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
@@ -2547,7 +2562,7 @@ async function openSettings(start) {
       try { list = await synapse.logins.list(); } catch (e) { loginList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
       if (!list.length) { loginList.replaceChildren(el('p', 'login-empty', 'No logins yet. Add one above, and agents can sign in to that site in the Synapse browser.')); return; }
       loginList.replaceChildren(...list.sort((x, y) => x.site.localeCompare(y.site) || x.user.localeCompare(y.user)).map((l) => {
-        const r = el('div', 'login-row'), badge = el('span', 'login-badge', (l.site[0] || '?').toUpperCase());
+        const r = el('div', 'login-row'), badge = logoBadge(hostOf(l.site) && `site:${hostOf(l.site)}`, l.site[0]);
         const text = el('div', 'login-text'); text.append(el('div', 'login-site', l.site), el('div', 'login-user', l.user));
         r.append(badge, text);
         if (l.source === 'vault') { const tag = el('span', 'login-tag', 'Vault'); tag.title = 'From your vault (vault login ls). Change it there.'; r.append(tag); }
@@ -2646,7 +2661,8 @@ async function openSettings(start) {
           const b = button(AGENT_NAMES[a] || a, async () => { try { await synapse.connectors.update(c.id, { agents: { [a]: !c.agents[a] } }); drawConnectors(); } catch (e) { toast(e.message, true); } }, c.agents[a] ? 'on' : '');
           b.title = c.agents[a] ? `${AGENT_NAMES[a]} has it. Click to take it away.` : `Give it to ${AGENT_NAMES[a]}`; b.dataset.agent = a; chips.append(b);
         }
-        r.append(el('span', 'login-badge', (c.label[0] || '?').toUpperCase()), text, chips);
+        const cSite = connData.presets[c.preset]?.site || (c.transport !== 'stdio' && hostOf(c.url));
+        r.append(logoBadge(cSite && `site:${cSite}`, c.label[0]), text, chips);
         if (c.auth === 'oauth' && c.enabled) {
           const go = button(c.status === 'ready' ? 'Reconnect' : 'Connect', () => connectorLogin(c, go), c.status === 'ready' ? '' : 'primary');
           go.dataset.act = 'connect'; r.append(go);
@@ -2662,7 +2678,8 @@ async function openSettings(start) {
       connOthers.replaceChildren(...(byName.size ? [...byName.values()].map((o) => {
         const r = el('div', 'login-row'); r.dataset.other = o.name;
         const text = el('div', 'login-text'); text.append(el('div', 'login-site', o.name), el('div', 'login-user', `Only in ${o.agents.map((a) => AGENT_NAMES[a] || a).join(', ')}${o.how ? ` · ${o.how}` : ''}`));
-        r.append(el('span', 'login-badge', (o.name[0] || '?').toUpperCase()), text);
+        const oSite = connData.presets[o.name.toLowerCase().replace(/[-_].*$/, '')]?.site;
+        r.append(logoBadge(oSite && `site:${oSite}`, o.name[0]), text);
         const from = o.agents.find((a) => a !== 'codex');
         if (from) { const b = button('Use everywhere', async () => { try { const c = await synapse.connectors.adopt(from, o.name); toast(c.status === 'ready' ? `${o.name} now goes to every agent` : `Added ${o.name}: connect it to finish`); drawConnectors(); } catch (e) { toast(e.message, true); } }); b.dataset.act = 'adopt'; r.append(b); }
         return r;
@@ -2700,7 +2717,7 @@ async function openSettings(start) {
       const have = new Set(connData.connectors.map((c) => c.preset));
       tiles.replaceChildren(...Object.entries(connData.presets).filter(([k]) => k !== 'custom').map(([k, p]) => {
         const t = el('button', `conn-tile${have.has(k) ? ' added' : ''}`); t.type = 'button'; t.dataset.preset = k;
-        t.append(el('span', 'login-badge', p.label[0]), el('span', 'conn-tile-name', p.label), el('span', 'conn-tile-act', have.has(k) ? 'Added' : p.auth === 'bearer' || p.client ? 'Set up' : 'Connect'));
+        t.append(logoBadge(p.site && `site:${p.site}`, p.label[0]), el('span', 'conn-tile-name', p.label), el('span', 'conn-tile-act', have.has(k) ? 'Added' : p.auth === 'bearer' || p.client ? 'Set up' : 'Connect'));
         t.title = have.has(k) ? `${p.label} is added. Add it again for a second account.` : p.note || `Add ${p.label} for every agent`;
         // a service that needs a key or its own OAuth client goes through the full form
         t.onclick = () => (p.auth === 'bearer' || p.client ? (advanced.open = true, svcIn.value = k, svcIn.onchange(), nameIn.focus()) : quickAdd(k, t));
@@ -2772,7 +2789,7 @@ async function openSettings(start) {
       plugList.replaceChildren(...shown.map((p) => {
         const r = el('div', 'login-row'); r.dataset.plugin = p.id;
         const text = el('div', 'login-text'); text.append(el('div', 'login-site', `${p.name}  ·  ${p.market}${p.version ? `  ·  ${p.version}` : ''}`), el('div', 'login-user', p.description || ''));
-        r.append(el('span', 'login-badge', (p.name[0] || '?').toUpperCase()), text);
+        r.append(logoBadge(p.icon, p.name[0]), text);
         const act = (action, label) => { const b = button(label, async () => { b.disabled = true; b.textContent = `${label}…`; try { await synapse.plugins.action(action, p.id); plugAll = null; toast(`${p.name}: ${action === 'install' ? 'installed' : action === 'uninstall' ? 'removed' : action + 'd'}. New Claude sessions have it.`); } catch (e) { toast(e.message, true); } drawPlugins(); }); b.dataset.act = action; return b; };
         if (p.installed) { r.append(toggle(p.enabled, async (on) => { await synapse.plugins.action(on ? 'enable' : 'disable', p.id); p.enabled = on; })); r.append(act('uninstall', 'Remove')); }
         else r.append(act('install', 'Install'));
@@ -3228,7 +3245,7 @@ async function applyLook(save = false) {
   await document.fonts.load(`${o.fontSize}px ${o.fontFamily.split(',')[0]}`).catch(() => {});
   for (const sl of M.slots) for (const x of sl.sessions) { Object.assign(x.term.options, o); if (x.el.classList.contains('visible')) x.fit.fit(); }
   if (finder) finder.decorate();
-  sendTheme();
+  sendTheme(); try { syncWorkspace(); } catch {} // at start-up the GUI frame is not set up yet
   if (save) synapse.settings.set({ look: currentLook() }).catch((e) => toast(e.message, true));
 }
 // ⌘F: find in the terminal in front. Matches light up as you type; ↩ and ⇧↩ step through them, esc closes.
@@ -4412,6 +4429,8 @@ new MutationObserver(() => workspacePost({ type: 'synapse:browser-cover', covere
 const workspacePost = (data) => {
   if (workspaceLive && workspaceFrame.src) workspaceFrame.contentWindow.postMessage(data, new URL(workspaceFrame.src).origin);
 };
+// the chosen theme's own colours for the GUI (Dracula, Nord, ...); Signal and Night keep the GUI's designed palettes
+function guiLook() { const t = themeOf(); return ['signal', 'night'].includes(t.id) ? null : { paper: t.paper, ink: t.ink, sig: t.sig }; }
 function workspaceState() {
   const pane = (node) => {
     if (typeof node !== 'number') return { direction: node.direction, first: pane(node.first), second: pane(node.second) };
@@ -4420,7 +4439,7 @@ function workspaceState() {
   };
   const layout = M.layouts.find((node) => paneIds(node).includes(M.focused));
   return {
-    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, orchestrator: M.orchestrator || null,
+    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, look: guiLook(), orchestrator: M.orchestrator || null,
     layout: layout == null ? null : pane(layout),
     active: top(focusedSlot()) ? `desktop-${top(focusedSlot()).key}` : null,
     sessions: M.slots.flatMap((s) => s.sessions.map((x) => ({
@@ -4779,7 +4798,7 @@ function dragRegions({ areas = [], holes = [] } = {}) {
   if (!Array.isArray(areas) || !Array.isArray(holes)) return;
   dragLayer.replaceChildren(...areas.slice(0, 8).map((r) => box(r, true)), ...holes.slice(0, 80).map((r) => box(r, false)));
 }
-const sendChrome = () => workspacePost({ type: 'synapse:desktop-chrome', inset: WIN || getComputedStyle($('.desktop-toolbar')).display !== 'none' ? 0 : 76 });
+const sendChrome = () => workspacePost({ type: 'synapse:desktop-chrome', inset: WIN || document.body.classList.contains('full-screen') || getComputedStyle($('.desktop-toolbar')).display !== 'none' ? 0 : 76 });
 new ResizeObserver(sendChrome).observe($('#desktop-workspace'));
 
 // ---------------------------------------------------------------- boot
@@ -4796,7 +4815,7 @@ function winText(root) {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (MAC_GLYPHS.test(n.data) && !n.parentElement?.closest('.xterm')) n.data = winKeys(n.data);
 }
-synapse.onNotch?.(({ notch, full }) => { document.body.style.setProperty('--notch', `${notch}px`); document.body.classList.toggle('full-screen', full); });
+synapse.onNotch?.(({ notch, full }) => { document.body.style.setProperty('--notch', `${notch}px`); document.body.classList.toggle('full-screen', full); sendChrome(); });
 if (WIN) {
   document.body.classList.add('win');
   winText(document.body);

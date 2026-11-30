@@ -389,6 +389,11 @@ const ROOMS = false;
 // a folder for people: the home folder as ~
 const shortDir = (dir) => String(dir || '').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+// a project without a GitHub picture gets its own soft gradient (two nearby hues and a light spot), never letters
+const gradientOf = (text) => {
+  const h = hueOf(text), h2 = (h + 35 + (h % 50)) % 360, x = 20 + (h % 45), y = 15 + ((h >> 2) % 40);
+  return `radial-gradient(circle at ${x}% ${y}%, oklch(88% 0.09 ${h} / .95), transparent 62%), linear-gradient(140deg, oklch(70% 0.15 ${h}), oklch(54% 0.17 ${h2}))`;
+};
 const activityLabel = (agent) => agent.status === 'busy' ? 'Working' : ['waiting', 'needs_input'].includes(agent.status) ? 'Needs input' : agent.status === 'exited' ? 'Exited' : 'Idle';
 // a spinner drawn again (the state refreshes every second) picks up where a shared clock is, instead of starting
 // over, so it turns smoothly however often its row is redrawn
@@ -521,6 +526,7 @@ function initialize() {
       if (changed) { $('message-input').value = drafts[selectedId] || ''; resizeComposer(); }
       document.body.classList.add('desktop');
       document.documentElement.dataset.theme = message.desktop.theme;
+      applyLook(message.desktop.look);
       applyState(message.state); updateConnection(message.connected);
       return;
     }
@@ -553,6 +559,7 @@ function initialize() {
       document.body.classList.add('desktop');
       const theme = desktop.theme;
       if (['night', 'signal'].includes(theme)) { document.documentElement.dataset.theme = theme; themeFileFrame(); }
+      applyLook(desktop.look);
       updateThemeButton();
       if (desktopActive) {
         const follow = view === 'session' && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
@@ -868,7 +875,7 @@ function initialize() {
     // looking right at it: nothing to tell
     if (a.id === selectedId && view === 'session' && document.hasFocus() && !document.hidden) return;
     const text = kind === 'needs' ? 'Needs you: waiting for your answer' : (a.preview && !/^Ready for your next prompt$/.test(a.preview) ? a.preview : 'Finished its turn');
-    notifs = [{ id: `${a.id}:${Date.now()}`, agent: a.id, kind, title: titleOf(a), text: String(text).replace(/\s+/g, ' ').slice(0, 160), at: Date.now() },
+    notifs = [{ id: `${a.id}:${Date.now()}`, agent: a.id, agentKind: a.kind, kind, title: titleOf(a), text: String(text).replace(/\s+/g, ' ').slice(0, 160), at: Date.now() },
       ...notifs.filter((n) => n.agent !== a.id)].slice(0, NOTIF_MAX);
     notifPeek = true; clearTimeout(notifPeekTimer);
     notifPeekTimer = setTimeout(() => { notifPeek = false; renderNotifs(); }, NOTIF_LINGER);
@@ -917,7 +924,9 @@ function initialize() {
       if (!el) {
         el = document.createElement('div');
         el.className = 'ntf-toast'; el.dataset.id = n.id; el.setAttribute('role', 'button'); el.tabIndex = 0;
-        el.innerHTML = `<span class="ntf-icon">${icon(n.kind === 'needs' ? 'circle-alert' : 'circle-check')}</span><span class="ntf-text"><b><span class="ntf-name"></span><time></time></b><span></span></span><button type="button" class="ntf-x">${icon('x')}</button>`;
+        // the agent's own logo says who it was; a small dot says what happened (green done, accent needs you)
+        const who = byId.get(n.agent) || { kind: n.agentKind || '', name: n.title };
+        el.innerHTML = `<span class="ntf-icon">${avatar(who)}<i class="ntf-dot"></i></span><span class="ntf-text"><b><span class="ntf-name"></span><time></time></b><span></span></span><button type="button" class="ntf-x">${icon('x')}</button>`;
         el.querySelector('.ntf-text > span').textContent = n.text;
         el.dataset.kind = n.kind;
         const p0 = placeNotif(0, shown.length);
@@ -1357,8 +1366,7 @@ function initialize() {
         const button = section.querySelector('.project-button');
         button.querySelector('.project-name').textContent = group.name;
         const badge = button.querySelector('.project-badge');
-        if (badge.dataset.text !== badgeText(group.name)) { badge.dataset.text = badgeText(group.name); badge.textContent = badge.dataset.text; }
-        badge.style.setProperty('--badge', projectColor(group));
+        badge.style.backgroundImage = gradientOf(group.key);
         const dir = groupDir(group);
         if (badge.dataset.dir !== dir) { badge.dataset.dir = dir; badge.querySelector('img')?.remove(); badge.classList.remove('has-img'); const img = avatarImg(dir, 'badge-img'); if (img) badge.append(img); }
         const home = group.worktrees.find((w) => w.home && w.managed);
@@ -1457,8 +1465,12 @@ function initialize() {
     img.src = src;
     return img;
   }
+  // the same picture (or gradient) as a project's sidebar badge, as markup for menus
+  const projectAvatar = (w) => {
+    const src = avatarSrc(w.path);
+    return `<span class="pop-project" aria-hidden="true" style="background-image:${gradientOf(w.projectKey)}">${src ? `<img alt="" src="${escapeHtml(src)}" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-img')" onerror="this.remove()">` : ''}</span>`;
+  };
   const groupDir = (group) => (group.worktrees.find((w) => w.home) || group.worktrees[0])?.path || group.agents[0]?.cwd || '';
-  const projectColor = (group) => group.agents.find((a) => a.color)?.color || `oklch(70% 0.13 ${hueOf(group.key)})`;
 
   // People in the sidebar: each trusted person with their shared agents under them. Click a person to ask for
   // access, share the open agent, or answer what waits on you.
@@ -1660,6 +1672,32 @@ function initialize() {
     if (nextView === 'session' && byId.get(id)?.owned) desktopCall('select', { id }).catch((e) => toast(e.message));
   }
 
+  // a session with nothing to show yet: the agent's logo in a tile, a ring running round it while it starts or works
+  function bootState(agent, phase) {
+    const name = kindName(agent);
+    const title = phase === 'starting' ? `Starting ${name}` : phase === 'working' ? `${name} is working` : `${name} is ready`;
+    const sub = phase === 'starting' ? 'Warming up the session' : phase === 'working' ? 'The conversation shows here in a moment' : 'Send your first message below';
+    return `<div class="boot" data-phase="${phase}"><div class="boot-mark"><span class="boot-ring" aria-hidden="true"></span><span class="boot-tile">${avatar(agent)}</span></div><h2 class="boot-title">${escapeHtml(title)}</h2><p class="boot-sub">${escapeHtml(sub)}${phase === 'ready' ? '' : '<span class="boot-dots" aria-hidden="true"><i></i><i></i><i></i></span>'}</p><button type="button" class="boot-term" data-action="show-terminal">${icon('terminal')}<span>Show terminal</span></button></div>`;
+  }
+  // a turn's steps opening or closing: the height glides (a slight overshoot opening), the steps drift in one by one
+  function foldBody(body, open) {
+    if (!body) return;
+    body.getAnimations().forEach((a) => a.cancel());
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { body.hidden = !open; return; }
+    if (open) {
+      body.hidden = false;
+      const h = body.scrollHeight;
+      body.classList.remove('settled'); void body.offsetWidth; body.classList.add('opening');
+      body.animate([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: `${h}px`, opacity: 1, overflow: 'hidden' }],
+        { duration: Math.min(520, 260 + h / 6), easing: 'cubic-bezier(.22, 1.2, .36, 1)' }).onfinish = () => body.classList.remove('opening');
+    } else {
+      const h = body.offsetHeight;
+      body.classList.remove('opening');
+      const a = body.animate([{ height: `${h}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }],
+        { duration: Math.min(300, 180 + h / 10), easing: 'cubic-bezier(.4, 0, .2, 1)' });
+      a.onfinish = () => { body.hidden = true; };
+    }
+  }
   function emptyState(title, description, action = '', actionLabel = '', symbol = 'message') {
     return `<div class="empty-state"><span data-icon="${symbol}">${icon(symbol)}</span><h2>${escapeHtml(title)}</h2><p>${escapeHtml(description)}</p>${action ? `<button class="button secondary" data-action="${action}">${escapeHtml(actionLabel)}</button>` : ''}</div>`;
   }
@@ -2408,7 +2446,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (!records.length && pendingTerminal && !sentNow) {
       const started = !!data.terminal.trim(), working = agent.status === 'busy';
       list.innerHTML = agent.exited ? emptyState(`${kindName(agent)} has ended`, 'This session ended before it wrote a conversation Synapse can read.', 'show-terminal', 'Show terminal', 'terminal')
-        : emptyState(!started ? `Starting ${kindName(agent)}…` : working ? `${kindName(agent)} is working` : `${kindName(agent)} is ready`, !started ? 'It opens in a moment.' : working ? 'The conversation shows here in a moment.' : 'Send your first message below.', 'show-terminal', 'Show terminal', 'terminal');
+        : bootState(agent, !started ? 'starting' : working ? 'working' : 'ready');
       $('jump-latest').hidden = true; return;
     }
     if (!records.length && !sentNow) {
@@ -3079,7 +3117,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (!w) return;
     newDraft.cwd = w.path;
     const group = { key: w.projectKey, worktrees: [w], agents: [] };
-    const label = `<span class="new-badge" aria-hidden="true" style="--badge:${projectColor(group)}">${escapeHtml(w.project.slice(0, 1).toUpperCase())}</span><span class="new-name">${escapeHtml(w.project)}</span>${icon('chevron-down')}`;
+    const label = `<span class="new-badge" aria-hidden="true" style="background-image:${gradientOf(w.projectKey)}"></span><span class="new-name">${escapeHtml(w.project)}</span>${icon('chevron-down')}`;
     if ($('new-project').dataset.sig !== w.path) {
       $('new-project').dataset.sig = w.path; $('new-project').innerHTML = label;
       const img = avatarImg(groupDir(group), 'new-logo'); if (img) $('new-project').querySelector('.new-badge').append(img);
@@ -3231,7 +3269,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && e.metaKey && e.shiftKey && view === 'new') { e.preventDefault(); openModelPicker(); } });
   $('new-project').onclick = () => {
     const seen = new Set();
-    const items = worktreeList().filter((w) => w.home && !seen.has(w.projectKey) && seen.add(w.projectKey)).map((w) => ({ label: w.project, icon: w.path === newDraft.cwd || newDraft.cwd?.startsWith(`${w.path}`) ? 'check' : null, run: () => { newDraft.cwd = w.path; renderNew(); $('new-input').focus(); } }));
+    const items = worktreeList().filter((w) => w.home && !seen.has(w.projectKey) && seen.add(w.projectKey)).map((w) => ({ label: w.project, avatar: projectAvatar(w), check: w.path === newDraft.cwd || newDraft.cwd?.startsWith(`${w.path}/`), run: () => { newDraft.cwd = w.path; renderNew(); $('new-input').focus(); } }));
     dropdown($('new-project'), [...items, '-', { label: 'Add a workspace…', icon: 'plus', run: () => addProject() }], (() => { const r = $('new-project').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
   $('new-branch').onclick = () => {
@@ -4274,6 +4312,14 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     document.documentElement.dataset.theme = theme; setStorage('synapse-mode', theme); updateThemeButton(); themeFileFrame();
     if (embedded) runDesktop('theme', { theme });
   };
+  // a theme picked in Settings > Appearance (Dracula, Nord, ...): its paper, ink and accent; the rest is mixed from them
+  function applyLook(look) {
+    const root = document.documentElement, sig = look ? `${look.paper}|${look.ink}|${look.sig}` : '';
+    if (root.dataset.look === sig || (!sig && !root.hasAttribute('data-look'))) return;
+    if (!sig) { root.removeAttribute('data-look'); for (const k of ['--look-paper', '--look-ink', '--look-sig']) root.style.removeProperty(k); return; }
+    root.dataset.look = sig;
+    root.style.setProperty('--look-paper', look.paper); root.style.setProperty('--look-ink', look.ink); root.style.setProperty('--look-sig', look.sig);
+  }
   function updateThemeButton() {
     const dark = document.documentElement.dataset.theme === 'night';
     $('theme-toggle').innerHTML = icon(dark ? 'sun' : 'moon');
@@ -4332,7 +4378,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (button.dataset.workToggle) {
       const key = button.dataset.workToggle, open = !openFolds.has(key);
       open ? openFolds.add(key) : openFolds.delete(key);
-      button.setAttribute('aria-expanded', String(open)); button.nextElementSibling.hidden = !open; return;
+      button.setAttribute('aria-expanded', String(open)); foldBody(button.nextElementSibling, open); return;
     }
     if (button.dataset.shareOpen) { const agent = byId.get(selectedId); friendPreset = { who: null, agent: agent ? mineId(agent.id) : null }; return addConnection(button.dataset.shareOpen); }
     if (button.dataset.person) return personMenu(button);

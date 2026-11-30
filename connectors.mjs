@@ -22,18 +22,18 @@ export const NAME = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 
 // What the add form offers. Anything else is a custom URL or command.
 export const PRESETS = {
-  linear: { label: 'Linear', url: 'https://mcp.linear.app/mcp', auth: 'oauth', keyHint: 'Or a personal API key (Linear > Settings > Security & access)' },
-  gmail: { label: 'Gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'oauth', client: true, scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose', note: 'Google’s Gmail MCP is in developer preview: create an OAuth client (Desktop app) in Google Cloud and paste its id and secret.' },
-  notion: { label: 'Notion', url: 'https://mcp.notion.com/mcp', auth: 'oauth' },
-  github: { label: 'GitHub', url: 'https://api.githubcopilot.com/mcp/', auth: 'bearer', keyHint: 'A personal access token' },
-  sentry: { label: 'Sentry', url: 'https://mcp.sentry.dev/mcp', auth: 'oauth' },
-  atlassian: { label: 'Atlassian', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth' },
-  stripe: { label: 'Stripe', url: 'https://mcp.stripe.com', auth: 'oauth' },
-  vercel: { label: 'Vercel', url: 'https://mcp.vercel.com', auth: 'oauth' },
-  supabase: { label: 'Supabase', url: 'https://mcp.supabase.com/mcp', auth: 'oauth' },
-  figma: { label: 'Figma', url: 'https://mcp.figma.com/mcp', auth: 'oauth' },
-  context7: { label: 'Context7 docs', url: 'https://mcp.context7.com/mcp', auth: 'none' },
-  huggingface: { label: 'Hugging Face', url: 'https://huggingface.co/mcp', auth: 'oauth' },
+  linear: { label: 'Linear', site: 'linear.app', url: 'https://mcp.linear.app/mcp', auth: 'oauth', keyHint: 'Or a personal API key (Linear > Settings > Security & access)' },
+  gmail: { label: 'Gmail', site: 'mail.google.com', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'oauth', client: true, scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose', note: 'Google’s Gmail MCP is in developer preview: create an OAuth client (Desktop app) in Google Cloud and paste its id and secret.' },
+  notion: { label: 'Notion', site: 'notion.so', url: 'https://mcp.notion.com/mcp', auth: 'oauth' },
+  github: { label: 'GitHub', site: 'github.com', url: 'https://api.githubcopilot.com/mcp/', auth: 'bearer', keyHint: 'A personal access token' },
+  sentry: { label: 'Sentry', site: 'sentry.io', url: 'https://mcp.sentry.dev/mcp', auth: 'oauth' },
+  atlassian: { label: 'Atlassian', site: 'atlassian.com', url: 'https://mcp.atlassian.com/v1/mcp', auth: 'oauth' },
+  stripe: { label: 'Stripe', site: 'stripe.com', url: 'https://mcp.stripe.com', auth: 'oauth' },
+  vercel: { label: 'Vercel', site: 'vercel.com', url: 'https://mcp.vercel.com', auth: 'oauth' },
+  supabase: { label: 'Supabase', site: 'supabase.com', url: 'https://mcp.supabase.com/mcp', auth: 'oauth' },
+  figma: { label: 'Figma', site: 'figma.com', url: 'https://mcp.figma.com/mcp', auth: 'oauth' },
+  context7: { label: 'Context7 docs', site: 'context7.com', url: 'https://mcp.context7.com/mcp', auth: 'none' },
+  huggingface: { label: 'Hugging Face', site: 'huggingface.co', url: 'https://huggingface.co/mcp', auth: 'oauth' },
   custom: { label: 'Custom', url: '', auth: 'oauth' },
 };
 
@@ -438,6 +438,18 @@ export function adopt(agent, name) {
 // ---------------------------------------------------------------- Claude Code plugins
 
 const pluginsDir = () => path.join(HOME(), '.claude', 'plugins');
+// where a plugin's logo comes from: its homepage's own icon, else the GitHub owner it lives under (its repo, or the
+// marketplace's repo for one kept inside the marketplace)
+const ghOwner = (u) => String(u || '').match(/github\.com[/:]([\w-]+)\//i)?.[1] || '';
+function pluginIcon(p, m) {
+  if (PRESETS[p.name]?.site) return `site:${PRESETS[p.name].site}`; // linear, github, ...: the service's own logo
+  const home = String(p.homepage || '');
+  let host = ''; try { host = /^https?:/.test(home) ? new URL(home).hostname.replace(/^www\./, '') : ''; } catch {}
+  if (host && !/(^|\.)github\.(com|io)$/.test(host)) return `site:${host}`;
+  const src = typeof p.source === 'object' ? p.source?.url || (p.source?.repo ? `github.com/${p.source.repo}/` : '') : '';
+  const owner = ghOwner(home) || ghOwner(src) || (m?.source?.source === 'github' ? String(m.source.repo || '').split('/')[0] : '');
+  return owner ? `gh:${owner}` : '';
+}
 export function plugins() {
   const settings = readJSON(path.join(HOME(), '.claude', 'settings.json'), {}) || {};
   const enabled = settings.enabledPlugins || {};
@@ -449,7 +461,7 @@ export function plugins() {
     for (const p of manifest?.plugins || []) {
       if (!p?.name) continue;
       const id = `${p.name}@${market}`;
-      out.push({ id, name: p.name, market, description: String(p.description || '').slice(0, 300), installed: !!installedList[id], enabled: !!enabled[id], version: installedList[id]?.[0]?.version || null });
+      out.push({ id, name: p.name, market, icon: pluginIcon(p, m), description: String(p.description || '').slice(0, 300), installed: !!installedList[id], enabled: !!enabled[id], version: installedList[id]?.[0]?.version || null });
     }
   }
   for (const id of Object.keys(installedList)) if (!out.some((p) => p.id === id)) { const [name, market] = id.split('@'); out.push({ id, name, market, description: '', installed: true, enabled: !!enabled[id], version: installedList[id]?.[0]?.version || null }); }
