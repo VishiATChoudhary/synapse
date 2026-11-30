@@ -5,7 +5,7 @@
 // Run: SYNAPSE_APP_PORT=<free port> npx electron tests/gui-browser.cjs
 const { app, BrowserWindow } = require('electron');
 // a site that is not local, so the agent has to ask for it (it resolves to this machine)
-app.commandLine.appendSwitch('host-resolver-rules', 'MAP shop.example 127.0.0.1, MAP news.example 127.0.0.1');
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP shop.example 127.0.0.1, MAP news.example 127.0.0.1, MAP pay.example 127.0.0.1');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -40,7 +40,8 @@ const vaultHome = path.join(fixture, 'vault'); fs.mkdirSync(vaultHome);
 fs.writeFileSync(path.join(vaultHome, 'index.json'), JSON.stringify({ SHOP_EXAMPLE_PASSWORD: { type: 'login', site: 'shop.example', user: 'ada@shop.example' }, SHOP_EXAMPLE_USERNAME: { type: 'login', site: 'shop.example', user: 'ada@shop.example' }, OTHER_ORG_PASSWORD: { type: 'login', site: 'other.org', user: 'x' } }));
 fs.writeFileSync(path.join(fixture, 'fake-vault.json'), JSON.stringify({ SHOP_EXAMPLE: { username: 'ada@shop.example', password: 'pw-Secret-123' } }));
 Object.assign(process.env, { VAULT_HOME: vaultHome, SYNAPSE_VAULT_FAKE: path.join(fixture, 'fake-vault.json'), SYNAPSE_LOGINS_TEST_CRYPTO: '1' });
-Object.assign(process.env, { SYNAPSE_HOME: state, SYNAPSE_CLAUDE_HOME: claudeHome, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/zsh' });
+const home = path.join(fixture, 'home'); fs.mkdirSync(home, { recursive: true });
+Object.assign(process.env, { HOME: home, SYNAPSE_HOME: state, SYNAPSE_CLAUDE_HOME: claudeHome, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/zsh' });
 for (const key of Object.keys(process.env)) if (key.startsWith('SYNAPSE_SHOT') || key === 'SYNAPSE_DEBUG' || key === 'SYNAPSE_DEMO') delete process.env[key];
 process.chdir(fixture);
 app.setPath('userData', path.join(fixture, 'electron'));
@@ -65,8 +66,34 @@ const key = (k) => ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', 
 
 
 const site = http.createServer((req, res) => {
+  if (req.url.startsWith('/file.txt')) { res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="report.txt"' }); return res.end('the report'); }
   res.writeHead(200, { 'content-type': 'text/html' });
   if (req.url.startsWith('/closes')) return res.end(`<!doctype html><title>Done</title><p>Signed in, closing</p><script>setTimeout(() => window.close(), 300)</script>`);
+  if (req.url.startsWith('/frame')) return res.end(`<!doctype html><p id="fo">frame idle</p><button onclick="document.getElementById('fo').textContent = 'frame paid'">Pay</button><input id="card" placeholder="Card number" oninput="document.getElementById('fo').textContent = 'card ' + this.value">`);
+  if (req.url.startsWith('/kit')) return res.end(`<!doctype html><title>Kit</title><style>#menu { display: none } #hov:hover #menu { display: block } .card { cursor: pointer; padding: 6px }</style>
+    <p id="out">ready</p><p id="keys">no keys</p>
+    <button onclick="document.getElementById('out').textContent = confirm('Delete it?') ? 'deleted' : 'kept'">Delete</button>
+    <button onclick="alert('Saved!'); document.getElementById('out').textContent = 'after alert'">Save</button>
+    <button onclick="document.getElementById('out').textContent = 'hi ' + prompt('Your name?')">Greet</button>
+    <div class="card" onclickx="1" id="card1">Plain card</div>
+    <script>document.getElementById('card1').addEventListener('click', () => document.getElementById('out').textContent = 'card clicked')</script>
+    <shop-widget></shop-widget>
+    <script>customElements.define('shop-widget', class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode: 'open' }); r.innerHTML = '<button>Shadow buy</button><span>Shadow text here</span>'; r.querySelector('button').onclick = () => document.getElementById('out').textContent = 'shadow bought'; } });</script>
+    <div id="hov">Account<div id="menu"><a href="#settings" onclick="document.getElementById('out').textContent = 'settings opened'">Settings</a></div></div>
+    <input id="up" type="file" multiple onchange="document.getElementById('out').textContent = 'files ' + [...this.files].map((f) => f.name).join(',')">
+    <button id="upbtn" onclick="document.getElementById('up').click()">Attach</button>
+    <a href="/file.txt">Get report</a>
+    <a href="/pick" target="_blank">Open picker</a>
+    <button onclick="setTimeout(() => { const p = document.createElement('p'); p.textContent = 'Ready now'; document.body.appendChild(p); }, 1200)">Load later</button>
+    <input id="kin" placeholder="Keys here" onkeydown="if (event.metaKey || event.shiftKey || event.ctrlKey) document.getElementById('keys').textContent = (event.metaKey ? 'Meta+' : '') + (event.ctrlKey ? 'Control+' : '') + (event.shiftKey ? 'Shift+' : '') + event.key">
+    <div id="src" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'box')" style="width:60px;height:30px;background:#cde">Box</div>
+    <div id="dst" ondragover="event.preventDefault()" ondrop="event.preventDefault(); document.getElementById('out').textContent = 'dropped ' + event.dataTransfer.getData('text/plain')" style="width:120px;height:40px;background:#eee">Drop here</div>
+    <iframe src="http://pay.example:${site.address().port}/frame" style="width:300px;height:90px"></iframe>
+    <div style="height:2000px">${'filler words '.repeat(800)}</div><p>the needle is here</p>`);
+  if (req.url.startsWith('/pick')) return res.end(`<!doctype html><title>Pick</title><p id="out">none</p>
+    <label for="size">Size</label><select id="size" onchange="document.getElementById('out').textContent = 'size ' + this.value"><option value="">Choose</option><option value="s">Small</option><option value="l">Large</option></select>
+    <button id="color" aria-haspopup="listbox" aria-expanded="false" onclick="const l = document.getElementById('list'); l.hidden = !l.hidden; this.setAttribute('aria-expanded', String(!l.hidden))">Color</button>
+    <ul id="list" role="listbox" hidden><li role="option" onclick="document.getElementById('out').textContent = 'color red'; this.parentNode.hidden = true">Red</li><li role="option" onclick="document.getElementById('out').textContent = 'color green'; this.parentNode.hidden = true">Green</li></ul>`);
   if (req.url.startsWith('/login')) return res.end(`<!doctype html><title>Sign in</title><h1 id="h">Sign in</h1>
     <form onsubmit="event.preventDefault(); window.got = { u: this.email.value, p: this.password.value }; document.getElementById('h').textContent = 'Welcome ' + this.email.value"><input type="email" name="email" autocomplete="username"><input type="password" name="password"></form>`);
   res.end(`<!doctype html><title>Test shop</title><h1 id="h">Welcome</h1>
@@ -202,6 +229,120 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   const picture = await act('screenshot');
   assert.ok(picture.value.image.length > 1000, 'a screenshot');
   await shot(win, 'panel'); if (process.env.SHOT_DIR) fs.writeFileSync(path.join(process.env.SHOT_DIR, 'browser-page.png'), (await win.contentView.children[0].webContents.capturePage()).toPNG());
+
+  // dropdowns: a native one lists its options and is picked with select (a click does not open the system menu);
+  // one the page draws is opened and its choice clicked
+  const pick = await act('open', { url: `http://shop.example:${site.address().port}/pick` });
+  const sizeRef = Number(/\[(\d+)\] select "Size" value="Choose" options: "Choose" \| "Small" \| "Large"/.exec(pick.value.elements)?.[1]);
+  assert.ok(sizeRef, `the select and its options in the read: ${pick.value.elements}`);
+  assert.match((await act('click', { ref: sizeRef })).value.note, /use action "select"/);
+  assert.match((await act('select', { ref: sizeRef, option: 'large' })).value.text, /size l/);
+  const colorRef = Number(/\[(\d+)\] button "Color" collapsed/.exec(pick.value.elements)?.[1]);
+  assert.ok(colorRef, `the page's dropdown in the read: ${pick.value.elements}`);
+  assert.match((await act('select', { ref: colorRef, option: 'Green' })).value.text, /color green/);
+  assert.match((await act('select', { ref: sizeRef, option: 'Huge' })).error || '', /No option "Huge"/);
+  console.log('PASS dropdowns: native select by option, page-drawn dropdown opened and picked');
+  await act('back');
+
+  // everything else a page asks of the agent, on one page
+  const kitUrl = `http://shop.example:${site.address().port}/kit`;
+  let kit = await act('open', { url: kitUrl });
+  const ref = (re, label) => { const m = re.exec(kit.value.elements); assert.ok(m, `${label} in the read: ${kit.value.elements}`); return Number(m[1]); };
+  const outText = async () => (await act('read')).value.text;
+  // pop-up boxes: answered OK (or cancel when asked), and reported
+  let r = await act('click', { ref: ref(/\[(\d+)\] button "Delete"/, 'Delete') });
+  assert.match(r.value.text, /deleted/); assert.match(r.value.dialogs.join(), /confirm: "Delete it\?" \(answered OK\)/);
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] button "Delete"/, 'Delete'), dialog: 'dismiss' });
+  assert.match(r.value.text, /kept/);
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] button "Save"/, 'Save') });
+  assert.match(r.value.text, /after alert/); assert.match(r.value.dialogs.join(), /alert: "Saved!"/);
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] button "Greet"/, 'Greet'), answer: 'Ada' });
+  assert.match(r.value.text, /hi Ada/);
+  console.log('PASS pop-up boxes: confirm, alert and prompt answered and reported');
+  // a div made clickable, a button inside a component's shadow root, an embedded frame from another site
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] clickable "Plain card"/, 'clickable card') });
+  assert.match(r.value.text, /card clicked/);
+  kit = await act('read');
+  assert.equal((await act('find', { text: 'Shadow text here' })).value.found, 1, 'text in a shadow root is found');
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] button "Shadow buy"/, 'shadow button') });
+  assert.match(r.value.text, /shadow bought/);
+  kit = await act('read');
+  assert.match(kit.value.elements, /inside a frame from pay\.example/);
+  r = await act('click', { ref: ref(/\[(\d+)\] button "Pay"/, 'frame button') });
+  assert.match(r.value.text, /frame paid/);
+  kit = await act('read');
+  r = await act('type', { ref: ref(/\[(\d+)\] text "Card number"/, 'frame field'), text: '4242' });
+  assert.match(r.value.text, /card 4242/);
+  console.log('PASS reach: clickable divs, shadow DOM and a cross-site frame');
+  // hover opens a menu
+  kit = await act('read');
+  assert.doesNotMatch(kit.value.elements, /link "Settings"/);
+  const hovAt = await win.contentView.children[0].webContents.executeJavaScript(`(() => { const e = document.getElementById('hov'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + 20, y: r.top + 8 }; })()`);
+  kit = await act('hover', hovAt);
+  assert.match(kit.value.elements, /link "Settings"/);
+  console.log('PASS hover: a menu that opens on hover');
+  // keys held together
+  kit = await act('read');
+  await act('click', { ref: ref(/\[(\d+)\] text "Keys here"/, 'keys field') });
+  r = await act('press', { key: 'Shift+Tab' });
+  assert.match(r.value.text, /Shift\+Tab/);
+  kit = await act('read');
+  await act('click', { ref: ref(/\[(\d+)\] text "Keys here"/, 'keys field') });
+  r = await act('press', { key: 'Meta+a' });
+  assert.match(r.value.text, /Meta\+a/);
+  assert.match((await act('press', { key: 'Hyper+a' })).error, /Unknown modifier/);
+  console.log('PASS keys: Shift+Tab, Meta+A');
+  // upload: into the field, through the button that opens it; never a key
+  const up1 = path.join(fixture, 'photo.png'), up2 = path.join(fixture, 'notes.txt');
+  fs.writeFileSync(up1, 'png'); fs.writeFileSync(up2, 'txt');
+  kit = await act('read');
+  r = await act('upload', { ref: ref(/\[(\d+)\] file .*upload/, 'file field'), files: [up1, up2] });
+  assert.match(r.value.text, /files photo\.png,notes\.txt/);
+  kit = await act('read');
+  r = await act('upload', { ref: ref(/\[(\d+)\] button "Attach"/, 'attach button'), files: [up2] });
+  assert.match(r.value.text, /files notes\.txt/);
+  const key = path.join(home, '.ssh', 'id_ed25519'); assert.ok(key.startsWith(fixture + path.sep), 'the test only writes in its fixture'); fs.mkdirSync(path.dirname(key), { recursive: true }); fs.writeFileSync(key, 'secret');
+  assert.match((await act('upload', { ref: ref(/\[(\d+)\] button "Attach"/, 'attach button'), files: [key] })).error, /never uploads/);
+  console.log('PASS upload: a field and a button, keys refused');
+  // a download lands in ~/Downloads/Synapse and is reported
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] link "Get report"/, 'download link') });
+  assert.equal(r.value.downloads?.[0]?.state, 'done', JSON.stringify(r.value.downloads));
+  assert.equal(fs.readFileSync(r.value.downloads[0].file, 'utf8'), 'the report');
+  assert.ok(r.value.downloads[0].file.startsWith(path.join(home, 'Downloads', 'Synapse')));
+  assert.equal((await act('downloads')).value.downloads.length, 1);
+  console.log('PASS download: saved in Downloads/Synapse and reported');
+  // find and wait
+  r = await act('find', { text: 'needle' });
+  assert.equal(r.value.found, 1); assert.match(r.value.matches[0], /the needle is here/);
+  kit = await act('read');
+  await act('click', { ref: ref(/\[(\d+)\] button "Load later"/, 'Load later') });
+  r = await act('wait', { text: 'Ready now', seconds: 5 });
+  assert.equal(r.value.waited, 'done');
+  r = await act('wait', { text: 'Never there', seconds: 0.5 });
+  assert.match(r.value.waited, /timed out/);
+  console.log('PASS find and wait');
+  // drag and drop
+  kit = await act('read');
+  const dragAt = await win.contentView.children[0].webContents.executeJavaScript(`(() => { const a = document.getElementById('src'), b = document.getElementById('dst'); a.scrollIntoView({ block: 'center' }); const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return { x: p.left + 20, y: p.top + 10, to_x: q.left + 30, to_y: q.top + 15 }; })()`);
+  r = await act('drag', dragAt);
+  assert.match(r.value.text, /dropped box/);
+  console.log('PASS drag: HTML drag and drop');
+  const cardAt = await win.contentView.children[0].webContents.executeJavaScript(`(() => { const e = document.getElementById('card1'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + 20, y: r.top + 8 }; })()`);
+  r = await act('click', cardAt);
+  assert.match(r.value.text, /card clicked/);
+  console.log('PASS click by position');
+  // a link to a new window: the agent is on the new tab
+  kit = await act('read');
+  r = await act('click', { ref: ref(/\[(\d+)\] link "Open picker"/, 'new tab link') });
+  assert.match(r.value.note || '', /opened a new tab/); assert.match(r.value.url, /\/pick/);
+  await act('close_tab', { tab: r.value.tab });
+  console.log('PASS new tab: the agent follows it');
   assert.doesNotMatch(await ui(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`), /wants to open/, 'no toast for the agent you are looking at');
 
   // you take over: the agent waits; you hand back

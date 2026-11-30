@@ -92,12 +92,19 @@ const TOOLS = [
       incoming: incoming.map((r) => ({ id: r.id, from: r.from?.name || r.from?.handle, agent: r.agent?.name, target: r.target, status: r.status, note: 'The user accepts or denies this in the Synapse app.' })),
     })) },
   { name: 'synapse_browser', description: `Use the browser inside the Synapse app. The user watches it next to your chat and is signed in to their sites there, so you can use their sessions (never ask for passwords). Each agent has its own tabs.
-Actions: open (url) opens a page; read gives the page's title, text and its numbered elements; click (ref) and type (ref, text, submit) act on an element by its number from the last read; press (key: Enter, Tab, Escape, ArrowDown...); scroll (direction up/down); back; forward; screenshot; login (user, optional) signs in with the user's saved login for the site, from their vault: Synapse fills it in after the user approves, and you never see the password (logins lists which users are saved for the site); new_tab (url); tabs; select_tab (tab); close_tab (tab); status.
+Actions: open (url) opens a page; read gives the page's title, text and its numbered elements, embedded frames (like a card form) and components included (offset reads further down a long page's text); click (ref, or x and y from a screenshot; double, button right) and type (ref, text, submit; replace false adds to what is there) act on an element by its number from the last read; select (ref, option) picks a choice in a dropdown; hover (ref or x, y) for menus that open on hover; drag (ref or x, y to to_ref or to_x, to_y) for drag and drop and sliders; upload (ref, files: full paths) gives files to an upload field or the button that opens one; press (key: Enter, Tab, Escape, ArrowDown, or a combination like Shift+Tab, Meta+A); scroll (direction up/down/left/right); find (text) looks for text in the page and scrolls to it; wait (text, gone, seconds) waits for text to show up or go, or a few seconds; back; forward; screenshot; downloads lists what the browser downloaded (into ~/Downloads/Synapse; results also say when an action downloads a file); login (user, optional) signs in with the user's saved login for the site, from their vault: Synapse fills it in after the user approves, and you never see the password (logins lists which users are saved for the site); new_tab (url); tabs; select_tab (tab); close_tab (tab); status.
+The page's pop-up boxes (alert, confirm, prompt, "leave this page?") are answered OK for you and reported in "dialogs"; pass dialog "dismiss" to cancel instead, and answer for a prompt's text.
 The first time you open a site, the user is asked to allow it: the call waits for their answer. If the user takes over the browser, actions fail until they hand it back. Only works while the Synapse app is open.`,
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['open', 'read', 'click', 'type', 'press', 'scroll', 'back', 'forward', 'screenshot', 'login', 'logins', 'new_tab', 'tabs', 'select_tab', 'close_tab', 'status'] },
-      url: { type: 'string' }, user: { type: 'string', description: 'For login: which saved user, when the vault has several for the site' }, ref: { type: 'number', description: 'Element number from the last read' }, text: { type: 'string' },
-      submit: { type: 'boolean', description: 'Press Enter after typing' }, key: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down'] }, tab: { type: 'string' },
+      action: { type: 'string', enum: ['open', 'read', 'click', 'type', 'select', 'hover', 'drag', 'upload', 'find', 'wait', 'downloads', 'press', 'scroll', 'back', 'forward', 'screenshot', 'login', 'logins', 'new_tab', 'tabs', 'select_tab', 'close_tab', 'status'] },
+      url: { type: 'string' }, user: { type: 'string', description: 'For login: which saved user, when the vault has several for the site' }, ref: { type: 'number', description: 'Element number from the last read' }, text: { type: 'string' }, option: { type: 'string', description: 'For select: the text of the choice' },
+      x: { type: 'number' }, y: { type: 'number' }, to_ref: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' },
+      double: { type: 'boolean' }, button: { type: 'string', enum: ['left', 'right'] }, replace: { type: 'boolean' },
+      files: { type: 'array', items: { type: 'string' }, description: 'For upload: full paths' },
+      gone: { type: 'boolean', description: 'For wait: until the text is gone' }, seconds: { type: 'number', description: 'For wait: at most this long (30 max)' },
+      offset: { type: 'number', description: 'For read: start the text this many characters in' },
+      dialog: { type: 'string', enum: ['accept', 'dismiss'], description: 'How to answer a pop-up box this action brings up (default accept)' }, answer: { type: 'string', description: 'Text for a prompt box' },
+      submit: { type: 'boolean', description: 'Press Enter after typing' }, key: { type: 'string' }, direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] }, tab: { type: 'string' },
     }, required: ['action'] },
     run: (me, a) => browser(me, a) },
   { name: 'synapse_image', description: 'Generate an image from a text prompt (OpenAI gpt-image or Google Gemini, with the user\'s API key in Synapse). Returns the saved file and a "show" line: put it in your reply and the Synapse chat shows the image. If it returns status "working", call again with the job id.',
@@ -201,8 +208,14 @@ async function browser(me, { action, ...args }) {
   const body = await res.json().catch(() => ({}));
   if (body.error) throw new Error(body.error);
   const v = body.value || {};
-  if (v.image) return { __content: [{ type: 'image', data: v.image, mimeType: v.mime || 'image/jpeg' }, { type: 'text', text: `Screenshot of ${v.url}` }] };
-  if (v.elements !== undefined || v.text !== undefined) return { __text: `# ${v.title || '(no title)'}\n${v.url}  (tab ${v.tab})\n\n## Elements\n${v.elements || '(none)'}\n\n## Text\n${v.text || '(empty)'}` };
+  if (v.image) return { __content: [{ type: 'image', data: v.image, mimeType: v.mime || 'image/jpeg' }, { type: 'text', text: `Screenshot of ${v.url} (${v.width}x${v.height}). ${v.note || ''}`.trim() }] };
+  if (v.elements !== undefined || v.text !== undefined) {
+    // what happened besides the page: a note, the pop-up boxes it answered, files it downloaded or uploaded, a wait
+    const also = [v.note && `Note: ${v.note}`, v.waited && `Wait: ${v.waited}`, v.uploaded && `Uploaded: ${v.uploaded.join(', ')}`,
+      v.dialogs?.length && `Pop-up boxes:\n${v.dialogs.map((d) => `- ${d}`).join('\n')}`,
+      v.downloads?.length && `Downloads:\n${v.downloads.map((d) => `- ${d.file} (${d.state}, ${d.bytes} bytes)`).join('\n')}`].filter(Boolean);
+    return { __text: `# ${v.title || '(no title)'}\n${v.url}  (tab ${v.tab})\n${also.length ? `\n${also.join('\n')}\n` : ''}\n## Elements\n${v.elements || '(none)'}\n\n## Text\n${v.text || '(empty)'}` };
+  }
   return v;
 }
 
