@@ -474,6 +474,33 @@ function openWithApps(file, st) {
   }).filter(Boolean);
 }
 
+// the files of a project, relative to it: git's list when it is a repo (tracked and new, ignored ones left out),
+// otherwise a walk that skips dependency and build folders. Kept a few seconds, so typing in Find stays quick.
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.cache', 'target', 'Pods', '.turbo']);
+const projectCache = new Map();
+async function projectFiles(root) {
+  const hit = projectCache.get(root);
+  if (hit && Date.now() - hit.at < 5000) return hit.files;
+  let files = await new Promise((resolve) => execFile('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 10_000 }, (err, out) => resolve(err ? null : out.split('\n').filter(Boolean))));
+  if (!files) {
+    files = [];
+    const walk = (dir, rel, depth) => {
+      if (files.length >= 50_000 || depth > 12) return;
+      let list = []; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const d of list) {
+        if (d.name === '.DS_Store') continue;
+        const r = rel ? `${rel}/${d.name}` : d.name;
+        if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name)) walk(path.join(dir, d.name), r, depth + 1); }
+        else files.push(r);
+      }
+    };
+    walk(root, '', 0);
+  }
+  projectCache.set(root, { at: Date.now(), files });
+  if (projectCache.size > 20) projectCache.delete(projectCache.keys().next().value);
+  return files;
+}
+
 async function files(req, res, p, q) {
   if (p === '/api/link') {
     if (!/^https?:\/\//.test(q.url || '')) return json(res, 400, { error: 'http(s) only' });
@@ -491,6 +518,19 @@ async function files(req, res, p, q) {
   if (p === '/api/files/exists') {
     const paths = (Array.isArray(q.paths) ? q.paths : []).slice(0, 400);
     return json(res, 200, Object.fromEntries(paths.map((x) => [x, !!stat(resolveFile(cwd, x))])));
+  }
+  // Files > Find: every file in the project whose path has all the words, file names that match first
+  if (p === '/api/files/find') {
+    const root = resolveFile(null, cwd || '');
+    if (!root || !stat(root)?.isDirectory()) return json(res, 404, { error: 'not found' });
+    const words = String(q.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return json(res, 200, { root, hits: [] });
+    const all = await projectFiles(root);
+    const base = (r) => r.slice(r.lastIndexOf('/') + 1).toLowerCase();
+    const hits = all.filter((r) => { const l = r.toLowerCase(); return words.every((w) => l.includes(w)); })
+      .sort((a, b) => (words.every((w) => base(b).includes(w)) - words.every((w) => base(a).includes(w))) || a.length - b.length || a.localeCompare(b))
+      .slice(0, 200);
+    return json(res, 200, { root, hits });
   }
   const file = resolveFile(cwd, q.path), st = file && stat(file);
   if (!st) return json(res, 404, { error: 'not found', path: file });

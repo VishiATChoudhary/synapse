@@ -1619,3 +1619,37 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .boot-term:hover { color: var(--color-ink); background: var(--color-hover); }
 .boot-term .icon { width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .boot, .boot-ring, .boot-mark::after, .boot-tile, .boot-title, .boot-dots i { animation: none !important; } }
+
+/* ---------------------------------------------------------------- Files: the agent's folder as a tree (the panel's Files tab)
+   Rows wash on hover like the dialogs' lists; a folder's chevron turns as it opens and its children ease in. */
+.inspector.files-mode { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.inspector.files-mode .inspector-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ftree { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ftree-head { display: flex; align-items: center; gap: 2px; margin: 0 0 8px; }
+.ftree-root { all: unset; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; font-weight: 600; cursor: pointer; transition: background .12s; }
+.ftree-root:hover { background: var(--bx-wash); }
+.ftree-root .icon { width: 15px; height: 15px; color: var(--color-muted); flex: none; }
+.ftree-root span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftree-head .icon-button { width: 30px; height: 30px; border-radius: 999px; color: var(--color-muted); }
+.ftree-head .icon-button .icon { width: 14px; height: 14px; }
+.ftree-find { position: relative; display: block; margin: 0 0 8px; }
+.ftree-find > .icon { position: absolute; left: 13px; top: 50%; translate: 0 -50%; width: 14px; height: 14px; color: var(--color-muted); pointer-events: none; }
+.ftree-find .field { width: 100%; min-height: 38px; padding-left: 36px; font-size: var(--text-base); }
+.ftree-list { flex: 1; min-height: 0; overflow: auto; margin: 0 -6px; padding: 0 6px 16px; }
+.ftree-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 0 8px 0 calc(4px + var(--d, 0) * 14px); border-radius: 8px; font-size: var(--text-base); color: var(--color-secondary); cursor: pointer; transition: background .12s, color .12s; }
+.ftree-row.new { animation: ftree-in .22s var(--bx-out, ease-out) both; }
+.ftree-row:hover { background: var(--bx-wash); color: var(--color-ink); }
+.ftree-row:focus-visible { outline: 2px solid var(--bx-focus); outline-offset: -2px; }
+.ftree-row.sel { background: var(--bx-wash-2); color: var(--color-ink); }
+.ftree-row.dir { color: var(--color-ink); }
+.ftree-chev { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--color-muted); }
+.ftree-chev .icon { width: 11px; height: 11px; stroke-width: 2.2; transition: rotate .2s var(--bx-pop, ease); }
+.ftree-row.open .ftree-chev .icon { rotate: 90deg; }
+.ftree-icon { flex: none; display: grid; place-items: center; }
+.ftree-icon .icon { width: 14px; height: 14px; color: var(--color-muted); }
+.ftree-row.dir .ftree-icon .icon { color: var(--color-accent); opacity: .85; }
+.ftree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftree-sub { margin-left: auto; padding-left: 10px; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: var(--text-xs); color: var(--color-muted); }
+.ftree-wait { margin: 0; padding: 5px 8px 5px calc(24px + var(--d, 0) * 14px); font-size: var(--text-sm); color: var(--color-muted); }
+@keyframes ftree-in { from { opacity: 0; translate: 0 -3px; } }
+@media (prefers-reduced-motion: reduce) { .ftree-row { animation: none; } .ftree-chev .icon { transition: none; } }

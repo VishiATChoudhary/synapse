@@ -645,7 +645,7 @@ function initialize() {
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
   let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
   // the panel's tabs: Details (the session) or Browser (the agent browser, agent-browser.mjs in the app)
-  const PANEL_TABS = ['details', 'browser'];
+  const PANEL_TABS = ['details', 'files', 'browser'];
   let inspectorTab = PANEL_TABS.includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
   let browserSettle = 0; // while the panel eases to its new width, the page waits to be placed
   let panelFull = false, panelDragging = false;
@@ -1936,14 +1936,14 @@ function initialize() {
   }
   async function renderFile() {
     const pane = $('inspector'), file = inspectorFile, request = ++fileRequest;
-    pane.classList.add('file-mode');
+    pane.classList.add('file-mode'); pane.classList.remove('files-mode');
     const lineMatch = String(file.path).match(/(?::(\d+)(?:-(\d+))?(?::\d+)?|#L(\d+)(?:-L?(\d+))?)$/);
     const from = lineMatch ? +(lineMatch[1] || lineMatch[3]) : 0, to = lineMatch ? +(lineMatch[2] || lineMatch[4] || from) : 0;
     let f;
     try { f = await api(`/api/file?${new URLSearchParams({ path: file.path, cwd: file.cwd || '' })}`); }
     catch (error) { f = { error: error.message }; }
     if (request !== fileRequest || inspectorFile !== file) return;
-    const head = (title, sub, tools = '') => `<div class="inspector-heading file-heading">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<div class="file-title"><h2>${escapeHtml(title)}</h2>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</div><button class="text-button" data-file-act="details">Details</button><button class="icon-button" data-action="close-inspector" aria-label="Close file" title="Close">${icon('x')}</button></div>${tools}`;
+    const head = (title, sub, tools = '') => `<div class="inspector-heading file-heading">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<div class="file-title"><h2>${escapeHtml(title)}</h2>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</div><button class="text-button" data-file-act="details">${inspectorTab === 'files' ? 'Files' : 'Details'}</button><button class="icon-button" data-action="close-inspector" aria-label="Close file" title="Close">${icon('x')}</button></div>${tools}`;
     if (f.error) { fileShown = ''; pane.innerHTML = head(file.path.split('/').pop(), file.path) + `<p class="inspector-note">Synapse can't open this file: ${escapeHtml(f.error)}</p>`; return; }
     // the same file, unchanged on disk, is already showing: leave it (a PDF or video would reload from the start)
     // a text file is the editable pane (/file): it follows changes on disk by itself, so a save is no reason to redraw
@@ -2183,7 +2183,7 @@ function initialize() {
     }
     const full = $('panel-full'); if (full && full.dataset.on !== String(panelFull)) { full.dataset.on = String(panelFull); full.innerHTML = icon(panelFull ? 'minimize' : 'maximize'); full.title = full.ariaLabel = panelFull ? 'Back to the side' : 'Full size'; }
     const b = browserOf(agent), live = b?.driving && !b.paused, asking = asksOf(agent).length;
-    const marks = { details: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
+    const marks = { details: '', files: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
     for (const btn of pane.querySelectorAll('[data-inspector-tab]')) {
       const t = btn.dataset.inspectorTab, mark = btn.querySelector('.tab-mark');
       btn.setAttribute('aria-selected', String(t === inspectorTab));
@@ -2277,7 +2277,7 @@ function initialize() {
   const browserAct = (action, args = {}) => desktopCall('browser-user', { agent: browserKey(byId.get(selectedId)), action, args }).catch((e) => toast(e.message));
   document.addEventListener('click', (event) => {
     const t = event.target.closest('[data-inspector-tab]');
-    if (t) { if (t.dataset.inspectorTab === inspectorTab) return; inspectorTab = PANEL_TABS.includes(t.dataset.inspectorTab) ? t.dataset.inspectorTab : 'details'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; browserSignature = ''; browserSettle = Date.now() + 360; syncInspector(); setTimeout(placeBrowser, 380); return; }
+    if (t) { if (t.dataset.inspectorTab === inspectorTab) return; inspectorTab = PANEL_TABS.includes(t.dataset.inspectorTab) ? t.dataset.inspectorTab : 'details'; setStorage('synapse-inspector-tab', inspectorTab); if (inspectorTab === 'files' && byId.get(selectedId)) { const ag = byId.get(selectedId); refreshTree(ag, treeOf(ag)); } inspectorSignature = ''; browserSignature = ''; browserSettle = Date.now() + 360; syncInspector(); setTimeout(placeBrowser, 380); return; }
     const a = event.target.closest('[data-browser-answer]');
     if (a) { desktopCall('browser-answer', { id: a.dataset.ask, choice: a.dataset.browserAnswer }).catch((e) => toast(e.message)); return; }
     const v = event.target.closest('#browser-vault');
@@ -2312,6 +2312,95 @@ function initialize() {
   });
 
 
+  // ---------------------------------------------------------------- Files: the agent's folder as a tree, in the panel
+  // Folders open in place (read when first opened); a file opens in the panel's viewer, and its Files button comes
+  // back here with the tree as it was. Find looks through every file in the project by name.
+  const fileTrees = new Map(); // agent id -> { root, open, entries, q, hits, sel, scroll }
+  let filesSignature = '', findTimer = null;
+  const treeOf = (agent) => {
+    const root = String(agent.cwd || '').replace(/\/+$/, '');
+    let t = fileTrees.get(agent.id);
+    if (!t || t.root !== root) { t = { root, open: new Set([root]), entries: new Map(), q: '', hits: null, sel: '', scroll: 0 }; fileTrees.set(agent.id, t); }
+    return t;
+  };
+  async function loadDir(t, dir) {
+    try { const f = await api(`/api/file?${new URLSearchParams({ path: dir, cwd: t.root })}`); t.entries.set(dir, f.type === 'dir' ? f.entries : []); }
+    catch (error) { t.entries.set(dir, { error: error.message }); }
+  }
+  // read every open folder again (the agent may have added or removed files), then redraw if this tree still shows
+  async function refreshTree(agent, t) {
+    await Promise.all([...t.open].map((d) => loadDir(t, d)));
+    filesSignature = '';
+    if (byId.get(selectedId) === agent && inspectorTab === 'files' && !inspectorFile) renderInspector();
+  }
+  function renderFiles(agent) {
+    const panelBody = inspectorBody(agent), t = treeOf(agent);
+    if (!t.root) { panelBody.innerHTML = '<p class="inspector-note">This agent has no folder.</p>'; filesSignature = ''; return; }
+    const missing = [...t.open].filter((d) => !t.entries.has(d));
+    if (missing.length) Promise.all(missing.map((d) => loadDir(t, d))).then(() => { filesSignature = ''; if (byId.get(selectedId) === agent && inspectorTab === 'files' && !inspectorFile) renderInspector(); });
+    const signature = JSON.stringify([agent.id, t.root, [...t.open], [...t.entries].map(([d, e]) => [d, Array.isArray(e) ? e.length : e]), t.q, t.hits, t.sel]);
+    const list = panelBody.querySelector('.ftree-list');
+    if (signature === filesSignature && list) return;
+    filesSignature = signature;
+    if (list) t.scroll = list.scrollTop;
+    const input = panelBody.querySelector('.ftree-find input'), typing = input && document.activeElement === input;
+    const row = (p, name, depth, dir, sub = '') => `<button type="button" class="ftree-row${dir ? ' dir' : ''}${t.drawn?.has(p) ? '' : ' new'}${dir && t.open.has(p) ? ' open' : ''}${p === t.sel ? ' sel' : ''}" style="--d:${depth}" data-ftree="${escapeHtml(p)}" data-ftree-dir="${dir ? 1 : 0}" title="${escapeHtml(p)}"><span class="ftree-chev">${dir ? icon('chevron-right') : ''}</span><span class="ftree-icon">${icon(dir ? 'folder' : 'file')}</span><span class="ftree-name">${escapeHtml(name)}</span>${sub ? `<span class="ftree-sub">${escapeHtml(sub)}</span>` : ''}</button>`;
+    const rows = [];
+    if (t.q.trim()) {
+      if (!t.hits) rows.push('<p class="inspector-note">Looking…</p>');
+      else if (!t.hits.length) rows.push(`<p class="inspector-note">No file matches “${escapeHtml(t.q.trim())}”.</p>`);
+      else for (const rel of t.hits) { const cut = rel.lastIndexOf('/'); rows.push(row(`${t.root}/${rel}`, rel.slice(cut + 1), 0, false, cut > 0 ? rel.slice(0, cut) : '')); }
+    } else {
+      const walk = (dir, depth) => {
+        const es = t.entries.get(dir);
+        if (!es) { rows.push(`<p class="ftree-wait" style="--d:${depth}">Loading…</p>`); return; }
+        if (es.error) { rows.push(`<p class="ftree-wait" style="--d:${depth}">${escapeHtml(es.error)}</p>`); return; }
+        if (!es.length && depth) { rows.push(`<p class="ftree-wait" style="--d:${depth}">Empty</p>`); return; }
+        for (const e of es) {
+          if (e.name === '.git') continue;
+          const p = `${dir}/${e.name}`;
+          rows.push(row(p, e.name, depth, e.dir));
+          if (e.dir && t.open.has(p)) walk(p, depth + 1);
+        }
+      };
+      walk(t.root, 0);
+    }
+    panelBody.innerHTML = `<div class="ftree">
+      <div class="ftree-head"><button type="button" class="ftree-root" data-reveal-dir="${escapeHtml(t.root)}" title="Show in Finder">${icon('folder')}<span>${escapeHtml(t.root.split('/').pop() || t.root)}</span></button><button class="icon-button" data-ftree-act="collapse" aria-label="Collapse all" title="Collapse all">${icon('minimize')}</button><button class="icon-button" data-ftree-act="refresh" aria-label="Refresh" title="Refresh">${icon('refresh')}</button></div>
+      <label class="ftree-find">${icon('search')}<input class="field" type="search" spellcheck="false" autocomplete="off" placeholder="Find a file" aria-label="Find a file" value="${escapeHtml(t.q)}"></label>
+      <div class="ftree-list" role="tree">${rows.join('')}</div></div>`;
+    t.drawn = new Set([...panelBody.querySelectorAll('[data-ftree]')].map((n) => n.dataset.ftree)); // only rows that just appeared ease in next time
+    const newList = panelBody.querySelector('.ftree-list'); newList.scrollTop = t.scroll;
+    if (typing) { const i = panelBody.querySelector('.ftree-find input'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+  document.addEventListener('input', (event) => {
+    if (!event.target.matches('.ftree-find input')) return;
+    const agent = byId.get(selectedId); if (!agent) return;
+    const t = treeOf(agent), q = event.target.value;
+    t.q = q; t.hits = null; clearTimeout(findTimer);
+    if (!q.trim()) { filesSignature = ''; renderInspector(); return; }
+    findTimer = setTimeout(async () => {
+      let hits = [];
+      try { hits = (await api(`/api/files/find?${new URLSearchParams({ cwd: t.root, q })}`)).hits; } catch (error) { toast(error.message); }
+      if (t.q === q) { t.hits = hits; filesSignature = ''; if (byId.get(selectedId) === agent && inspectorTab === 'files' && !inspectorFile) renderInspector(); }
+    }, 140);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!event.target.matches('.ftree-find input')) return;
+    if (event.key === 'Escape' && event.target.value) { event.stopPropagation(); event.target.value = ''; event.target.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (event.key === 'Enter') { const first = $('inspector').querySelector('.ftree-list .ftree-row'); if (first) { event.preventDefault(); first.click(); } }
+  });
+  document.addEventListener('click', (event) => {
+    const agent = byId.get(selectedId); if (!agent) return;
+    const act = event.target.closest('[data-ftree-act]')?.dataset.ftreeAct;
+    if (act) { const t = treeOf(agent); if (act === 'collapse') { t.open = new Set([t.root]); filesSignature = ''; renderInspector(); } else refreshTree(agent, t); return; }
+    const r = event.target.closest('[data-ftree]'); if (!r) return;
+    const t = treeOf(agent), p = r.dataset.ftree;
+    if (r.dataset.ftreeDir === '1') { t.open.has(p) ? t.open.delete(p) : t.open.add(p); filesSignature = ''; renderInspector(); return; }
+    t.sel = p; t.scroll = $('inspector').querySelector('.ftree-list')?.scrollTop || 0;
+    openFile(p, t.root);
+  });
+
   function renderInspector() {
     const agent = byId.get(selectedId); if (!agent) return;
     if (inspectorFile?.agent === selectedId) {
@@ -2321,8 +2410,11 @@ function initialize() {
     }
     inspectorFile = null; fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
+    $('inspector').classList.toggle('files-mode', inspectorTab === 'files');
     if (inspectorTab === 'browser') { renderBrowser(agent); return; }
     browserSignature = '';
+    if (inspectorTab === 'files') { renderFiles(agent); return; }
+    filesSignature = '';
     const peers = relations(agent.id), chat = recentCache.get(agent.id)?.data.chat || [];
     loadChanges(agent);
     const signature = JSON.stringify([agent.id, agent.name, agent.status, agent.lastActivity, roomsSigFor(agent), peers, chat.slice(-3), Math.floor(Date.now() / 60000), changeCache.get(agent.id)?.data, friends?.links?.length, friends?.outgoing?.length, friends?.incoming?.length]);
