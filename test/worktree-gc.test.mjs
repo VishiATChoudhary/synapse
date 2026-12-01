@@ -30,8 +30,9 @@ function setup({ remote = true } = {}) {
 }
 
 test('cleanPolicy keeps known actions and bounds the times', () => {
-  assert.deepEqual(cleanPolicy({}), { after: 0, action: 'push', every: 6 * HOUR });
-  assert.deepEqual(cleanPolicy({ after: 7 * DAY, action: 'remove', every: 0 }), { after: 7 * DAY, action: 'remove', every: 0 });
+  assert.deepEqual(cleanPolicy({}), { after: 0, action: 'push', every: 6 * HOUR, finished: false });
+  assert.deepEqual(cleanPolicy({ after: 7 * DAY, action: 'remove', every: 0, finished: true }), { after: 7 * DAY, action: 'remove', every: 0, finished: true });
+  assert.equal(cleanPolicy({ finished: 'yes' }).finished, false, 'only true turns it on');
   assert.equal(cleanPolicy({ action: 'nuke' }).action, 'push');
   assert.equal(cleanPolicy({ after: 5 }).after, HOUR);
   assert.equal(cleanPolicy({ every: -1 }).every, 6 * HOUR);

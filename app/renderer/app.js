@@ -1919,7 +1919,7 @@ function openWorktreeBoard(project) {
       if (board.tidy.length) {
         const b = el('div', 'wt-banner info'), p = el('p'), go = el('button', 'btn', `Clean up ${board.tidy.length}`);
         const free = items.filter((w) => board.tidy.includes(w.path)).reduce((n, w) => n + (w.size || 0), 0);
-        p.append(el('b', '', `${board.tidy.length} worktree${board.tidy.length === 1 ? ' is' : 's are'} merged and idle`), document.createTextNode(` (no agent, nothing unsaved). Removing frees ${fmtSize(free)}.`));
+        p.append(el('b', '', `${board.tidy.length} worktree${board.tidy.length === 1 ? ' is' : 's are'} done`), document.createTextNode(` (merged or never used, idle, nothing unsaved). Removing frees ${fmtSize(free)}; branches are kept.`));
         go.onclick = async () => {
           if (busy) return; busy = true; go.disabled = true;
           let n = 0;
@@ -1933,9 +1933,24 @@ function openWorktreeBoard(project) {
         p.append(el('b', '', 'Overlap: '), el('code', '', o.files.slice(0, 3).join(', ') + (o.files.length > 3 ? ` +${o.files.length - 3}` : '')), document.createTextNode(` ${o.files.length === 1 ? 'is' : 'are'} changed in `), el('b', '', o.a), document.createTextNode(' and '), el('b', '', o.b), document.createTextNode('. Merging both will conflict.'));
         b.append(p); banners.append(b);
       }
+      // auto clean up: the same policy as Settings > Cleanup, for every project
+      const gc = board.gc || {};
+      const auto = el('div', 'wt-auto');
+      const sw = (label, on, save) => { const l = el('label', 'wt-auto-sw'), c = el('input'); c.type = 'checkbox'; c.checked = on; c.onchange = () => save(c.checked); l.append(c, el('span', '', label)); return l; };
+      const saveGc = async (patch) => { try { const out = await synapse.settings.set({ worktreeGc: { ...gc, ...patch } }); board.gc = { ...out.worktreeGc, last: gc.last }; toast(out.worktreeGc.finished || out.worktreeGc.after ? 'Auto clean up is on' : 'Auto clean up is off'); draw(); } catch (e) { toast(e.message, true); } };
+      const unused = el('select', 'wt-auto-sel');
+      for (const [v, t] of [[0, 'never'], [3 * 864e5, '3 days'], [7 * 864e5, '1 week'], [14 * 864e5, '2 weeks'], [30 * 864e5, '30 days']]) { const o = el('option', '', t); o.value = String(v); unused.append(o); }
+      unused.value = [0, 3, 7, 14, 30].map((d) => String(d * 864e5)).includes(String(gc.after)) ? String(gc.after) : '0';
+      unused.onchange = () => saveGc({ after: Number(unused.value) });
+      const unusedL = el('label', 'wt-auto-sw'); unusedL.append(el('span', '', 'Also when unused for'), unused);
+      const runNow = el('button', 'wt-btn', 'Run now'); runNow.disabled = !gc.finished && !gc.after;
+      runNow.onclick = async () => { runNow.disabled = true; runNow.textContent = 'Cleaning…'; try { const last = await synapse.gc.run(); const ok = last.results.filter((r) => !r.error); toast(ok.length ? `Cleaned up ${ok.length}: ${ok.map((r) => r.label).join(', ')}` : 'Nothing was due'); await refresh(); } catch (e) { toast(e.message, true); } load(); };
+      const lastRun = el('span', 'wt-auto-last', gc.last ? `last run ${ago(gc.last.at)} ago` : '');
+      auto.append(el('b', '', 'Auto clean up'), sw('Done worktrees (merged or never used, a day idle)', !!gc.finished, (on) => saveGc({ finished: on })), unusedL, lastRun, runNow);
+      banners.append(auto);
       const rows = items.map((w) => {
         const r = el('div', 'wt-row' + (w.home ? ' home' : ''));
-        const name = el('div', 'wt-name'); name.append(el('b', '', w.home ? (w.branch || 'main checkout') : (w.branch || w.label)), el('small', '', w.path.replace(/^\/Users\/[^/]+/, '~')));
+        const name = el('div', 'wt-name'); name.append(el('b', '', w.home ? (w.branch || 'main checkout') : (w.branch || w.label)), el('small', '', `\u200e${w.path.replace(/^\/Users\/[^/]+/, '~')}\u200e`));
         const who = el('div', 'wt-who');
         const working = w.agents.find((a) => a.working), any = w.agents[0];
         if (any) { who.append(el('span', `wt-av ${any.kind || ''}`, (any.kind || '?')[0].toUpperCase()), el('span', '', any.name || any.kind)); if (working) who.append(el('span', 'wt-live', '')); }
@@ -1946,6 +1961,7 @@ function openWorktreeBoard(project) {
           st.append(w.changed ? wtChip(`${w.changed} changed`, 'warn') : wtChip('clean', 'ok'));
           if (w.unpushed && !w.home && !w.merged) st.append(wtChip(`${w.unpushed} not pushed`, 'bad'));
           if (w.merged) st.append(w.kept ? wtChip('merged · kept working', 'plain') : w.changed ? wtChip('merged · changed since', 'plain') : wtChip('merged', 'merged'));
+          if (w.fresh && !w.changed && !w.home) st.append(wtChip('never used', 'plain'));
           if (w.home) st.append(wtChip('main checkout', 'plain'));
           const pr = prStatuses.get(w.path); if (pr?.number) st.append(wtChip(`PR #${pr.number}${pr.state ? ` ${String(pr.state).toLowerCase()}` : ''}`, 'info'));
         }
@@ -1959,7 +1975,7 @@ function openWorktreeBoard(project) {
             up.onclick = async () => { up.disabled = true; up.textContent = 'Catching up…'; try { const res = await synapse.worktree.catchUp(project.path, w.path); toast(res.ok ? `${w.branch} is up to date with ${board.base}` : res.error, !res.ok); } catch (e) { toast(e.message, true); } load(); };
             acts.append(up);
           }
-          if (w.merged) {
+          if (w.merged && (w.kept || !w.changed)) { // with changes since, it is not shown as merged anyway
             const kb = el('button', 'wt-btn', w.kept ? 'Show merged' : 'Keep working'); kb.title = w.kept ? 'Mark it merged again in the sidebar' : 'Hide the merged mark here and in the sidebar while you keep working in it';
             kb.onclick = async () => { kb.disabled = true; try { await synapse.worktree.keep(w.path, !w.kept); workspacePost?.({ type: 'synapse:merged-changed' }); } catch (e) { toast(e.message, true); } load(); };
             acts.append(kb);
@@ -2859,8 +2875,8 @@ async function openSettings(start) {
     const drawGc = async () => {
       let p; try { p = await synapse.gc.preview(); } catch (e) { gcStatus.textContent = e.message; return; }
       const due = p.items.filter((i) => i.due && !i.reason);
-      gcNow.disabled = !p.policy.after || p.running;
-      gcStatus.textContent = `${!p.policy.after ? 'Off.' : due.length ? `${due.length} due now.` : 'Nothing is due.'} ${p.last ? `Last run ${agoText(p.last.at)}: ${gcSummary(p.last)}.` : 'Not run yet.'}`;
+      gcNow.disabled = (!p.policy.after && !p.policy.finished) || p.running;
+      gcStatus.textContent = `${!p.policy.after && !p.policy.finished ? 'Off.' : due.length ? `${due.length} due now.` : 'Nothing is due.'} ${p.last ? `Last run ${agoText(p.last.at)}: ${gcSummary(p.last)}.` : 'Not run yet.'}`;
       gcList.replaceChildren(...p.items.map((i) => {
         const r = el('div', 'gc-row' + (i.due && !i.reason ? ' due' : ''));
         const fate = i.reason ? `Kept: ${i.reason}`
@@ -2887,6 +2903,7 @@ async function openSettings(start) {
         row('Unused agents go to Archived after', 'Archived agents leave the sidebar list; they come back when they work again.', choose('Archive after', tidy.archive, [[DY, '1 day'], [3 * DY, '3 days'], [7 * DY, '1 week'], [14 * DY, '2 weeks'], never], (v) => saveTidy({ archive: Number(v) }), 3 * DY)),
         row('Unused agents end after', 'A session of ours closes; one in your own terminal has its process ended. Its chat stays on disk and can be resumed from Past chats.', choose('End after', tidy.close, [[3 * DY, '3 days'], [7 * DY, '1 week'], [14 * DY, '2 weeks'], [30 * DY, '30 days'], never], (v) => saveTidy({ close: Number(v) }), 7 * DY))),
       group('Worktrees',
+        row('Clean up done worktrees', 'Merged into their base or never used (no commits of their own), nothing uncommitted, a day idle: removed, the branch kept. Also on each project’s worktree board.', toggle(!!gcPolicy.finished, async (on) => { await saveGc({ finished: on }); })),
         row('Clean up worktrees unused for', 'Nothing typed, said or committed there for this long. The repo’s main checkout is never cleaned up.', choose('Clean up worktrees unused for', gcPolicy.after, [never, [DY, '1 day'], [3 * DY, '3 days'], [7 * DY, '1 week'], [14 * DY, '2 weeks'], [30 * DY, '30 days'], [90 * DY, '90 days']], (v) => saveGc({ after: Number(v) }), 0)),
         row('Cleaning up a worktree', 'Its sessions close and uncommitted work is committed to its branch first, either way. A push never forces, and never goes onto main: that goes to a synapse/parked/ branch instead.', choose('Cleaning up a worktree', gcPolicy.action, [['push', 'Push, then remove'], ['remove', 'Remove only']], (v) => saveGc({ action: v }), 'push')),
         row('Check', 'Without a remote the branch is only kept here. A push that fails leaves the worktree where it is.', choose('Check', gcPolicy.every, [[0, 'At launch'], [HR, 'Hourly'], [6 * HR, 'Every 6 h'], [DY, 'Daily']], (v) => saveGc({ every: Number(v) }), 6 * HR)),

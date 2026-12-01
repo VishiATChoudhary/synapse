@@ -272,7 +272,9 @@ export async function worktreeState(repo, w, base) {
   let size = sizes.get(dir);
   if (!size || Date.now() - size.at > 600000) { size = { at: Date.now(), bytes: await sizeOf(dir) }; sizes.set(dir, size); }
   const merged = !w.home && !!w.branch && await mergedInto(repo, w.branch, base, { ahead, contained: mergedTo === 'yes' });
-  return { ...w, changed: status.length, files: status.slice(0, 50).map((l) => l.slice(3)), ahead: ahead || 0, behind: behind || 0, unpushed: Number(unpushed) || 0, merged, size: size.bytes, lastCommit: Number(lastCommit) * 1000 || null };
+  // a branch that never moved: no commits of its own, nothing to keep
+  const fresh = !w.home && !!w.branch && !merged && (ahead || 0) === 0 && (await tryRun(repo, ['reflog', 'show', '--format=%H', `refs/heads/${w.branch}`])).split('\n').filter(Boolean).length <= 1;
+  return { ...w, fresh, changed: status.length, files: status.slice(0, 50).map((l) => l.slice(3)), ahead: ahead || 0, behind: behind || 0, unpushed: Number(unpushed) || 0, merged, size: size.bytes, lastCommit: Number(lastCommit) * 1000 || null };
 }
 // the files a worktree changes against base (committed since it branched, and not committed yet)
 async function changedFiles(dir, base) {

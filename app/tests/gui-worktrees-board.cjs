@@ -40,7 +40,7 @@ for (const b of ['claude/inv-1425-staging-latency', 'codex/agent-onboarding-stag
 git(repo, 'merge', '-q', '--squash', 'old'); git(repo, 'commit', '-qm', 'squash old'); git(repo, 'push', '-q', 'origin', 'HEAD:main');
 
 fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [repo, wt('one'), wt('two'), wt('old')], skipLogin: true, openWith: 'shell', profiles: { shell: { command: 'cat', label: 'Shell' } } }));
-Object.assign(process.env, { HOME: home, SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh' });
+Object.assign(process.env, { SYNAPSE_GC_FINISHED_IDLE: '0', HOME: home, SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh' });
 for (const k of Object.keys(process.env)) if (k.startsWith('SYNAPSE_SHOT') || k === 'SYNAPSE_DEBUG' || k === 'SYNAPSE_DEMO') delete process.env[k];
 process.chdir(repo);
 app.setPath('userData', path.join(fixture, 'electron'));
@@ -194,6 +194,19 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   assert.equal(await ui(`document.getElementById('new-input').value`), 'try the quick path', 'what you typed is still there');
   assert.ok(fs.existsSync(path.join(wt('quick'), '.env')) && !fs.existsSync(path.join(wt('quick'), 'node_modules')), 'files copied, no node_modules');
   console.log(`PASS fast default: ⌘N > New worktree ready in ${took} ms, back on ⌘N in it; ⌘N alone makes nothing`);
+  // auto clean up from the board: done worktrees (merged or never used) go; ones with work stay
+  await desktop('worktree', { key: repo, board: true });
+  await until(() => js(`!!document.querySelector('.wt-auto')`), 'auto clean up on the board');
+  assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('quick'))?.textContent || ''`), /never used/);
+  await shot('board-auto');
+  await js(`[...document.querySelectorAll('.wt-auto-sw input[type=checkbox]')][0].click()`);
+  await until(() => js(`synapse.settings.get().then((x) => x.worktreeGc.finished === true)`).catch(() => js(`synapse.gc.preview().then((x) => x.policy.finished === true)`)), 'auto clean up saved');
+  await until(() => js(`!document.querySelector('.wt-auto .wt-btn').disabled`), 'Run now enabled');
+  await js(`document.querySelector('.wt-auto .wt-btn').click()`);
+  await until(() => !fs.existsSync(wt('quick')), 'the never-used worktree was cleaned up', 60000);
+  assert.ok(fs.existsSync(wt('one')) && fs.existsSync(wt('two')), 'worktrees with work stay');
+  assert.ok(git(repo, 'branch', '--list', 'quick'), 'its branch is kept');
+  console.log('PASS auto clean up: done worktrees go, ones with work stay, branches kept');
   // the files of removed worktrees are deleted in the background: wait for that before the fixture goes
   await until(() => !fs.readdirSync(path.join(state, 'worktrees', 'shop')).some((n) => n.startsWith('.synapse-removed-')), 'background deletes done', 120000);
 })().catch((e) => { failed = true; console.error(e); }).finally(() => { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); app.exit(failed ? 1 : 0); });

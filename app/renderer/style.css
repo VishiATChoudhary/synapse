@@ -770,3 +770,11 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .wt-field { display: block; margin: 0 0 10px; } .wt-field > span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
 .wt-field input { width: 100%; } .wt-field input.mono { font-family: var(--mono); font-size: 12.5px; }
 .wt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.wt-auto { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 9px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); font-size: 12.5px; }
+.wt-auto b { font-weight: 600; }
+.wt-auto-sw { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); }
+.wt-auto-sw input { accent-color: var(--sig); margin: 0; }
+.wt-auto-sel { padding: 3px 6px; border-radius: 8px; font-size: 12px; }
+.wt-auto-last { color: var(--muted); }
+.wt-auto .wt-btn { margin-left: auto; }

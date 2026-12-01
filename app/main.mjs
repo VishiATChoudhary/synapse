@@ -13,7 +13,7 @@ import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultB
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
-import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
+import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY, FINISHED_IDLE } from './worktree-gc.mjs';
 import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
 import { createEdge, allowTalkRequest, dismissTalkRequest, setMode, removeEdge } from '../ops.mjs';
@@ -365,8 +365,8 @@ async function worktreeBoard(repo) {
   const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), kept: !!c.worktreeKeep?.[w.path] && c.worktreeKeep[w.path] === (w.branch ? (() => { try { return git(repo, ['rev-parse', `refs/heads/${w.branch}`]); } catch { return ''; } })() : ''), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
   const over = await wtOverlaps(items, base);
   // merged (its commits are in base, pushed or not), nothing uncommitted, no agent, no commit for a day: safe to go
-  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
-  return { repo, base, items, overlaps: over, tidy, settings };
+  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && (w.merged || w.fresh) && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
+  return { repo, base, items, overlaps: over, tidy, settings, gc: { ...cleanPolicy(c.worktreeGc), last: gcState().last || null } };
 }
 
 // ---------------------------------------------------------------- worktree cleanup
@@ -404,14 +404,26 @@ let gcRunning = null, gcTimer = null;
 function runGc() {
   return gcRunning ||= (async () => {
     const { policy, items } = gcPlan();
+    // finished ones (merged, or never used), clean and left alone for a day, go too, whatever the unused-for setting
+    if (policy.finished) {
+      for (const i of items) {
+        if (i.due || i.reason || !i.branch || Date.now() - i.lastUsed < FINISHED_IDLE) continue;
+        try {
+          if (git(i.dir, ['status', '--porcelain'])) continue;
+          const base = await baseRef(i.repo);
+          const st = await worktreeState(i.repo, { path: i.dir, branch: i.branch }, base);
+          if (st.merged || st.fresh) { i.due = true; i.finished = st.merged ? 'merged' : 'never used'; }
+        } catch {}
+      }
+    }
     const results = [];
     for (const w of items.filter((i) => i.due && !i.reason)) {
       try {
         // close its sessions first, so nothing writes while it is saved
         for (const t of ptys.values()) if (within(w.dir, t.cwd)) { try { t.p.kill(); } catch {} }
-        const r = await parkWorktree(w.dir, policy.action);
+        const r = await parkWorktree(w.dir, w.finished ? 'remove' : policy.action); // a finished one has nothing to push
         await removeWorktree(w.repo, w.dir, false, { checked: true }); // the plan already left busy ones alone
-        results.push({ dir: w.dir, label: w.label, branch: r.branch, pushed: r.pushed, saved: r.saved?.files || 0 });
+        results.push({ dir: w.dir, label: w.label, branch: r.branch, pushed: r.pushed, saved: r.saved?.files || 0, finished: w.finished || null });
       } catch (e) { results.push({ dir: w.dir, label: w.label, branch: w.branch, error: e.message }); }
     }
     const s = gcState(); s.last = { at: Date.now(), results }; writeJSON(GC_FILE, s);
@@ -428,7 +440,7 @@ function runGc() {
 function scheduleGc(launch = false) {
   clearTimeout(gcTimer); gcTimer = null;
   const policy = cleanPolicy(config().worktreeGc);
-  if (!policy.after) return;
+  if (!policy.after && !policy.finished) return;
   const last = gcState().last?.at || 0;
   let wait;
   if (launch) wait = Math.max(2 * 60_000, policy.every ? last + policy.every - Date.now() : 0); // never in the way of startup
