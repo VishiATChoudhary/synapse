@@ -1113,8 +1113,8 @@ body.sorting .session-row .row-actions { display: none; }
 .approval-card { padding: 10px 12px 6px; border: 1px solid var(--color-border-strong); border-bottom: 0; border-radius: 18px 18px 0 0; background: var(--color-raised); max-height: 40vh; overflow-y: auto; font-size: var(--text-sm); }
 .approval-card:not([hidden]) ~ .composer { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--color-border); }
 .approval-card.answering .ask-options { opacity: .45; pointer-events: none; transition: opacity 120ms ease; }
-.ask-context { margin: 0 4px 2px; color: var(--color-muted); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-question { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 6px; color: var(--color-ink); font-size: var(--text-md); line-height: 1.45; }
+.ask-context { margin: 0 4px 2px; color: var(--color-muted); line-height: 1.45; overflow-wrap: anywhere; }
+.ask-question { margin: 0 4px 8px; color: var(--color-ink); font-size: var(--text-md); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
 .ask-steps { margin-inline-start: auto; color: var(--color-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .ask-command { display: block; margin: 0 4px 6px; padding: 5px 8px; border-radius: 7px; background: var(--color-panel); font: 12px/1.5 var(--font-mono); color: var(--color-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-options { display: grid; gap: 1px; }
@@ -1123,7 +1123,7 @@ body.sorting .session-row .row-actions { display: none; }
 .ask-option:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .ask-key { flex: none; width: 14px; text-align: center; color: var(--color-faint); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .ask-option.active .ask-key { color: var(--color-ink); }
-.ask-label { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-label { overflow-wrap: anywhere; }
 .ask-desc { flex: 1; min-width: 0; color: var(--color-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-box { flex: none; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--color-border-strong); color: transparent; }
 .ask-box .icon { width: 10px; height: 10px; stroke-width: 3; }
@@ -1685,3 +1685,16 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .pop-menu button.merged { color: var(--merged); }
 .pop-menu button.merged .pop-hint { color: color-mix(in oklab, var(--merged) 75%, var(--color-muted)); }
 .branch-tag.merged { color: var(--merged); background: color-mix(in oklab, var(--merged) 16%, transparent); }
+
+/* a question with several parts (tabs): each part's name, done ones ticked, the current one marked */
+.ask-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 8px; }
+.ask-tab { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: var(--text-xs); color: var(--color-muted); background: color-mix(in srgb, var(--color-ink) 5%, transparent); }
+.ask-tab .icon { width: 11px; height: 11px; }
+.ask-tab.done { color: var(--color-success); }
+.ask-tab.on { color: var(--color-ink); background: color-mix(in srgb, var(--color-ink) 11%, transparent); font-weight: 600; }
+/* an answer: its label, and under it (wrapped, whole) what it means */
+.ask-option { align-items: flex-start; }
+.ask-option .ask-key, .ask-option .ask-box { margin-top: 2px; }
+.ask-option:has(.ask-desc) { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 1px; padding-block: 6px; }
+.ask-option:has(.ask-desc) .ask-key, .ask-option:has(.ask-desc) .ask-box { grid-row: span 2; }
+.ask-option .ask-desc { grid-column: 2; overflow: visible; white-space: normal; text-overflow: clip; color: var(--color-muted); font-size: var(--text-sm); line-height: 1.4; overflow-wrap: anywhere; }

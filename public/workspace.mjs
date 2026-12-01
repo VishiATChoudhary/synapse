@@ -2114,7 +2114,7 @@ function initialize() {
     approvalReading = true;
     try { screen = await desktopCall('screen', { id: agent.id }); } catch { card.hidden = true; if (starting) approvalTimer = setTimeout(paintApproval, 700); return; } finally { approvalReading = false; }
     if (selectedId !== agent.id) return;
-    const p = parseApproval(screen.lines), sig = JSON.stringify(p);
+    const p = withAsk(parseApproval(screen.lines), agent.owned ? lastAsk(agent) : null), sig = JSON.stringify(p);
     // still starting and not asking anything: no card, look again shortly
     // (a screen caught mid-redraw looks empty: the card goes only after two empty looks in a row)
     if (starting && !['waiting', 'needs_input'].includes(agent.status) && !p.options?.length) { if (!card.hidden && approvalFor === agent.id && !approvalMiss++) { approvalTimer = setTimeout(paintApproval, 400); return; } approvalMiss = 0; const shown = !card.hidden; card.hidden = true; approvalFor = null; card.dataset.sig = ''; if (shown) $('message-input').placeholder = 'Ask anything. @ agents, / commands'; approvalTimer = setTimeout(paintApproval, 700); return; }
@@ -2126,7 +2126,7 @@ function initialize() {
     // as a list you can also pick from the keyboard (1-9, or ↑↓ and Enter while the box is empty; Esc cancels)
     const pointer = p.options.findIndex((o) => o.selected);
     const step = p.tabs.length > 1 ? Math.min(p.tabs.length, p.tabs.filter((t) => t.done).length + 1) : 0;
-    const steps = step ? `<span class="ask-steps" aria-label="Question ${step} of ${p.tabs.length}">${step}/${p.tabs.length}</span>` : '';
+    const steps = step ? `<div class="ask-tabs" aria-label="Question ${step} of ${p.tabs.length}">${p.tabs.map((t, i) => `<span class="ask-tab${t.done ? ' done' : ''}${i === step - 1 ? ' on' : ''}">${t.done ? icon('check') : ''}${escapeHtml(t.label)}</span>`).join('')}</div>` : '';
     const permission = !!p.detail || /^(Bash|Edit|Write|Read|Fetch|Web|MCP|Run)/i.test(p.title);
     const option = (o, i) => {
       const key = o.key.startsWith('nav:') ? `data-approval-nav="${Number(o.key.slice(4))}"` : `data-approval-key="${o.key}"`;
@@ -2141,11 +2141,17 @@ function initialize() {
     }
     const choices = p.options.filter((o) => !o.chat && !o.input), own = p.options.find((o) => o.input), chat = p.options.find((o) => o.chat);
     const lines = (p.text || (permission ? 'Allow this?' : '')).split('\n').filter(Boolean);
-    const askAt = lines.findLastIndex((l) => /\?$/.test(l)), ask = askAt >= 0 ? lines.slice(askAt).join(' ') : lines.join(' '), lead = askAt > 0 ? lines.slice(0, askAt) : [];
+    // a written question keeps its paragraphs; one read off the screen is rows the terminal wrapped: one paragraph
+    // permission prompts: what it is about, then the question; a question: all of it (rows the terminal wrapped are one
+    // paragraph), or as the agent wrote it, paragraphs kept
+    let askAt = lines.findLastIndex((l) => /\?$/.test(l));
+    // a question the terminal wrapped starts on an earlier row: one that ends mid-sentence (no . ! ? :) and is no bullet
+    if (!permission) while (askAt > 0 && !/[.!?:]$/.test(lines[askAt - 1]) && !/^[●•→◦*-]/.test(lines[askAt - 1].trim())) askAt--;
+    const ask = p.structured ? p.text.trim() : askAt >= 0 ? lines.slice(askAt).join(' ') : lines.join(' '), lead = !p.structured && askAt > 0 ? lines.slice(0, askAt) : [];
     card.classList.toggle('permission', permission);
     const context = [permission && p.title ? `${p.title}:` : '', ...lead].filter(Boolean).join(' ');
     card.innerHTML = (context ? `<p class="ask-context">${escapeHtml(context)}</p>` : '')
-      + (ask ? `<p class="ask-question">${escapeHtml(ask)}${steps}</p>` : '')
+      + steps + (ask ? `<p class="ask-question">${escapeHtml(ask)}</p>` : '')
       + (p.detail ? `<code class="ask-command" title="${escapeHtml(p.detail)}">${escapeHtml(p.detail)}</code>` : '')
       + (choices.length || own ? `<div class="ask-options" role="listbox" aria-label="Answers">${choices.map(option).join('')}${own ? `<form class="ask-option ask-own" data-approval-input="${own.key}"><span class="ask-key">${own.key}</span><input type="text" maxlength="2000" placeholder="Something else…" aria-label="Your own answer"></form>` : ''}</div>` : '')
       + `<div class="ask-foot">${!p.options.length ? `<button type="button" class="ask-link strong" data-approval-key="enter">Continue</button>` : ''}${p.multi ? `<button type="button" class="ask-link strong" data-approval-key="right">${p.submit ? 'Submit' : 'Next'}</button>` : ''}${chat ? `<button type="button" class="ask-link" data-approval-key="${chat.key}">Chat about it</button>` : ''}<button type="button" class="ask-link" data-action="show-terminal">Terminal</button><button type="button" class="ask-link" data-approval-key="escape">Cancel</button></div>`;
@@ -2153,6 +2159,24 @@ function initialize() {
     card.dataset.pointer = String(Math.max(0, pointer));
     card.hidden = false; approvalFor = agent.id;
     approvalTimer = setTimeout(paintApproval, 1500);
+  }
+  // the question as the agent wrote it (its AskUserQuestion / request_user_input / question tool call, in its chat):
+  // the screen cuts long lines, this has the whole question, every tab's name and each answer's description
+  const lastAsk = (agent) => {
+    const ms = recentCache.get(agent.id)?.data?.messages || [];
+    for (let i = ms.length - 1; i >= Math.max(0, ms.length - 8); i--) { if (ms[i].ask) return ms[i].ask; if (ms[i].role === 'user') return null; }
+    return null;
+  };
+  const sameLabel = (a, b) => { const n = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').replace(/[….\s]+$/, '').trim(); const x = n(a), y = n(b); return !!x && !!y && (x === y || x.startsWith(y.slice(0, 24)) || y.startsWith(x.slice(0, 24))); };
+  function withAsk(p, asked) {
+    if (!asked || !p.options.length) return p;
+    const at = p.tabs.length > 1 ? Math.max(0, p.tabs.findIndex((t) => !t.done)) : 0;
+    const q = asked.questions[at] || (asked.questions.length === 1 ? asked.questions[0] : null);
+    const picks = p.options.filter((o) => !o.chat && !o.input);
+    if (!q || !picks.every((o, i) => !q.options[i] || sameLabel(o.label, q.options[i].label))) return p; // not this question
+    picks.forEach((o, i) => { if (q.options[i]) { o.label = q.options[i].label; if (q.options[i].description) o.description = q.options[i].description; } });
+    const tabs = p.tabs.length > 1 && asked.questions.length === p.tabs.length ? p.tabs.map((t, i) => ({ ...t, label: asked.questions[i].header || t.label })) : p.tabs;
+    return { ...p, title: '', text: q.question || p.text, tabs, structured: true };
   }
   // keys go to the agent's terminal: a number picks (or, in a multi-select, ticks) that option; a menu without
   // numbers is walked with the arrow keys from where its pointer is; your own answer goes in as text, then Enter

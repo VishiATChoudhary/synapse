@@ -53,7 +53,7 @@ const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), 
 const typed = () => { try { return fs.readFileSync(path.join(ctl, 'typed-0'), 'utf8'); } catch { return ''; } };
 const screenOf = (name) => fs.readFileSync(path.join(root, 'test/fixtures/prompts', `${name}.txt`), 'utf8');
 const show = (name) => fs.writeFileSync(path.join(ctl, 'screen-0'), screenOf(name));
-const card = () => ui(`(() => { const c = document.getElementById('approval-card'); if (c.hidden) return null; return { context: c.querySelector('.ask-context')?.textContent || '', text: c.querySelector('.ask-question')?.firstChild?.textContent || '', command: c.querySelector('.ask-command')?.textContent || '', steps: c.querySelector('.ask-steps')?.textContent || '', options: [...c.querySelectorAll('.ask-option:not(.ask-own)')].map((o) => o.querySelector('.ask-label').textContent + (o.querySelector('.ask-desc') ? ' | ' + o.querySelector('.ask-desc').textContent : '')).concat(c.querySelector('.ask-own') ? ['INPUT'] : []), buttons: [...c.querySelectorAll('.ask-foot button')].map((b) => b.textContent.trim()) }; })()`);
+const card = () => ui(`(() => { const c = document.getElementById('approval-card'); if (c.hidden) return null; return { context: c.querySelector('.ask-context')?.textContent || '', text: c.querySelector('.ask-question')?.firstChild?.textContent || '', command: c.querySelector('.ask-command')?.textContent || '', steps: [...c.querySelectorAll('.ask-tab')].map((t) => (t.classList.contains('on') ? '*' : '') + t.textContent).join(','), options: [...c.querySelectorAll('.ask-option:not(.ask-own)')].map((o) => o.querySelector('.ask-label').textContent + (o.querySelector('.ask-desc') ? ' | ' + o.querySelector('.ask-desc').textContent : '')).concat(c.querySelector('.ask-own') ? ['INPUT'] : []), buttons: [...c.querySelectorAll('.ask-foot button')].map((b) => b.textContent.trim()) }; })()`);
 const clearTyped = () => { try { fs.unlinkSync(path.join(ctl, 'typed-0')); } catch {} };
 
 (async () => {
@@ -82,10 +82,36 @@ const clearTyped = () => { try { fs.unlinkSync(path.join(ctl, 'typed-0')); } cat
   assert.equal(await ui(`document.getElementById('message-input').value`), '', 'and is not typed into the box');
   // your own answer: the number of "Type something", the text, then Enter
   clearTyped(); show('claude-questions-tabs');
-  await until(async () => (await card())?.steps === '1/2', 'two questions show as steps');
+  await until(async () => (await card())?.steps === '*Color,Animal', 'two questions show as tabs, the first one on');
   await ui(`(() => { const f = document.querySelector('#approval-card [data-approval-input]'); f.querySelector('input').value = 'purple'; f.requestSubmit(); })()`);
   await until(() => typed() === '4purple\r', 'your own answer goes in as text');
   console.log('PASS question: title, question, options with descriptions and tabs; a pick sends its number, your own answer its text');
+
+  // a long question with three parts, as Claude wrote it (AskUserQuestion in its chat): the whole question, each part
+  // by name, every description whole, even where the terminal shows nothing of the question
+  const Q = 'Amazon Ergo-1.0 on Bedrock has no EU inference profile: only US Geo or Global (Global can route prompts anywhere, including the US). Our product deliberately stays on Bedrock\'s EU route. Which routing is OK for the spike?';
+  const sid = 'stand-in-' + pidOf(0), proj = path.join(claudeHome, 'projects', 'cap');
+  fs.mkdirSync(proj, { recursive: true });
+  const ask = { questions: [
+    { header: 'Routing', question: Q, multiSelect: false, options: [
+      { label: 'Global, synthetic data only (Recommended)', description: "global.amazon.ergo-1.0 called from eu-central-1, $1/$3 per M tokens. Spike uses benchmark/synthetic data only, no tenant data, so residency isn't touched." },
+      { label: 'US Geo, synthetic only', description: 'us.amazon.ergo-1.0 from us-west-2, 10% pricier ($1.10/$3.30). Predictable US-only routing.' },
+      { label: 'Self-host open weights in EU', description: 'Weights on Hugging Face; 1.1T MoE needs a multi-GPU node. Much bigger spike, real EU residency.' }] },
+    { header: 'Credentials', question: 'Which AWS credentials should the spike use?', options: [{ label: 'My SSO profile', description: '' }, { label: 'A new IAM user', description: '' }] },
+    { header: 'Scope', question: 'How big is the spike?', options: [{ label: 'One script', description: '' }, { label: 'A small service', description: '' }] }] };
+  fs.writeFileSync(path.join(proj, sid + '.jsonl'), [
+    { type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), cwd: fixture, sessionId: sid, message: { role: 'user', content: 'Set up a spike with this new model!' } },
+    { type: 'assistant', uuid: 'a1', timestamp: new Date().toISOString(), cwd: fixture, sessionId: sid, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'AskUserQuestion', input: ask }] } },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n');
+  show('claude-questions-long');
+  await until(async () => (await card())?.steps === '*Routing,Credentials,Scope', 'the three parts by name', 30000);
+  await until(async () => (await card())?.text === Q, 'the whole question, from the chat', 30000);
+  c = await card();
+  assert.equal(c.options[0], "Global, synthetic data only (Recommended) | global.amazon.ergo-1.0 called from eu-central-1, $1/$3 per M tokens. Spike uses benchmark/synthetic data only, no tenant data, so residency isn't touched.");
+  const fits = await ui(`(() => { const c = document.getElementById('approval-card'), d = c.querySelector('.ask-desc'), q = c.querySelector('.ask-question'); return { descWraps: d.scrollWidth <= d.clientWidth + 1 && getComputedStyle(d).whiteSpace !== 'nowrap', questionWhole: q.scrollWidth <= q.clientWidth + 1 }; })()`);
+  assert.deepEqual(fits, { descWraps: true, questionWhole: true }, 'nothing is cut off');
+  if (process.env.PROMPT_SHOT) { await sleep(500); fs.writeFileSync(process.env.PROMPT_SHOT.replace(/\.png$/, '-long.png'), (await win.webContents.capturePage()).toPNG()); }
+  console.log('PASS a long question with three parts: whole question, parts by name, whole descriptions');
 
   // multi-select: ticks show, a tick sends its number, Submit moves on (→)
   clearTyped(); show('claude-multiselect');

@@ -121,6 +121,18 @@ export function teammateMessage(t) {
   return notes.length ? notes : null;
 }
 
+// a question an agent asks you through its tool (Claude's AskUserQuestion, Codex's request_user_input, OpenCode's
+// question): the questions as written, so the GUI can show them whole (its terminal cuts long lines)
+const ASK_TOOLS = /^(AskUserQuestion|request_user_input(_async)?|question)$/i;
+export function askOf(name, input) {
+  if (!ASK_TOOLS.test(String(name || '')) || !Array.isArray(input?.questions)) return null;
+  const questions = input.questions.filter((q) => q && typeof q === 'object').slice(0, 10).map((q) => ({
+    header: String(q.header || q.id || '').slice(0, 60), question: String(q.question || q.text || '').slice(0, 2000), multi: !!(q.multiSelect || q.multiple),
+    options: (Array.isArray(q.options) ? q.options : []).slice(0, 12).map((o) => (typeof o === 'string' ? { label: o.slice(0, 200), description: '' } : { label: String(o?.label || '').slice(0, 200), description: String(o?.description || '').slice(0, 600) })),
+  })).filter((q) => q.question || q.options.length);
+  return questions.length ? { questions } : null;
+}
+
 export function claudeMessage(e) {
   if (e.isMeta || e.isSidechain || e.isCompactSummary) return null;
   const content = e.message?.content;
@@ -134,11 +146,12 @@ export function claudeMessage(e) {
   }
   if (e.type === 'assistant' && Array.isArray(content)) {
     const parts = [];
+    let ask = null;
     for (const b of content) {
       if (b.type === 'text' && b.text.trim()) parts.push(b.text.trim());
-      if (b.type === 'tool_use') parts.push(toolLine(b.name, b.input));
+      if (b.type === 'tool_use') { parts.push(toolLine(b.name, b.input)); ask ||= askOf(b.name, b.input); }
     }
-    return parts.length ? { role: 'assistant', text: parts.join('\n'), ts: e.timestamp, tool: !content.some((b) => b.type === 'text') } : null;
+    return parts.length ? { role: 'assistant', text: parts.join('\n'), ts: e.timestamp, tool: !content.some((b) => b.type === 'text'), ...(ask ? { ask } : {}) } : null;
   }
   return null;
 }
@@ -165,7 +178,8 @@ export function codexMessage(e) {
   if (p.type === 'function_call' || p.type === 'custom_tool_call') {
     let input = p.arguments || p.input || '';
     try { input = JSON.parse(input); } catch {}
-    return { role: 'assistant', text: toolLine(p.name, input), ts: e.timestamp, tool: true };
+    const ask = askOf(p.name, input);
+    return { role: 'assistant', text: toolLine(p.name, input), ts: e.timestamp, tool: true, ...(ask ? { ask } : {}) };
   }
   return null;
 }
@@ -367,10 +381,11 @@ function readOpenCode(transcript, from) {
       if (role === 'user') { if (text && !NOISE.test(text) && !relayed(text)) all.push({ role, text, ts: r.time_created }); continue; }
       if (role !== 'assistant') continue;
       const tools = ps.filter((p) => p.type === 'tool').map((p) => toolLine(v2 ? p.name : p.tool, p.state?.input));
+      const ask = ps.filter((p) => p.type === 'tool').map((p) => askOf(v2 ? p.name : p.tool, p.state?.input)).find(Boolean);
       // a model that fails (an endpoint down, a key expired) leaves no text, only the error: show it, or the chat just waits
       const err = d.error ? d.error.data?.message || d.error.message || d.error.name : !text && !tools.length ? d.retry?.error?.message : null;
       const problem = err ? `⚠ OpenCode: ${String(err).slice(0, 400)}${d.retry && !d.error ? ` (retrying, attempt ${d.retry.attempt})` : ''}` : '';
-      if (text || tools.length || problem) all.push({ role, text: [text, ...tools, problem].filter(Boolean).join('\n'), ts: r.time_created, tool: !text && !problem });
+      if (text || tools.length || problem) all.push({ role, text: [text, ...tools, problem].filter(Boolean).join('\n'), ts: r.time_created, tool: !text && !problem, ...(ask ? { ask } : {}) });
     }
   } catch {} finally { try { db.close(); } catch {} }
   return windowFrom(all, from);
