@@ -1,6 +1,6 @@
 {
   "name": "synapse-app",
-  "version": "0.6.70",
+  "version": "0.6.75",
   "private": true,
   "description": "Synapse desktop: projects, worktrees, agent terminals and fork stacks",
   "main": "main.mjs",
@@ -24,6 +24,7 @@
     "test:gui": "node tests/gui.cjs"
   },
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-webgl": "^0.19.0",

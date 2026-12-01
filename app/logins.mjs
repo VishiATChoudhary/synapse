@@ -33,6 +33,22 @@ export function createLogins({ file, safeStorage }) {
     write(logins);
     return shown(same || logins.at(-1));
   }
+  // many at once (an import from Chrome): one read, one write; the same site and user is replaced
+  function addMany(items) {
+    if (!canEncrypt()) throw new Error('This Mac cannot encrypt the password right now (is the Keychain locked?).');
+    const logins = read();
+    let added = 0;
+    for (const it of items) {
+      const host = siteHost(it.site), user = String(it.username || '').trim();
+      if (!host || !/^[a-z0-9.-]+$/.test(host) || !it.password || String(it.password).length > 4096 || user.length > 512) continue;
+      const pw = safeStorage.encryptString(String(it.password)).toString('base64');
+      const same = logins.find((l) => l.site === host && l.user === user);
+      if (same) { same.pw = pw; same.addedAt = Date.now(); }
+      else { logins.push({ base: `SYNAPSE_${crypto.randomBytes(6).toString('hex').toUpperCase()}`, site: host, user, pw, addedAt: Date.now() }); added++; }
+    }
+    write(logins);
+    return added;
+  }
   function remove(base) {
     const logins = read(), next = logins.filter((l) => l.base !== base);
     if (next.length === logins.length) throw new Error('No such login.');
@@ -45,5 +61,5 @@ export function createLogins({ file, safeStorage }) {
     if (!l) throw new Error('No such login.');
     return { username: l.user, password: safeStorage.decryptString(Buffer.from(l.pw, 'base64')) };
   }
-  return { list, add, remove, loginsFor, secret, has: (base) => read().some((l) => l.base === base) };
+  return { list, add, addMany, remove, loginsFor, secret, has: (base) => read().some((l) => l.base === base) };
 }

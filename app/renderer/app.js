@@ -2695,8 +2695,79 @@ async function openSettings(start) {
       group('Commands', el('p', 'set-desc set-pad', 'The command each agent starts with. New sessions use these; running ones keep theirs.'), commands),
       group('Forks', row('Send forks right away', 'Send a fork’s question at once, instead of leaving it in the child’s prompt for you to send.', toggle(!!s.autoSendFork, async (on) => { M.autoSendFork = (await synapse.settings.set({ autoSendFork: on })).autoSendFork; toast(on ? 'Forks send their question right away' : 'A fork’s question waits in its prompt for you'); }))));
 
-    // ---- Browser: the browser inside Synapse that agents drive
-    pane('browser', 'The browser next to each chat. Agents open pages there, signed in as you; you can take over at any time.',
+    // ---- Browser: Synapse Browser (your own, ⇧⌘B) and the browser inside Synapse that agents drive
+    const W = s.web || {};
+    const saveWeb = async (patch) => { try { s = await synapse.settings.set({ web: patch }); return s.web; } catch (e) { toast(e.message, true); } };
+    const seg = (options, value, save) => {
+      const box = el('div', 'set-seg');
+      const paintSeg = (v) => box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
+      for (const [v, label] of options) { const b = button(label, async () => { paintSeg(v); await save(v); }); b.dataset.v = String(v); box.append(b); }
+      paintSeg(value); return box;
+    };
+    const engine = el('select', 'set-input'); engine.setAttribute('aria-label', 'Search engine');
+    for (const [k, label] of [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['brave', 'Brave Search'], ['kagi', 'Kagi'], ['bing', 'Bing'], ['perplexity', 'Perplexity']]) { const o = el('option', '', label); o.value = k; engine.append(o); }
+    engine.value = W.search || 'duckduckgo'; engine.onchange = () => saveWeb({ search: engine.value });
+    const defBtn = button(s.defaultBrowser ? 'Default browser ✓' : 'Make default', async () => {
+      try { const r = await synapse.web.makeDefault(); defBtn.textContent = r.isDefault ? 'Default browser ✓' : 'Confirm in the macOS dialog'; } catch (e) { toast(e.message, true); }
+    }, s.defaultBrowser ? '' : 'primary');
+    defBtn.disabled = !!s.defaultBrowser;
+    // import from Chrome (or Arc, Brave, Edge, Dia): pick a profile, what to bring, Import
+    const srcSel = el('select', 'set-input'); srcSel.setAttribute('aria-label', 'Browser profile'); srcSel.append(el('option', '', 'Looking for browsers…'));
+    const what = {}, checks = el('div', 'web-checks');
+    for (const [k, label] of [['passwords', 'Passwords'], ['cards', 'Payment cards'], ['cookies', 'Sign-ins (cookies)']]) {
+      const l = el('label', 'web-check'), cb = el('input'); cb.type = 'checkbox'; cb.checked = true; what[k] = cb;
+      const txt = el('span', '', label), n = el('small', '', ''); n.dataset.count = k; l.append(cb, txt, n); checks.append(l);
+    }
+    let sources = [];
+    const pick = () => { const [b, p] = (srcSel.value || '').split('\u0000'); return { browser: b, profile: p, info: sources.find((x) => x.name === b)?.profiles.find((x) => x.id === p) }; };
+    const paintCounts = () => { const c = pick().info?.counts || {}; checks.querySelectorAll('small').forEach((n) => { const v = c[n.dataset.count]; n.textContent = v != null ? String(v) : ''; }); };
+    srcSel.onchange = paintCounts;
+    synapse.web.sources().then((list) => {
+      sources = list;
+      srcSel.replaceChildren(...list.flatMap((b) => b.profiles.map((p) => { const o = el('option', '', `${b.name} · ${p.label}`); o.value = `${b.name}\u0000${p.id}`; return o; })));
+      if (!list.length) srcSel.append(el('option', '', 'No Chrome, Arc, Brave or Edge profiles on this Mac'));
+      // the profile with the most to bring first
+      const best = list.flatMap((b) => b.profiles.map((p) => [`${b.name}\u0000${p.id}`, p.counts.passwords * 10 + p.counts.cards * 100 + p.counts.cookies / 100])).sort((x, y) => y[1] - x[1])[0];
+      if (best) srcSel.value = best[0];
+      paintCounts();
+    }).catch((e) => { srcSel.replaceChildren(el('option', '', e.message)); });
+    const importOut = el('div', 'set-desc web-import-out');
+    const importBtn = button('Import', async () => {
+      const { browser, profile } = pick();
+      if (!browser) return;
+      importBtn.disabled = true; importBtn.textContent = 'Importing…'; importOut.textContent = 'macOS may ask to let Synapse use the browser’s key: choose Always Allow.';
+      try {
+        const r = await synapse.web.import(browser, profile, { passwords: what.passwords.checked, cards: what.cards.checked, cookies: what.cookies.checked });
+        const bits = [what.passwords.checked && `${r.passwords} passwords (${r.passwordsNew} new)`, what.cards.checked && `${r.cards} cards`, what.cookies.checked && `${r.cookies} sign-ins`].filter(Boolean);
+        importOut.textContent = `Imported ${bits.join(', ')}.`; toast(`Imported from ${browser}: ${bits.join(', ')}`); paintCards(); paintStats();
+      } catch (e) { importOut.textContent = e.message; toast(e.message, true); }
+      importBtn.disabled = false; importBtn.textContent = 'Import';
+    }, 'primary');
+    const cardList = el('div', 'web-cards');
+    const paintCards = () => synapse.web.cards().then((list) => {
+      if (!list.length) { cardList.replaceChildren(el('p', 'set-desc set-pad', 'No cards yet. Import them from Chrome above.')); return; }
+      cardList.replaceChildren(...list.map((c) => row(`${c.nickname || c.brand} •••• ${c.last4}`, `${c.name || 'No name'}${c.month ? ` · expires ${String(c.month).padStart(2, '0')}/${String(c.year).slice(-2)}` : ''}${c.hasCvc ? ' · security code saved' : ''}`,
+        button('Remove', async () => { await synapse.web.removeCard(c.id); paintCards(); }))));
+    }).catch(() => {});
+    const statsOut = el('span', 'set-desc');
+    const paintStats = () => synapse.web.stats().then((x) => { statsOut.textContent = `${x.cookies} cookies · ${x.awake} of ${x.tabs} open tabs awake`; }).catch(() => {});
+    paintCards(); paintStats();
+    const statsRow = row('In the browser now', '', button('Sign out everywhere', async () => { await synapse.web.clear('cookies'); toast('Signed out of every site in Synapse Browser'); paintStats(); }),
+      button('Clear everything', async () => { await synapse.web.clear('all'); toast('Cleared cookies, site data and cache'); paintStats(); }));
+    statsRow.querySelector('.set-text').append(statsOut);
+    pane('browser', 'Synapse Browser is your own browser (⇧⌘B), with your passwords, cards and sign-ins. Below it, the browser next to each chat that agents drive.',
+      group('Synapse Browser',
+        row('Open Synapse Browser', 'Tabs in a sidebar, ads blocked, tabs you leave alone go to sleep. No history is kept. ⇧⌘B from anywhere.', button('Open', () => { close(); synapse.web.open(); }, 'primary')),
+        row('Default browser', 'Links you click in other apps open in Synapse Browser.', defBtn),
+        row('Theme', 'The browser’s sidebar and bars.', seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], W.theme || 'system', (v) => saveWeb({ theme: v }))),
+        row('Search engine', 'What the address field searches when you type words.', engine),
+        row('Block ads and trackers', 'Blocked before they load: pages are faster and lighter.', toggle(W.adblock !== false, async (on) => { await saveWeb({ adblock: on }); })),
+        row('Sleep unused tabs', 'A sleeping tab frees its memory and wakes when you open it.', seg([[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [0, 'Never']], W.sleepMinutes ?? 15, (v) => saveWeb({ sleepMinutes: Number(v) })))),
+      group('Import from Chrome', card(
+        row('Bring your browser over', 'Passwords go to Logins, cards stay encrypted in your Keychain, sign-ins keep you logged in. Everything stays on this Mac.', srcSel),
+        checks, (() => { const d = el('div', 'set-actions'); d.append(importBtn); return d; })(), importOut)),
+      group('Payment cards', el('p', 'set-desc set-pad', 'Filled only when you press Fill on a payment form. Agents can never read them.'), cardList),
+      group('Browsing data', statsRow),
       group('Agents browsing', row('Show the browser when an agent uses it', 'When an agent opens a page, its panel switches to the Browser tab so you can watch.', toggle(s.showBrowser !== false, async (on) => { await synapse.settings.set({ showBrowser: on }); toast(on ? 'The panel shows the browser when an agent opens a page' : 'The panel stays as it is when an agent opens a page'); })),
         row('Ask before an agent opens a new site', 'Off: agents open any site without asking. Signing in with a saved login always asks.', toggle(s.browserAskSites === true, async (on) => { await synapse.settings.set({ browserAskSites: on }); toast(on ? 'Agents ask before opening a site they have not used' : 'Agents open sites without asking'); })),
         row('Agents only use the Synapse browser', 'Agents started here browse in Synapse, not in your Chrome tabs: Claude in Chrome, Playwright and similar tools are turned off for them.', toggle(s.synapseBrowserOnly !== false, async (on) => { await synapse.settings.set({ synapseBrowserOnly: on }); toast(on ? 'Agents browse in Synapse only' : 'Agents may also use your Chrome'); }))));
@@ -4527,6 +4598,7 @@ synapse.phone.onChanged(({ asking, shares }) => {
   if (phoneBox?.isConnected) drawPhones(phoneBox);
 });
 synapse.phone.onShow(() => openSettings('phone'));
+synapse.web?.onOpenSettings((page) => { if ($('#modal').hidden) openSettings(page || 'browser'); });
 // the worktree cleanup ran (settings: Cleanup): sessions in removed worktrees close, the sidebar loses them
 synapse.gc.onDone((last) => {
   const gone = last.results.filter((r) => !r.error);
@@ -5125,6 +5197,7 @@ if (WIN) {
   if (flags.shot.startsWith('login')) setTimeout(() => showLogin({ startup: true, mode: flags.shot.split(':')[1] || 'signin' }), 600);
   if (flags.shot === 'account') setTimeout(openAccount, 800);
   if (flags.shot === 'settings') setTimeout(openSettings, 800);
+  if (flags.shot.startsWith('settings:')) setTimeout(() => openSettings(flags.shot.split(':')[1]), 800);
   if (flags.shot === 'requests') setTimeout(() => openPop(true), 1200);
   if (flags.shot === 'links') setTimeout(() => $('#syn-dot').dispatchEvent(new MouseEvent('mouseenter')), 1200);
   if (flags.shot === 'fan') setTimeout(openFan, 800);

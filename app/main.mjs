@@ -25,6 +25,9 @@ import { collect as collectActivity, lastWeek } from './activity.mjs';
 import { createDiscovery } from '../discovery.mjs';
 import * as chats from './history.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
+import { createWeb, SEARCH_ENGINES } from './web.mjs';
+import * as chromeImport from './chrome-import.mjs';
+import { createCards } from './cards.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { createMedia } from './media.mjs';
 import * as vault from './vault.mjs';
@@ -34,6 +37,9 @@ import { createSiteIcons } from './site-icons.mjs';
 import headless from '@xterm/headless';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+// a link opened in another app, with Synapse as your default browser: Synapse Browser opens it (web.mjs waits for ready)
+// (registered here, before launch finishes; it only fires once the module has run, so web exists by then)
+app.on('open-url', (e, url) => { if (!/^https?:\/\//i.test(url)) return; e.preventDefault(); web.open(url); });
 if (process.env.SYNAPSE_USER_DATA) app.setPath('userData', path.resolve(process.env.SYNAPSE_USER_DATA));
 // Windows: shell tabs are PowerShell, agents run through cmd.exe so npm's .cmd shims resolve
 const SHELL = WIN ? 'powershell.exe' : process.env.SHELL || '/bin/zsh';
@@ -951,7 +957,12 @@ function noReload() {
   const strip = (items) => items.filter((i) => !['reload', 'forcereload'].includes(String(i.role || '').toLowerCase()))
     .map((i) => (String(i.role || '').toLowerCase() === 'togglefullscreen' ? full : { label: i.label, role: i.role, type: i.type, accelerator: i.accelerator, click: i.click, enabled: i.enabled, visible: i.visible,
       ...(i.submenu ? { submenu: strip(i.submenu.items) } : {}) }));
-  Menu.setApplicationMenu(Menu.buildFromTemplate(strip(menu.items)));
+  const items = strip(menu.items);
+  // Synapse Browser, from anywhere: ⇧⌘B
+  const file = items.find((i) => String(i.role || '').toLowerCase() === 'filemenu' || i.label === 'File');
+  const open = { label: 'New Browser Window', accelerator: 'Shift+Cmd+B', click: () => web.open('') };
+  if (file?.submenu) file.submenu.unshift(open, { type: 'separator' }); else items.splice(1, 0, { label: 'Browser', submenu: [open] });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(items));
 }
 
 app.whenReady().then(() => {
@@ -1160,6 +1171,36 @@ const signIns = {
   secret: (base, opts) => logins.has(base) ? logins.secret(base) : vault.secret(base, opts),
 };
 handle('logins:list', () => signIns.logins());
+// Synapse Browser (web.mjs): your own browser window, with what you import from Chrome
+const cards = createCards({ file: path.join(DATA, 'cards.json'), safeStorage: testCrypto || safeStorage });
+const webOpts = (c = config()) => {
+  const w = c.web || {};
+  return { search: SEARCH_ENGINES.includes(w.search) ? w.search : 'duckduckgo', adblock: w.adblock !== false, sleepMinutes: [0, 5, 15, 30, 60].includes(w.sleepMinutes) ? w.sleepMinutes : 15, theme: ['system', 'light', 'dark'].includes(w.theme) ? w.theme : 'system' };
+};
+const web = createWeb({ root: ROOT, dataDir: DATA, cards, settings: () => webOpts(),
+  signIns: { loginsFor: (url) => signIns.loginsFor(url), secret: (base) => signIns.secret(base), add: (l) => logins.add(l) },
+  openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); } });
+const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http'); } catch { return false; } };
+handle('web:open', ({ url } = {}) => { web.open(typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''); });
+handle('web:sources', () => chromeImport.sources());
+handle('web:import', async ({ browser, profile, what = {} }) => {
+  const got = await chromeImport.read(String(browser || ''), String(profile || ''), { passwords: !!what.passwords, cards: !!what.cards, cookies: !!what.cookies });
+  const out = { passwords: 0, passwordsNew: 0, cards: 0, cookies: 0 };
+  if (got.passwords.length) { out.passwordsNew = logins.addMany(got.passwords); out.passwords = got.passwords.length; }
+  if (got.cards.length) { cards.addMany(got.cards); out.cards = got.cards.length; }
+  if (got.cookies.length) out.cookies = await web.importCookies(got.cookies);
+  return out;
+});
+handle('web:cards', () => cards.list());
+handle('web:card-remove', ({ id }) => cards.remove(String(id || '')));
+handle('web:stats', () => web.stats());
+handle('web:clear', ({ what }) => web.clear(what === 'cookies' ? 'cookies' : 'all'));
+handle('web:default', () => {
+  if (!app.isPackaged) throw new Error('Only the installed Synapse app can be your default browser (this is a development run).');
+  if (process.platform !== 'darwin') { shell.openExternal('ms-settings:defaultapps'); return { asked: true }; }
+  app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https');
+  return { asked: true, isDefault: isDefaultBrowser() };
+});
 // API keys for the agents (api-keys.mjs): encrypted like the logins, handed to new sessions as env vars
 const apiKeys = createApiKeys({ file: path.join(DATA, 'api-keys.json'), safeStorage: testCrypto || safeStorage, fetch: !app.isPackaged && process.env.SYNAPSE_KEYS_OFFLINE === '1' ? null : globalThis.fetch });
 handle('keys:list', () => apiKeys.list());
@@ -1173,7 +1214,7 @@ const media = createMedia({ dataDir: DATA, keyFor: (p) => apiKeys.secret(p), cwd
   fetch: !app.isPackaged && process.env.SYNAPSE_MEDIA_FETCH ? (...a) => import(process.env.SYNAPSE_MEDIA_FETCH).then((m) => m.default(...a)) : globalThis.fetch });
 handle('logins:add', ({ site, username, password }) => logins.add({ site, username, password }));
 handle('logins:remove', ({ base }) => logins.remove(String(base || '')));
-const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true,
+const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true, popOut: (url) => web.open(url),
   onAgentOpened: (id) => { if (config().showBrowser !== false) win?.webContents.send('agent-browser:show', { agent: id }); }, agentName: (id) => listAgents().find((a) => a.id === id)?.name || 'Agent' });
 const agentId = (v) => { const id = String(v || ''); if (!id || id.length > 200) throw new Error('Pick an agent.'); return id; };
 // the orchestrator (orchestrator.mjs): its folder, which agent it is, and the renderer's answers to its tools
@@ -1409,7 +1450,7 @@ handle('project:rename', ({ key, name }) => {
   if (name && all.some((p) => p.key !== key && p.label.toLowerCase() === name.toLowerCase())) throw new Error('another workspace already has that name');
   return renameProject(key, name);
 });
-const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c) });
+const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
 // how agents are tidied (Done to Idle, Archived, ended): the GUI keeps it with its other preferences
 const TIDY_DEFAULT = { idle: GC_DAY, archive: 3 * GC_DAY, close: 7 * GC_DAY };
 const cleanTidy = (t = {}) => Object.fromEntries(Object.entries(TIDY_DEFAULT).map(([k, d]) => { const n = Number(t?.[k]); return [k, Number.isFinite(n) && n >= 0 && n <= 365 * GC_DAY ? n : d]; }));
@@ -1494,6 +1535,7 @@ handle('settings:set', (patch) => {
   if ('autoSymlink' in patch) c.autoSymlink = !!patch.autoSymlink;
   if ('autoSendFork' in patch) c.autoSendFork = !!patch.autoSendFork;
   if ('showBrowser' in patch) c.showBrowser = !!patch.showBrowser;
+  if (patch.web && typeof patch.web === 'object') { c.web = webOpts({ web: { ...(c.web || {}), ...patch.web } }); }
   if ('browserAskSites' in patch) c.browserAskSites = !!patch.browserAskSites;
   if ('synapseBrowserOnly' in patch) c.synapseBrowserOnly = !!patch.synapseBrowserOnly;
   if ('safeWorktreeDelete' in patch) c.safeWorktreeDelete = !!patch.safeWorktreeDelete;
@@ -1513,6 +1555,7 @@ handle('settings:set', (patch) => {
   writeJSON(FILES.app, c);
   if ('autoSymlink' in patch && c.autoSymlink) scanLibrary(true);
   if ('worktreeGc' in patch) scheduleGc();
+  if (patch.web) web.applySettings();
   return settingsOut(c);
 });
 handle('worktree:add', ({ repo, name, base }) => addWorktree(repo, name, base));
