@@ -1395,11 +1395,6 @@ function initialize() {
         if (badge.dataset.dir !== dir) { badge.dataset.dir = dir; badge.querySelector('img')?.remove(); badge.classList.remove('has-img'); const img = avatarImg(dir, 'badge-img'); if (img) badge.append(img); }
         const home = group.worktrees.find((w) => w.home && w.managed);
         section.querySelector('.project-session').hidden = !home;
-        // merged worktrees of the project: a purple count that opens its worktree board
-        const mergedHere = Object.entries(mergedWt).filter(([dir, m]) => !m.kept && group.worktrees.some((w) => w.path === dir)).length;
-        let mp = section.querySelector('.project-merged');
-        if (mergedHere && !mp) { mp = document.createElement('button'); mp.type = 'button'; mp.className = 'project-merged desktop-only'; section.querySelector('.project-heading').insertBefore(mp, section.querySelector('.project-add')); }
-        if (mp) { mp.hidden = !mergedHere || !group.managed; mp.textContent = `${mergedHere} merged`; mp.title = 'Worktrees merged into the base branch: open the worktree board'; mp.dataset.board = group.key; }
         if (home) section.querySelector('.project-session').dataset.newSessionCwd = home.path;
         button.querySelector('.count').textContent = group.agents.length;
         button.title = group.managed ? `${group.name} · Drag to reorder` : group.name;
@@ -4352,7 +4347,6 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   };
   document.querySelector('.canvas-link')?.addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('canvas'); } });
   document.querySelector('.brand').addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('overview'); } });
-  $('project-list').addEventListener('click', (event) => { const b = event.target.closest('.project-merged'); if (!b) return; event.stopPropagation(); runDesktop('worktree', { key: b.dataset.board, board: true }); }, true);
   $('project-list').addEventListener('contextmenu', (event) => {
     const row = event.target.closest('.session-row'), agent = row && byId.get(row.dataset.agent);
     if (agent) { event.preventDefault(); dropdown(row, sessionActions(agent), { x: event.clientX, y: event.clientY }); }

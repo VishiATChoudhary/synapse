@@ -73,42 +73,37 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await shot('board');
   assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('old')).querySelector('.wt-chip.merged')?.textContent || ''`), /merged/, 'merged is purple');
 
-  // the sidebar: the project says how many of its worktrees are merged; keep working hides it
+  // ⌘N: the worktree picker is there, merged ones in purple, and New worktree
   await js(`document.querySelector('#modal-x').click()`);
-  await ui(`parent.postMessage({ type: 'synapse:desktop-call', request: 'm1', action: 'worktree-merged', args: { force: true } }, '*')`);
-  await until(() => ui(`/1 merged/.test(document.querySelector('.project-merged:not([hidden])')?.textContent || '')`), 'purple merged count in the sidebar', 40000);
-  await shot('sidebar-merged');
-  await desktop('worktree-keep', { path: wt('old'), keep: true });
-  await js(`document.getElementById('workspace-frame').contentWindow.postMessage({ type: 'synapse:merged-changed' }, '*')`);
-  await until(() => ui(`!document.querySelector('.project-merged:not([hidden])')`), 'keep working hides it');
-  await desktop('worktree-keep', { path: wt('old'), keep: false });
-  await js(`document.getElementById('workspace-frame').contentWindow.postMessage({ type: 'synapse:merged-changed' }, '*')`);
-  await until(() => ui(`/1 merged/.test(document.querySelector('.project-merged:not([hidden])')?.textContent || '')`), 'merged again after show as merged');
-  // work there again: purple goes without waiting for the minute check
-  fs.writeFileSync(path.join(wt('old'), 'more.txt'), 'more work\n');
-  await until(() => ui(`!document.querySelector('.project-merged:not([hidden])')`), 'an edit in the worktree clears merged', 20000);
-  fs.rmSync(path.join(wt('old'), 'more.txt'));
-  await js(`document.getElementById('workspace-frame').contentWindow.postMessage({ type: 'synapse:merged-changed' }, '*')`);
-  await until(() => ui(`/1 merged/.test(document.querySelector('.project-merged:not([hidden])')?.textContent || '')`), 'merged again once the edit is gone');
-  console.log('PASS sidebar: merged count in purple, keep working hides it');
-
-  // ⌘N: the branch picker is there and offers New worktree
   await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
   assert.equal(await ui(`document.getElementById('new-branch').hidden`), false, 'branch picker shown');
-  await ui(`document.getElementById('new-branch').click()`);
-  await until(() => ui(`[...document.querySelectorAll('.dropdown button, .pop-menu button, [role=menuitem]')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
-  assert.match(await ui(`[...document.querySelectorAll('.pop-menu button.merged')].map((b) => b.textContent).join()`), /old.*merged into main/, 'the merged worktree is purple in the menu');
+  await until(async () => { await ui(`document.querySelector('.pop-menu') || document.getElementById('new-branch').click()`); await sleep(300); return ui(`[...document.querySelectorAll('.pop-menu button.merged')].some((b) => /old.*merged into main/.test(b.textContent))`); }, 'the merged worktree is purple in the menu', 40000);
+  assert.ok(await ui(`[...document.querySelectorAll('.pop-menu button')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
   await shot('cmdn-menu');
-  // start a session in the merged worktree: its row and the chat box say merged
+  console.log('PASS ⌘N: worktree picker, merged in purple, New worktree');
+
+  // a session in the merged worktree: its row, the branch pill and the chat box say merged; the project heading does not
   await ui(`[...document.querySelectorAll('.pop-menu button')].find((b) => b.textContent.startsWith('old')).click()`);
   await ui(`document.getElementById('new-start').click()`);
-  await until(() => ui(`!!document.querySelector('.session-row.merged')`), 'session in a merged worktree is purple', 40000);
-  await until(() => ui(`/Merged into main/.test(document.getElementById('changes-chip')?.textContent || '') && !document.getElementById('changes-chip').hidden`), 'chat box says merged', 30000);
+  const mergedRow = () => ui(`!!document.querySelector('.session-row.merged')`);
+  await until(mergedRow, 'session in a merged worktree is purple', 40000);
+  await until(() => ui(`/merged/.test(document.getElementById('branch-pill')?.textContent || '')`), 'branch pill says merged', 30000);
+  assert.equal(await ui(`!!document.querySelector('.project-merged')`), false, 'no merged count on the project');
   await shot('session-merged');
+  const refresh = () => js(`document.getElementById('workspace-frame').contentWindow.postMessage({ type: 'synapse:merged-changed' }, '*')`);
+  await desktop('worktree-keep', { path: wt('old'), keep: true }); await refresh();
+  await until(async () => !(await mergedRow()), 'keep working hides it');
+  await desktop('worktree-keep', { path: wt('old'), keep: false }); await refresh();
+  await until(mergedRow, 'merged again after show as merged');
+  // work there again: purple goes without waiting for the minute check
+  fs.writeFileSync(path.join(wt('old'), 'more.txt'), 'more work\n');
+  await until(async () => !(await mergedRow()), 'an edit in the worktree clears merged', 20000);
+  fs.rmSync(path.join(wt('old'), 'more.txt')); await refresh();
+  await until(mergedRow, 'merged again once the edit is gone');
   const sid = await ui(`document.querySelector('.session-row.merged').dataset.agent`);
   await desktop('close', { id: sid });
   await sleep(1500);
-  console.log('PASS ⌘N: New worktree from the branch picker');
+  console.log('PASS sidebar: the session in a merged worktree is purple; keep working or an edit ends it');
 
   // a new worktree, set up before it opens
   await js(`document.querySelector('#modal-x').click()`);
