@@ -1769,12 +1769,19 @@ function openWorktreeDir(project, dir) {
 }
 
 // the steps of a new worktree's setup, live; it opens when they are done (or on Open anyway after a failure)
-function setupWorktreeThenOpen(project, dir, choose) {
+function setupWorktreeThenOpen(project, dir, choose, forNew = false) {
+  // from ⌘N: back to the New session screen, now in the new worktree, with what you typed still there
+  const go = () => (forNew && workspaceLive ? workspacePost({ type: 'synapse:show-new', cwd: dir }) : openWorktreeDir(project, dir));
+  // only the quick steps (files, port): no progress to watch, it opens at once
+  if (!choose.modules && !choose.install && !choose.script) {
+    synapse.worktree.setup({ repo: project.path, dir, choose }).catch((e) => toast(`Setup: ${e.message}`, true)).finally(go);
+    return;
+  }
   let steps = [], done = false, off = null;
   modal('setting up', (body, close) => {
     const list = el('ol', 'wt-steps'), hint = el('div', 'hint', dir.replace(/^\/Users\/[^/]+/, '~')), row = el('div', 'row');
     const open = el('button', 'btn sig', 'Open'); open.disabled = true;
-    open.onclick = () => { close(); openWorktreeDir(project, dir); };
+    open.onclick = () => { close(); go(); };
     row.append(open); body.append(hint, list, row);
     const draw = () => {
       list.replaceChildren(...steps.filter((s) => s.state !== 'skip').map((s) => {
@@ -1790,7 +1797,7 @@ function setupWorktreeThenOpen(project, dir, choose) {
       steps = r.steps; done = true; draw(); off?.();
       const failed = steps.filter((s) => s.state === 'fail');
       open.disabled = false;
-      if (!failed.length) { setTimeout(() => { if (!$('#modal').hidden && body.contains(list)) { close(); openWorktreeDir(project, dir); } }, 500); }
+      if (!failed.length) { setTimeout(() => { if (!$('#modal').hidden && body.contains(list)) { close(); go(); } }, 500); }
       else { open.textContent = 'Open anyway'; hint.textContent = `${failed.map((s) => s.label).join(', ')} failed. The worktree is there; the agent can finish it.`; hint.classList.add('err'); }
     }, (e) => { off?.(); open.disabled = false; open.textContent = 'Open anyway'; hint.textContent = e.message; hint.classList.add('err'); });
   });
@@ -1800,21 +1807,32 @@ function setupWorktreeThenOpen(project, dir, choose) {
 async function setupChoices(project, box) {
   let s; try { s = await synapse.worktree.settings(project.path); } catch { box.hidden = true; return () => ({}); }
   const rows = [
-    ['copy', 'Copy files git leaves out', s.include.join(', ') || 'nothing set', s.include.length > 0],
-    ['modules', 'Clone node_modules', 'copy-on-write from the main checkout: seconds, no extra disk', !!s.cloneModules],
-    ['runtime', 'Its own port' + (s.database ? ' and database' : ''), `PORT from ${s.portFrom}${s.database ? ` · database ${s.database}` : ''}${s.compose ? ' · compose project' : ''}, in .env.local`, true],
-    ['install', 'Install dependencies', s.install || 'none found', !!s.install],
-    ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup],
+    ['copy', 'Copy files git leaves out', s.include.join(', ') || 'nothing set', s.include.length > 0, s.include.length > 0],
+    ['modules', 'Clone node_modules', 'copy-on-write from the main checkout; can take a while on a big project', !!s.cloneModules, true],
+    ['runtime', 'Its own port' + (s.database ? ' and database' : ''), `PORT from ${s.portFrom}${s.database ? ` · database ${s.database}` : ''}${s.compose ? ' · compose project' : ''}, in .env.local`, true, true],
+    ['install', 'Install dependencies', s.install || 'none found', !!s.install && !!s.runInstall, !!s.install],
+    ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup && !!s.runScript, !!s.setup],
   ];
-  const head = el('div', 'wt-setup-h'); head.append(el('b', '', 'Setup'), el('span', '', s.saved ? 'from .synapse/worktrees.json' : 'found in this project'));
-  const edit = el('button', 'wt-link', 'Settings'); edit.type = 'button'; edit.onclick = () => worktreeSettings(project); head.append(edit);
-  box.replaceChildren(head);
+  // one line saying what will be done; open it to change a step
+  const head = el('button', 'wt-setup-h'); head.type = 'button'; head.setAttribute('aria-expanded', 'false');
+  const summary = el('span', 'wt-setup-sum');
+  head.append(el('b', '', 'Setup'), summary, el('span', 'wt-setup-chev', '⌄'));
+  const edit = el('button', 'wt-link', 'Settings'); edit.type = 'button'; edit.onclick = () => worktreeSettings(project);
+  const list = el('div', 'wt-setup-list'); list.hidden = true;
+  head.onclick = () => { list.hidden = !list.hidden; head.setAttribute('aria-expanded', String(!list.hidden)); box.classList.toggle('open', !list.hidden); };
+  const short = { copy: '.env files', modules: 'node_modules', runtime: 'own port', install: 'install', script: 'setup script' };
   const boxes = {};
-  for (const [id, label, sub, on] of rows) {
-    const l = el('label', 'wt-check' + (on ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !on && id !== 'runtime';
+  const paintSummary = () => { const on = Object.entries(boxes).filter(([, c]) => c.checked).map(([k]) => short[k]); summary.textContent = on.length ? on.join(' · ') : 'nothing, a plain checkout'; summary.title = 'node_modules, install and the setup script are off unless you turn them on (Settings or here)'; };
+  for (const [id, label, sub, on, can] of rows) {
+    const l = el('label', 'wt-check' + (can ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !can;
+    c.onchange = paintSummary;
     const t = el('span'); t.append(el('b', '', label), el('small', '', sub));
-    l.append(c, t); box.append(l); boxes[id] = c;
+    l.append(c, t); list.append(l); boxes[id] = c;
   }
+  const foot = el('div', 'wt-setup-foot'); foot.append(el('span', '', s.saved ? 'From .synapse/worktrees.json' : 'Found in this project'), edit);
+  list.append(foot);
+  box.replaceChildren(head, list);
+  paintSummary();
   return () => Object.fromEntries(Object.entries(boxes).map(([k, c]) => [k, c.checked]));
 }
 
@@ -1828,18 +1846,20 @@ function worktreeSettings(project) {
     const [prt, prtI] = field('Ports from', String(s.portFrom)), [db, dbI] = field('Database name ({project}, {branch})', s.database);
     const two = (a, b) => { const d = el('div', 'wt-two'); d.append(a, b); return d; };
     const check = (label, on) => { const l = el('label', 'wt-check'), c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, el('span', '', label)); return [l, c]; };
-    const [cl, clC] = check('Clone node_modules copy-on-write (macOS)', !!s.cloneModules);
+    const [cl, clC] = check('Clone node_modules copy-on-write (macOS; can take a while on a big project)', !!s.cloneModules);
+    const [ri, riC] = check('Run the install command on every new worktree', !!s.runInstall);
+    const [rs, rsC] = check('Run the setup script on every new worktree', !!s.runScript);
     const [co, coC] = check('A compose project per worktree', !!s.compose);
     const [td, tdC] = check('Offer to remove merged, idle worktrees', s.tidyMerged !== false);
     const row = el('div', 'row'), save = el('button', 'btn sig', 'Save'), hint = el('div', 'hint', `Saved in ${project.label}/.synapse/worktrees.json, so everyone on the project gets the same setup.`);
     save.onclick = async () => {
       try {
-        await synapse.worktree.settings(project.path, { include: incI.value, install: insI.value.trim(), setup: setI.value.trim(), portFrom: Number(prtI.value) || 3001, database: dbI.value.trim(), cloneModules: clC.checked, compose: coC.checked, tidyMerged: tdC.checked });
+        await synapse.worktree.settings(project.path, { include: incI.value, install: insI.value.trim(), setup: setI.value.trim(), portFrom: Number(prtI.value) || 3001, database: dbI.value.trim(), cloneModules: clC.checked, runInstall: riC.checked, runScript: rsC.checked, compose: coC.checked, tidyMerged: tdC.checked });
         close(); toast('Worktree settings saved');
       } catch (e) { hint.textContent = e.message; hint.classList.add('err'); }
     };
     row.append(save);
-    body.replaceChildren(inc, two(ins, set), two(prt, db), cl, co, td, hint, row);
+    body.replaceChildren(inc, two(ins, set), two(prt, db), el('div', 'hint', 'By default a new worktree is ready at once: files copied, its own port. These take longer:'), cl, ri, rs, co, td, hint, row);
   });
 }
 
@@ -1925,7 +1945,7 @@ function openWorktreeBoard(project) {
         else {
           st.append(w.changed ? wtChip(`${w.changed} changed`, 'warn') : wtChip('clean', 'ok'));
           if (w.unpushed && !w.home && !w.merged) st.append(wtChip(`${w.unpushed} not pushed`, 'bad'));
-          if (w.merged) st.append(wtChip('merged', 'ok'));
+          if (w.merged) st.append(w.kept ? wtChip('merged · kept working', 'plain') : w.changed ? wtChip('merged · changed since', 'plain') : wtChip('merged', 'merged'));
           if (w.home) st.append(wtChip('main checkout', 'plain'));
           const pr = prStatuses.get(w.path); if (pr?.number) st.append(wtChip(`PR #${pr.number}${pr.state ? ` ${String(pr.state).toLowerCase()}` : ''}`, 'info'));
         }
@@ -1938,6 +1958,11 @@ function openWorktreeBoard(project) {
             up.disabled = !!working;
             up.onclick = async () => { up.disabled = true; up.textContent = 'Catching up…'; try { const res = await synapse.worktree.catchUp(project.path, w.path); toast(res.ok ? `${w.branch} is up to date with ${board.base}` : res.error, !res.ok); } catch (e) { toast(e.message, true); } load(); };
             acts.append(up);
+          }
+          if (w.merged) {
+            const kb = el('button', 'wt-btn', w.kept ? 'Show merged' : 'Keep working'); kb.title = w.kept ? 'Mark it merged again in the sidebar' : 'Hide the merged mark here and in the sidebar while you keep working in it';
+            kb.onclick = async () => { kb.disabled = true; try { await synapse.worktree.keep(w.path, !w.kept); workspacePost?.({ type: 'synapse:merged-changed' }); } catch (e) { toast(e.message, true); } load(); };
+            acts.append(kb);
           }
           const op = el('button', 'wt-btn', 'Open'); op.onclick = () => { close(); openWorktreeDir(project, w.path); };
           const rm = el('button', 'wt-btn', 'Remove'); rm.disabled = !!working; if (working) rm.title = `${working.name || 'An agent'} is working here`;
@@ -1961,7 +1986,7 @@ function openWorktreeBoard(project) {
 
 // letters, digits and . _ - /, never two dots or slashes in a row, no leading - . or /
 const branchName = (v) => v.replace(/\s+/g, '-').replace(/[^\w./-]/g, '').replace(/\.{2,}/g, '.').replace(/\/{2,}/g, '/').replace(/^[-./]+/, '');
-function promptWorktree(project, start = 'existing') {
+function promptWorktree(project, start = 'existing', { forNew = false } = {}) {
   modal('open branch or worktree', (body, close) => {
     const setupBox = el('div', 'wt-setup'); let chosen = () => ({});
     setupChoices(project, setupBox).then((f) => { chosen = f; });
@@ -2023,7 +2048,7 @@ function promptWorktree(project, start = 'existing') {
       busy = true; go.disabled = fetch.disabled = inp.disabled = true;
       try {
         const dir = choice ? await synapse.worktree.open({ repo: project.path, choice }) : await synapse.worktree.add({ repo: project.path, name: inp.value.trim(), base: fromSel.value });
-        if (!choice) { const what = chosen(); if (alive()) close(); await refresh(); M.open.add(project.key); return setupWorktreeThenOpen(project, dir, what); }
+        if (!choice) { const what = chosen(); if (alive()) close(); await refresh(); M.open.add(project.key); return setupWorktreeThenOpen(project, dir, what, forNew); }
         if (choice?.pr) prStatuses.set(dir, choice.pr);
         if (alive()) close(); await refresh(); M.open.add(project.key);
         // already open there: its agent, rather than a shell (a shell's only view is its terminal)
@@ -2755,10 +2780,19 @@ async function openSettings(start) {
     const statsRow = row('In the browser now', '', button('Sign out everywhere', async () => { await synapse.web.clear('cookies'); toast('Signed out of every site in Synapse Browser'); paintStats(); }),
       button('Clear everything', async () => { await synapse.web.clear('all'); toast('Cleared cookies, site data and cache'); paintStats(); }));
     statsRow.querySelector('.set-text').append(statsOut);
+    // where a link clicked in a chat or terminal opens
+    const linkSel = el('select', 'set-input'); linkSel.setAttribute('aria-label', 'Open links in');
+    linkSel.append(el('option', '', 'Loading…'));
+    synapse.linkTargets().then(({ targets, current }) => {
+      linkSel.replaceChildren(...targets.map((t) => { const o = el('option', '', t.label); o.value = t.id; return o; }));
+      linkSel.value = targets.some((t) => t.id === current) ? current : 'default';
+    }).catch(() => {});
+    linkSel.onchange = async () => { try { s = await synapse.settings.set({ linkOpen: linkSel.value }); toast(`Links open in ${linkSel.selectedOptions[0]?.textContent}`); } catch (e) { toast(e.message, true); } };
     pane('browser', 'Synapse Browser is your own browser (⇧⌘B), with your passwords, cards and sign-ins. Below it, the browser next to each chat that agents drive.',
       group('Synapse Browser',
         row('Open Synapse Browser', 'Tabs in a sidebar, ads blocked, tabs you leave alone go to sleep. No history is kept. ⇧⌘B from anywhere.', button('Open', () => { close(); synapse.web.open(); }, 'primary')),
         row('Default browser', 'Links you click in other apps open in Synapse Browser.', defBtn),
+        row('Open links in', 'Where a link you click in a chat or terminal opens: Synapse Browser, your default browser, or a browser and profile you pick.', linkSel),
         row('Theme', 'The browser’s sidebar and bars.', seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], W.theme || 'system', (v) => saveWeb({ theme: v }))),
         row('Search engine', 'What the address field searches when you type words.', engine),
         row('Block ads and trackers', 'Blocked before they load: pages are faster and lighter.', toggle(W.adblock !== false, async (on) => { await saveWeb({ adblock: on }); })),
@@ -5027,8 +5061,10 @@ async function desktopAction(action, args) {
     case 'worktree': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');
-      return args.board ? openWorktreeBoard(p) : promptWorktree(p);
+      return args.board ? openWorktreeBoard(p) : promptWorktree(p, args.forNew ? 'new' : 'existing', { forNew: !!args.forNew });
     }
+    case 'worktree-merged': return synapse.worktree.merged(!!args.force);
+    case 'worktree-keep': return synapse.worktree.keep(String(args.path || ''), !!args.keep); // the GUI says what happened
     case 'project-menu': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');
@@ -5044,6 +5080,7 @@ async function desktopAction(action, args) {
       ] }));
       contextMenu([
         { label: 'New worktree', run: () => promptWorktree(p) },
+        { label: 'Manage worktrees…', run: () => openWorktreeBoard(p) },
         { label: 'Worktrees', sub: worktrees },
         { label: 'Rename project', run: () => rename('Rename project', p.label, (name) => synapse.project.rename(p.key, name)) },
         ...(await browserItem(p).then((b) => (b ? [b] : []))),

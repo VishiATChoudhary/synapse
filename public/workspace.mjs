@@ -91,9 +91,16 @@ export function renderMarkdown(value) {
       try { safe = ['https:', 'http:'].includes(new URL(url).protocol); } catch {}
       return keep(safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>` : `<span title="${escapeHtml(url)}">${escapeHtml(label)}</span>`);
     });
-    // bare web addresses link too; a trailing full stop or bracket belongs to the sentence
-    result = result.replace(/\bhttps?:\/\/[^\s<>"'`\]\u0001]+/g, (raw) => {
-      const url = raw.replace(/[.,;:!?)]+$/, '');
+    // bare web addresses link too; a trailing full stop, bracket or markdown mark (the ** of **https://...**)
+    // belongs to the sentence, but a ) that closes a ( inside the address stays (wikipedia.org/wiki/X_(y))
+    result = result.replace(/(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`\]\u0001]+/g, (raw) => {
+      let url = raw;
+      for (let cut = true; cut;) {
+        cut = false;
+        const t = url.replace(/[.,;:!?*_~]+$/, '');
+        if (t !== url) { url = t; cut = true; }
+        if (url.endsWith(')') && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) { url = url.slice(0, -1); cut = true; }
+      }
       return keep(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`) + raw.slice(url.length);
     });
     return escapeHtml(result)
@@ -547,6 +554,7 @@ function initialize() {
     if (message?.type === 'synapse:browser-cover') { browserCovered = !!message.covered; placeBrowser(); return; }
     // Settings, Cleanup changed how agents are tidied (the app saved it with the other preferences)
     // a worktree was just opened and Settings says to start on the New session screen there (app.js openIn)
+    if (message?.type === 'synapse:merged-changed') { refreshMerged(true); return; }
     if (message?.type === 'synapse:show-new' && typeof message.cwd === 'string') {
       (async () => { if (!worktreeList().some((w) => w.path === message.cwd)) desktop = await desktopCall('state').catch(() => desktop); showNew(message.cwd); })();
       return;
@@ -1158,9 +1166,11 @@ function initialize() {
     const linkable = !agent.owned || agent.backendId, peers = relations(agent.id);
     const others = state.agents.filter((a) => a.id !== agent.id && (!a.owned || a.backendId) && !a.remote);
     const mine = friends?.signedIn && friends.agents.some((a) => a.id === (agent.backendId || agent.id));
+    const merged = mergedOf(agent);
     return [
       { label: 'Open', icon: 'arrow-right', run: () => navigate('session', agent.id) },
       { label: 'Rename…', icon: 'edit', run: () => { navigate('session', agent.id); renameAgent(); } },
+      ...(merged ? [{ label: merged.kept ? 'Show as merged' : 'Keep working here (hide Merged)', icon: 'branch', run: async () => { try { await desktopCall('worktree-keep', { path: merged.dir, keep: !merged.kept }); toast(merged.kept ? 'Shown as merged again' : 'Merged mark hidden while you keep working here'); } catch (e) { toast(e.message); } await refreshMerged(true); } }] : []),
       ...(linkable ? [
         { heading: 'Synapse' },
         ...(others.length ? [{ label: 'Link to another agent…', icon: 'network', run: () => linkAgent(agent) }] : []),
@@ -1256,6 +1266,16 @@ function initialize() {
   }
 
   let orchestratorPin = null;
+  // worktrees merged into their base (app main.mjs mergedWorktrees): their sessions show purple until you say you keep
+  // working there, or work there again (a commit or an edit clears it within seconds); the full check runs every minute
+  let mergedWt = {};
+  const mergedEntry = (p) => { if (!p) return null; for (const [dir, m] of Object.entries(mergedWt)) if (p === dir || p.startsWith(`${dir}/`)) return { dir, ...m }; return null; };
+  const mergedOf = (agent) => (agent.remote ? null : mergedEntry(agent.worktreePath || agent.cwd));
+  async function refreshMerged(force = false) {
+    if (!embedded) return;
+    try { const next = await desktopCall('worktree-merged', { force }); if (JSON.stringify(next) !== JSON.stringify(mergedWt)) { mergedWt = next || {}; renderSidebar(); paintChangesChip(); } } catch {}
+  }
+  if (embedded) { setTimeout(() => refreshMerged(), 3000); setInterval(() => refreshMerged(), 8000); addEventListener('focus', () => refreshMerged()); }
   function renderSidebar() {
     if (sidebarDrag || paneKey) return;
     trackStates();
@@ -1291,6 +1311,10 @@ function initialize() {
       const pill = row.querySelector('.state-pill');
       pill.className = `state-pill ${st}`;
       pill.innerHTML = st === 'needs' ? 'Needs you' : st === 'done' ? 'Active' : snoozed[agent.id] !== undefined ? `${icon('clock')}` : '';
+      const merged = mergedOf(agent), mergedOn = !!merged && !merged.kept;
+      row.classList.toggle('merged', mergedOn);
+      if (mergedOn && !pill.innerHTML) { pill.className = 'state-pill merged'; pill.textContent = 'Merged'; }
+      row.title = mergedOn ? `${merged.branch} is merged into ${merged.base}. Right-click > Keep working here to hide this.` : '';
       const label = titleOf(agent);
       row.querySelector('.session-name').textContent = label;
       // the second line says who: the agent's name, or its tool when the name is just a generated one
@@ -2028,9 +2052,9 @@ function initialize() {
   const plusMinus = (a, d) => `<span class="add">+${a}</span> <span class="del">−${d}</span>`;
   function paintChangesChip() {
     const agent = byId.get(selectedId), c = agent && changeCache.get(agent.id)?.data, chip = $('changes-chip');
-    const n = c?.git ? c.files.length : 0;
-    chip.hidden = !n;
-    if (n) chip.innerHTML = `${icon('branch')}<span>${n} file${n === 1 ? '' : 's'}</span> ${plusMinus(c.add, c.del)}`;
+    // the chat box keeps no changes chip: the branch pill top right says it (and opens the changes)
+    chip.hidden = true;
+    const m = agent && mergedOf(agent), mergedOn = !!m && !m.kept;
     // the branch this session works on, top right: a worktree or the main checkout, and whether it is only local
     const pill = $('branch-pill');
     pill.hidden = !c?.git;
@@ -2039,7 +2063,8 @@ function initialize() {
         !c.published && c.remote && c.branch && ['local only', 'Only on this machine: not pushed to the remote yet'],
         !c.remote && ['no remote', 'This repository has no remote'],
         c.published && c.ahead && [`↑${c.ahead}`, `${c.ahead} commit${c.ahead === 1 ? '' : 's'} not pushed`]].filter(Boolean);
-      pill.innerHTML = `${icon('branch')}<span class="branch-name">${escapeHtml(c.branch || 'detached HEAD')}</span>${tags.map(([t, tip]) => `<span class="branch-tag${t === 'local only' ? ' local' : ''}" title="${escapeHtml(tip)}">${escapeHtml(t)}</span>`).join('')}`;
+      if (mergedOn || (m && !m.kept)) tags.unshift(['merged', `Merged into ${m.base}. A commit or an edit here ends this.`]);
+      pill.innerHTML = `${icon('branch')}<span class="branch-name">${escapeHtml(c.branch || 'detached HEAD')}</span>${tags.map(([t, tip]) => `<span class="branch-tag${t === 'local only' ? ' local' : t === 'merged' ? ' merged' : ''}" title="${escapeHtml(tip)}">${escapeHtml(t)}</span>`).join('')}`;
       pill.title = `${c.branch || 'Detached HEAD'}${c.worktree ? ' · worktree' : ' · main checkout'}${c.upstream ? ` · tracks ${c.upstream}` : c.published ? ' · on origin' : c.remote ? ' · only local' : ''}\nClick for changes`;
     }
   }
@@ -3278,8 +3303,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       $('new-project').dataset.sig = w.path; $('new-project').innerHTML = label;
       const img = avatarImg(groupDir(group), 'new-logo'); if (img) $('new-project').querySelector('.new-badge').append(img);
     }
-    const siblings = list.filter((x) => x.projectKey === w.projectKey);
-    $('new-branch').hidden = siblings.length < 2;
+    $('new-branch').hidden = false; // always: New worktree… lives in it, even before a project has one
     $('new-branch').innerHTML = `${icon('branch')}<span>${escapeHtml(w.home ? 'Main checkout' : w.branch || w.name)}</span>${icon('chevron-down')}`;
     const profile = desktop.profiles[newDraft.kind] || {};
     $('new-agent').innerHTML = `${avatar({ kind: newDraft.kind, name: profile.label || newDraft.kind })}<span>${escapeHtml(profile.label || newDraft.kind)}</span>${icon('chevron-down')}`;
@@ -3428,10 +3452,11 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const items = worktreeList().filter((w) => w.home && !seen.has(w.projectKey) && seen.add(w.projectKey)).map((w) => ({ label: w.project, avatar: projectAvatar(w), check: w.path === newDraft.cwd || newDraft.cwd?.startsWith(`${w.path}/`), run: () => { newDraft.cwd = w.path; renderNew(); $('new-input').focus(); } }));
     dropdown($('new-project'), [...items, '-', { label: 'Add a workspace…', icon: 'plus', run: () => addProject() }], (() => { const r = $('new-project').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
-  $('new-branch').onclick = () => {
+  $('new-branch').onclick = async () => {
+    await refreshMerged(); // which ones are merged, as of now (cheap: a full check at most once a minute)
     const w = worktreeList().find((x) => x.path === newDraft.cwd); if (!w) return;
-    const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
-    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
+    const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', ...(mergedEntry(x.path) && !mergedEntry(x.path).kept ? { tone: 'merged', hint: `merged into ${mergedEntry(x.path).base.split('/').pop()}` } : {}), run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
+    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey, forNew: true }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
   $('new-agent').onclick = () => {
     const items = Object.entries(desktop.profiles).map(([k, p]) => ({ label: p.label || k, icon: k === newDraft.kind ? 'check' : k === 'shell' ? 'terminal' : null, run: () => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); renderNew(); $('new-input').focus(); } }));
@@ -4247,7 +4272,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (item === '-') { el.append(Object.assign(document.createElement('div'), { className: 'pop-sep' })); continue; }
       if (item.heading) { el.append(Object.assign(document.createElement('div'), { className: 'pop-heading', textContent: item.heading })); continue; }
       const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
-      b.className = item.danger ? 'danger' : '';
+      b.className = item.danger ? 'danger' : item.tone || '';
       b.innerHTML = `${item.avatar || (item.icon ? icon(item.icon) : '<span class="pop-gap"></span>')}<span>${escapeHtml(item.label)}${item.hint ? `<small class="pop-hint">${escapeHtml(item.hint)}</small>` : ''}</span>${item.check ? icon('check') : ''}${item.keys ? `<kbd>${escapeHtml(item.keys)}</kbd>` : ''}`;
       if (item.avatar) b.classList.add('with-avatar');
       if (item.action) b.dataset.sessionAction = item.action;

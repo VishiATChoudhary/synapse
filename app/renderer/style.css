@@ -704,8 +704,14 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 
 /* ---- worktrees that work: setup, the board, removal (app.js openWorktreeBoard and friends) */
 .wt-setup { margin: 10px 0 4px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.wt-setup-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 13px; }
-.wt-setup-h span { color: var(--muted); font-size: 12px; }
+.wt-setup { padding: 0; }
+.wt-setup-h { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 13px; cursor: pointer; border-radius: 14px; }
+.wt-setup-h:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.wt-setup-sum { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-setup-chev { color: var(--muted); transition: rotate .15s; }
+.wt-setup.open .wt-setup-chev { rotate: 180deg; }
+.wt-setup-list { padding: 0 14px 10px; }
+.wt-setup-foot { display: flex; align-items: center; gap: 8px; padding-top: 6px; color: var(--muted); font-size: 12px; }
 .wt-link { margin-left: auto; padding: 0; border: 0; background: none; color: var(--sig); font-size: 12px; cursor: pointer; }
 .wt-check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; cursor: pointer; font-size: 13px; }
 .wt-check input { margin: 3px 0 0; accent-color: var(--sig); }
@@ -745,6 +751,7 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .wt-chip.ok { color: #2fa463; background: color-mix(in srgb, #2fa463 14%, transparent); }
 .wt-chip.warn { color: #c98a10; background: color-mix(in srgb, #e0a020 15%, transparent); }
 .wt-chip.bad { color: var(--sig); background: color-mix(in srgb, var(--sig) 13%, transparent); }
+.wt-chip.merged { color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 15%, transparent); }
 .wt-chip.info { color: #3a8dde; background: color-mix(in srgb, #3a8dde 14%, transparent); }
 .wt-num { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .wt-acts { display: flex; gap: 6px; justify-content: flex-end; }

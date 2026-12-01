@@ -9,11 +9,12 @@ import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import pty from 'node-pty';
-import { git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
+import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
+import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
-import { readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
+import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
 import { createEdge, allowTalkRequest, dismissTalkRequest, setMode, removeEdge } from '../ops.mjs';
 import { openRequests, talkPerHour, talkModel, clampPerHour } from '../talk.mjs';
@@ -318,6 +319,39 @@ async function removeWorktree(repo, dir, force = false, { checked = false } = {}
 
 // ---------------------------------------------------------------- worktrees that work (worktree-setup.mjs)
 const WT_PORTS = path.join(DATA, 'worktree-ports.json');
+// which worktrees of every project are merged into their base (the sidebar marks their sessions): checked at most
+// once a minute, the base fetched at most every five minutes so a merge on GitHub shows up
+const mergedCache = { at: 0, data: {}, running: null, fetched: new Map() };
+// work there again (a new commit, or changes not committed yet) ends "merged" at once, without waiting for the next
+// full check
+const stillMerged = (dir, m) => { try { return git(dir, ['rev-parse', 'HEAD']) === m.head && !git(dir, ['status', '--porcelain', '--untracked-files=normal']); } catch { return false; } };
+async function mergedWorktrees(force = false) {
+  if (!force && Date.now() - mergedCache.at < 60000) {
+    for (const [dir, m] of Object.entries(mergedCache.data)) if (!stillMerged(dir, m)) delete mergedCache.data[dir];
+    return mergedCache.data;
+  }
+  if (force && mergedCache.running) await mergedCache.running.catch(() => {}); // a check already under way may predate the change
+  return mergedCache.running ||= (async () => {
+    const c = config(), out = {}, repos = new Set();
+    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} }
+    for (const repo of repos) {
+      try {
+        const base = await baseRef(repo);
+        if (base.includes('/') && Date.now() - (mergedCache.fetched.get(repo) || 0) > 300000) { mergedCache.fetched.set(repo, Date.now()); await freshenBase(repo, base); }
+        for (const w of listWorktrees(repo)) {
+          if (w.home || w.bare || w.missing || !w.branch) continue;
+          const merged = await mergedInto(repo, w.branch, base).catch(() => false);
+          if (!merged) continue;
+          const head = git(repo, ['rev-parse', `refs/heads/${w.branch}`]);
+          const m = { branch: w.branch, base, head, merged: true, kept: c.worktreeKeep?.[w.path] === head };
+          if (stillMerged(w.path, m)) out[w.path] = m;
+        }
+      } catch {}
+    }
+    mergedCache.data = out; mergedCache.at = Date.now(); mergedCache.running = null;
+    return out;
+  })();
+}
 // the agents in a worktree: who, and whether one is working
 function agentsIn(dir) {
   return discovery.agents.filter((a) => !a.exited && (within(dir, a.cwd) || a.worktreePath === dir))
@@ -328,10 +362,10 @@ async function worktreeBoard(repo) {
   const base = await baseRef(repo);
   const c = config(), settings = wtSettings(repo);
   const list = listWorktrees(repo).filter((w) => !w.bare);
-  const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
+  const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), kept: !!c.worktreeKeep?.[w.path] && c.worktreeKeep[w.path] === (w.branch ? (() => { try { return git(repo, ['rev-parse', `refs/heads/${w.branch}`]); } catch { return ''; } })() : ''), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
   const over = await wtOverlaps(items, base);
   // merged (its commits are in base, pushed or not), nothing uncommitted, no agent, no commit for a day: safe to go
-  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
+  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
   return { repo, base, items, overlaps: over, tidy, settings };
 }
 
@@ -901,7 +935,8 @@ function createWindow({ show = !startedHidden() } = {}) {
     if (command === 'browser-forward' && win?.webContents.navigationHistory.canGoForward()) win.webContents.navigationHistory.goForward();
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // a link clicked in a chat or a terminal: where Settings > Browser > Open links in says
+  win.webContents.setWindowOpenHandler(({ url }) => { openChatLink(url); return { action: 'deny' }; });
 }
 
 // ---------------------------------------------------------------- first launch
@@ -967,6 +1002,7 @@ function noReload() {
 
 app.whenReady().then(() => {
   agentBrowser.start();
+  sweepRemoved(path.join(DATA, 'worktrees')); // folders an earlier removal had not finished deleting
   orchestrator.start();
   media.start();
   ensureCanvas().catch(() => {}); // the GUI's server, started with the app rather than when the window asks
@@ -1180,6 +1216,8 @@ const webOpts = (c = config()) => {
 const web = createWeb({ root: ROOT, dataDir: DATA, cards, settings: () => webOpts(),
   signIns: { loginsFor: (url) => signIns.loginsFor(url), secret: (base) => signIns.secret(base), add: (l) => logins.add(l) },
   openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); } });
+const openChatLink = (url) => openLink(url, config().linkOpen || 'default', { openSynapse: (u) => web.open(u), openDefault: (u) => shell.openExternal(u) });
+handle('links:targets', () => ({ targets: linkTargets(), current: config().linkOpen || 'default' }));
 const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http'); } catch { return false; } };
 handle('web:open', ({ url } = {}) => { web.open(typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''); });
 handle('web:sources', () => chromeImport.sources());
@@ -1450,7 +1488,7 @@ handle('project:rename', ({ key, name }) => {
   if (name && all.some((p) => p.key !== key && p.label.toLowerCase() === name.toLowerCase())) throw new Error('another workspace already has that name');
   return renameProject(key, name);
 });
-const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
+const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, linkOpen: c.linkOpen || 'default', browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
 // how agents are tidied (Done to Idle, Archived, ended): the GUI keeps it with its other preferences
 const TIDY_DEFAULT = { idle: GC_DAY, archive: 3 * GC_DAY, close: 7 * GC_DAY };
 const cleanTidy = (t = {}) => Object.fromEntries(Object.entries(TIDY_DEFAULT).map(([k, d]) => { const n = Number(t?.[k]); return [k, Number.isFinite(n) && n >= 0 && n <= 365 * GC_DAY ? n : d]; }));
@@ -1538,6 +1576,7 @@ handle('settings:set', (patch) => {
   if (patch.web && typeof patch.web === 'object') { c.web = webOpts({ web: { ...(c.web || {}), ...patch.web } }); }
   if ('browserAskSites' in patch) c.browserAskSites = !!patch.browserAskSites;
   if ('synapseBrowserOnly' in patch) c.synapseBrowserOnly = !!patch.synapseBrowserOnly;
+  if ('linkOpen' in patch) { if (!validTarget(patch.linkOpen)) throw new Error('Pick where links open from the list.'); c.linkOpen = patch.linkOpen; }
   if ('safeWorktreeDelete' in patch) c.safeWorktreeDelete = !!patch.safeWorktreeDelete;
   // what a new worktree or workspace opens with: a shell, or one of the agents (a profile)
   if ('openWith' in patch) c.openWith = patch.openWith === 'new' || (typeof patch.openWith === 'string' && Object.hasOwn(c.profiles || {}, patch.openWith)) ? patch.openWith : 'new';
@@ -1560,6 +1599,16 @@ handle('settings:set', (patch) => {
 });
 handle('worktree:add', ({ repo, name, base }) => addWorktree(repo, name, base));
 handle('worktree:board', ({ repo }) => worktreeBoard(repo));
+handle('worktree:merged', ({ force } = {}) => mergedWorktrees(!!force));
+// keep working on a merged worktree: its merged mark goes until the branch moves again (new commits, merged again)
+handle('worktree:keep', ({ path: dir, keep }) => {
+  const c = config(), m = mergedCache.data[dir];
+  c.worktreeKeep = { ...(c.worktreeKeep || {}) };
+  if (keep && m) c.worktreeKeep[dir] = m.head; else delete c.worktreeKeep[dir];
+  writeJSON(FILES.app, c);
+  if (m) m.kept = !!keep;
+  return mergedCache.data;
+});
 handle('worktree:settings', ({ repo, patch }) => (patch ? wtSaveSettings(repo, patch) : wtSettings(repo)));
 handle('worktree:loss', async ({ repo, dir }) => ({ ...(await lossReport(repo, dir)), blocked: gcBlocked(dir), agents: agentsIn(dir) }));
 handle('worktree:catchup', async ({ repo, dir }) => { const why = gcBlocked(dir); if (why) throw new Error(`Not now: ${why}.`); return catchUp(dir, await baseRef(repo)); });

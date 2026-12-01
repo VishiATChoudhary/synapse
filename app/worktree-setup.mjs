@@ -37,7 +37,10 @@ export function detect(repo) {
     portFrom: 3001,
     database: env.DATABASE_URL ? '{project}_{branch}' : '',
     compose: ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'].some(has),
-    cloneModules: process.platform === 'darwin' && has('node_modules'),
+    // the slow steps are yours to turn on: by default a new worktree is ready at once (files copied, its own port)
+    cloneModules: false,
+    runInstall: false,
+    runScript: false,
     tidyMerged: true,
   };
 }
@@ -51,7 +54,7 @@ export function readSettings(repo) {
   return { ...s, saved: Object.keys(saved).length > 0, found };
 }
 export function saveSettings(repo, patch) {
-  const keep = ['include', 'install', 'setup', 'portFrom', 'database', 'compose', 'cloneModules', 'tidyMerged'];
+  const keep = ['include', 'install', 'setup', 'portFrom', 'database', 'compose', 'cloneModules', 'runInstall', 'runScript', 'tidyMerged'];
   const s = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => keep.includes(k)));
   if (typeof s.include === 'string') s.include = s.include.split(',').map((x) => x.trim()).filter(Boolean);
   if (s.setup && (path.isAbsolute(s.setup) || s.setup.split(/[\\/]/).includes('..'))) throw new Error('The setup script is a path inside the project.');
@@ -164,7 +167,9 @@ function moduleDirs(repo) {
 
 // steps: [{ id, label, state: wait|run|done|skip|fail, detail }]; onStep gets them every time one changes
 export async function setupWorktree({ repo, dir, branch, settings, registry, choose = {}, onStep = () => {}, onLog = () => {} }) {
-  const want = { copy: true, modules: true, runtime: true, install: true, script: true, ...choose };
+  // fast by default: copying the files git leaves out and a port take a moment; node_modules, install and the script only
+  // when the project's settings (or this one worktree) ask for them
+  const want = { copy: true, runtime: true, modules: !!settings.cloneModules, install: !!settings.runInstall, script: !!settings.runScript, ...choose };
   const steps = [];
   const step = (id, label) => { const s = { id, label, state: 'wait', detail: '' }; steps.push(s); return s; };
   const set = (s, state, detail = s.detail) => { Object.assign(s, { state, detail }); onStep(steps.map((x) => ({ ...x }))); };
@@ -189,7 +194,7 @@ export async function setupWorktree({ repo, dir, branch, settings, registry, cho
   } else set(copy, 'skip');
 
   // 2. node_modules, cloned (APFS clonefile: instant and shares disk until a file changes)
-  if (want.modules && settings.cloneModules && process.platform === 'darwin') {
+  if (want.modules && process.platform === 'darwin') {
     set(mods, 'run');
     const t0 = Date.now(), dirs = moduleDirs(repo);
     let n = 0;
@@ -235,6 +240,22 @@ export async function baseRef(repo) {
   for (const b of ['origin/main', 'origin/master', 'main', 'master']) if (await tryRun(repo, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])) return b;
   return 'HEAD';
 }
+// a branch is merged into base when it had commits of its own and they are all in base: merged as is (contained),
+// squashed or rebased (merging it into base would change nothing: git merge-tree gives base's own tree)
+export async function mergedInto(repo, branch, base, known = {}) {
+  const ref = `refs/heads/${branch}`;
+  let { ahead, contained } = known;
+  if (ahead == null) ahead = Number((await tryRun(repo, ['rev-list', '--count', `${base}..${ref}`])) || 0);
+  if (contained == null) contained = await tryRun(repo, ['merge-base', '--is-ancestor', ref, base]).then(() => true, () => false);
+  if (ahead === 0) {
+    // contained: only a branch that ever moved (a fresh one sits on base's history without having been merged)
+    if (!contained) return false;
+    return (await tryRun(repo, ['reflog', 'show', '--format=%H', ref])).split('\n').filter(Boolean).length > 1;
+  }
+  const [merge, own] = await Promise.all([tryRun(repo, ['merge-tree', '--write-tree', base, ref]), tryRun(repo, ['rev-parse', `${base}^{tree}`])]);
+  const tree = merge.split('\n')[0].trim();
+  return !!tree && tree === own;
+}
 async function sizeOf(dir) { try { const { stdout } = await exec('du', ['-sk', dir], { timeout: 20000 }); return Number(stdout.split(/\s/)[0]) * 1024; } catch { return null; } }
 const sizes = new Map(); // dir -> { at, bytes }: du is slow, so at most every ten minutes
 export async function worktreeState(repo, w, base) {
@@ -250,14 +271,7 @@ export async function worktreeState(repo, w, base) {
   const [behind, ahead] = ab.split(/\s+/).map(Number);
   let size = sizes.get(dir);
   if (!size || Date.now() - size.at > 600000) { size = { at: Date.now(), bytes: await sizeOf(dir) }; sizes.set(dir, size); }
-  // merged by a squash or rebase: its changes are already in base (git cherry marks each commit "-")
-  // contained in base counts only for a branch that ever had commits of its own (a fresh one is not "merged")
-  const moved = !w.home && w.branch && mergedTo === 'yes' && ahead === 0 ? (await tryRun(repo, ['reflog', 'show', '--format=%H', `refs/heads/${w.branch}`])).split('\n').filter(Boolean).length > 1 : false;
-  let merged = mergedTo === 'yes' && ahead === 0 && !!w.branch && !w.home && moved;
-  if (!merged && !w.home && w.branch && ahead > 0) {
-    const cherry = (await tryRun(repo, ['cherry', base, `refs/heads/${w.branch}`])).split('\n').filter(Boolean);
-    merged = cherry.length > 0 && cherry.every((l) => l.startsWith('-'));
-  }
+  const merged = !w.home && !!w.branch && await mergedInto(repo, w.branch, base, { ahead, contained: mergedTo === 'yes' });
   return { ...w, changed: status.length, files: status.slice(0, 50).map((l) => l.slice(3)), ahead: ahead || 0, behind: behind || 0, unpushed: Number(unpushed) || 0, merged, size: size.bytes, lastCommit: Number(lastCommit) * 1000 || null };
 }
 // the files a worktree changes against base (committed since it branched, and not committed yet)

@@ -472,7 +472,7 @@ body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26
 .from-pick .c { flex: none; font: 12px var(--font-body); color: var(--color-muted); }
 .from-chev { display: grid; color: var(--color-muted); transition: rotate .2s var(--bx-out); }
 .branch-from.open .from-chev { rotate: 180deg; }
-.from-pop { flex-basis: 100%; margin-left: 50px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--color-paper); border-radius: var(--bx-pop-radius); box-shadow: var(--bx-pop-shadow); animation: bx-pop .22s var(--bx-pop); transform-origin: top center; }
+.from-pop { flex-basis: calc(100% - 50px); min-width: 0; box-sizing: border-box; margin-left: 50px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--color-paper); border-radius: var(--bx-pop-radius); box-shadow: var(--bx-pop-shadow); animation: bx-pop .22s var(--bx-pop); transform-origin: top center; }
 [data-theme='night'] .from-pop { background: var(--color-hover); }
 @keyframes bx-pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .from-pop[hidden] { display: none; }
@@ -506,3 +506,6 @@ body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26
 .web-check small { color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .web-import-out { padding: 0 16px 12px; }
 .web-import-out:empty { display: none; }
+
+/* a dialog never scrolls sideways (a list wider than the card used to push everything left) */
+.modal-card:not([data-kind="settings"]) { overflow-x: hidden; }

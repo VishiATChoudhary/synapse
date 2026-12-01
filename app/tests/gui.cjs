@@ -242,19 +242,20 @@ async function reach(a, b) {
     console.log('PASS GUI header is the title bar: drag strips, clickable controls, settings in the sidebar');
   }
 
-  // Changes: a new file shows on the composer chip and in the panel; Commit clears it
+  // Changes: a new file shows in the changes panel (the branch pill opens it; the chat box has no chip); Commit clears it
   fs.writeFileSync(path.join(repo, 'notes.txt'), 'one\ntwo\n');
   await click(session('parent'));
-  await until(() => ui(`!document.querySelector('#changes-chip').hidden && document.querySelector('#changes-chip').textContent.includes('1 file')`), 'changes chip shows the new file');
-  await click('#changes-chip');
+  await until(() => ui(`!document.querySelector('#branch-pill').hidden`), 'branch pill shown');
+  assert.equal(await ui(`document.querySelector('#changes-chip').hidden`), true, 'no changes chip in the chat box');
+  await click('#branch-pill');
   await until(() => ui(`!!document.querySelector('[data-change-file="notes.txt"]')`), 'changes panel lists the file').catch(async (e) => { console.error('INSPECTOR', await ui(`document.querySelector('#inspector').hidden + ' ' + document.querySelector('#inspector').innerText.slice(0, 400)`)); throw e; });
   assert.equal(await ui(`document.querySelector('[data-change-file="notes.txt"] .add').textContent`), '+2');
   await click('[data-git="commit"]');
   await ui(`document.querySelector('#commit-message').value = 'Add notes'; document.querySelector('#action-form').requestSubmit()`);
-  await until(() => ui(`document.querySelector('#changes-chip').hidden && !document.querySelector('[data-change-file]')`), 'commit clears the changes');
+  await until(() => ui(`!document.querySelector('[data-change-file]')`), 'commit clears the changes');
   assert.equal(execFileSync('git', ['-C', repo, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).trim(), 'Add notes');
   await click('[data-action="close-inspector"]');
-  console.log('PASS Changes panel: chip, changed files, commit from the GUI');
+  console.log('PASS Changes panel: branch pill, changed files, commit from the GUI');
 
   // the branch, top right: its name, and "local only" until it is on the remote
   const branchName = execFileSync('git', ['-C', repo, 'branch', '--show-current'], { encoding: 'utf8' }).trim();

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('synapse', {
   pathForFile: (file) => webUtils.getPathForFile(file),
   onState: (fn) => on('state', fn),
   onNotch: (fn) => on('window:notch', fn),
+  linkTargets: () => call('links:targets', {}),
   web: {
     open: (url) => call('web:open', { url }),
     sources: () => call('web:sources'),
@@ -88,7 +89,7 @@ contextBridge.exposeInMainWorld('synapse', {
     rename: (key, name) => call('project:rename', { key, name }),
     onCloneProgress: (fn) => on('clone:progress', fn),
   },
-  worktree: { list: (repo) => call('worktree:list', { repo }), open: (a) => call('worktree:open', a), fetch: (repo) => call('worktree:fetch', { repo }), prs: (repo, choices) => call('worktree:prs', { repo, choices }), add: (a) => call('worktree:add', a), base: (repo) => call('worktree:base', { repo }), remove: (a) => call('worktree:remove', a), board: (repo) => call('worktree:board', { repo }), settings: (repo, patch) => call('worktree:settings', { repo, patch }), loss: (repo, dir) => call('worktree:loss', { repo, dir }), catchUp: (repo, dir) => call('worktree:catchup', { repo, dir }), setup: (a) => call('worktree:setup', a), onSetupStep: (fn) => on('worktree:setup-step', fn), rename: (path, name) => call('worktree:rename', { path, name }), order: (paths) => call('worktree:order', { paths }) },
+  worktree: { list: (repo) => call('worktree:list', { repo }), open: (a) => call('worktree:open', a), fetch: (repo) => call('worktree:fetch', { repo }), prs: (repo, choices) => call('worktree:prs', { repo, choices }), add: (a) => call('worktree:add', a), base: (repo) => call('worktree:base', { repo }), remove: (a) => call('worktree:remove', a), board: (repo) => call('worktree:board', { repo }), merged: (force) => call('worktree:merged', { force }), keep: (path, keep) => call('worktree:keep', { path, keep }), settings: (repo, patch) => call('worktree:settings', { repo, patch }), loss: (repo, dir) => call('worktree:loss', { repo, dir }), catchUp: (repo, dir) => call('worktree:catchup', { repo, dir }), setup: (a) => call('worktree:setup', a), onSetupStep: (fn) => on('worktree:setup-step', fn), rename: (path, name) => call('worktree:rename', { path, name }), order: (paths) => call('worktree:order', { paths }) },
   // the worktree cleanup (settings: Cleanup): what is due, run it now, and what a run did
   gc: { preview: () => call('gc:preview'), run: () => call('gc:run'), onDone: (fn) => on('gc:done', fn) },
   settings: { usage: () => call('talk:usage'), get: () => call('settings:get'), set: (patch) => call('settings:set', patch) },
