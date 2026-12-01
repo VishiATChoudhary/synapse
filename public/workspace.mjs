@@ -2052,14 +2052,9 @@ function initialize() {
   const plusMinus = (a, d) => `<span class="add">+${a}</span> <span class="del">−${d}</span>`;
   function paintChangesChip() {
     const agent = byId.get(selectedId), c = agent && changeCache.get(agent.id)?.data, chip = $('changes-chip');
-    const n = c?.git ? c.files.length : 0;
-    // nothing changed and its branch is merged: the chip says so, in purple
-    const m = !n && agent && mergedOf(agent), mergedOn = !!m && !m.kept;
-    chip.hidden = !n && !mergedOn;
-    chip.classList.toggle('merged', mergedOn);
-    chip.title = mergedOn ? `${m.branch} is merged into ${m.base}. A commit or an edit here ends this; right-click the session to hide it.` : '';
-    if (n) chip.innerHTML = `${icon('branch')}<span>${n} file${n === 1 ? '' : 's'}</span> ${plusMinus(c.add, c.del)}`;
-    else if (mergedOn) chip.innerHTML = `${icon('branch')}<span>Merged into ${escapeHtml(m.base.split('/').pop())}</span>`;
+    // the chat box keeps no changes chip: the branch pill top right says it (and opens the changes)
+    chip.hidden = true;
+    const m = agent && mergedOf(agent), mergedOn = !!m && !m.kept;
     // the branch this session works on, top right: a worktree or the main checkout, and whether it is only local
     const pill = $('branch-pill');
     pill.hidden = !c?.git;

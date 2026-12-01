@@ -93,6 +93,9 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await until(mergedRow, 'session in a merged worktree is purple', 40000);
   await until(() => ui(`/merged/.test(document.getElementById('branch-pill')?.textContent || '')`), 'branch pill says merged', 30000);
   assert.equal(await ui(`!!document.querySelector('.project-merged')`), false, 'no merged count on the project');
+  assert.equal(await ui(`document.getElementById('changes-chip').hidden`), true, 'no changes chip in the chat box');
+  await ui(`document.getElementById('branch-pill').click()`);
+  await until(() => ui(`/Changes/.test(document.getElementById('inspector')?.textContent || '')`), 'the branch pill opens the changes');
   await shot('session-merged');
   const refresh = () => js(`document.getElementById('workspace-frame').contentWindow.postMessage({ type: 'synapse:merged-changed' }, '*')`);
   await desktop('worktree-keep', { path: wt('old'), keep: true }); await refresh();
