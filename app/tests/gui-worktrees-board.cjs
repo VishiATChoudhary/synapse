@@ -36,6 +36,7 @@ execFileSync('git', ['-C', wt('old'), 'commit', '--amend', '-q', '--no-edit'], {
 // the merged one carries a real project's weight: a node_modules of 150,000 files (removing it with git worktree remove
 // took longer than the app waited, and the clean up failed with "spawnSync git ETIMEDOUT")
 for (let i = 0; i < 600; i++) { const d = path.join(wt('old'), 'node_modules', `p${i}`); fs.mkdirSync(d, { recursive: true }); for (let j = 0; j < 250; j++) fs.writeFileSync(path.join(d, `f${j}.js`), 'x'); }
+for (const b of ['claude/inv-1425-staging-latency', 'codex/agent-onboarding-staging-with-a-really-long-name-that-goes-on', 'codex/composio-staging']) git(repo, 'update-ref', `refs/remotes/origin/${b}`, 'HEAD');
 git(repo, 'merge', '-q', '--squash', 'old'); git(repo, 'commit', '-qm', 'squash old'); git(repo, 'push', '-q', 'origin', 'HEAD:main');
 
 fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [repo, wt('one'), wt('two'), wt('old')], skipLogin: true, openWith: 'shell', profiles: { shell: { command: 'cat', label: 'Shell' } } }));
@@ -115,6 +116,20 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await js(`document.querySelector('[data-mode="new"]').click()`);
   await until(() => js(`document.querySelectorAll('.wt-setup .wt-check').length === 5`), 'setup choices');
   assert.match(await js(`document.querySelector('.wt-setup').textContent`), /\.synapse\/worktrees\.json/);
+  // the From list with long branch names stays inside the dialog, which never scrolls sideways
+  await js(`document.querySelector('.from-pick').click()`);
+  await until(() => js(`!document.querySelector('.from-pop').hidden`), 'From list open');
+  await js(`const f = document.querySelector('.from-find'); f.value = 'staging'; f.dispatchEvent(new Event('input'))`);
+  await sleep(300);
+  const geo = await js(`(() => { const card = document.querySelector('.modal-card').getBoundingClientRect(), pop = document.querySelector('.from-pop').getBoundingClientRect(); return { scrollLeft: document.querySelector('.modal-card').scrollLeft, popRight: pop.right, cardRight: card.right, popLeft: pop.left, cardLeft: card.left }; })()`);
+  assert.equal(geo.scrollLeft, 0, 'no sideways scroll'); assert.ok(geo.popRight <= geo.cardRight + 1 && geo.popLeft >= geo.cardLeft, JSON.stringify(geo));
+  await shot('from-list');
+  await js(`document.querySelector('.from-find').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  // Setup is one line until opened
+  assert.equal(await js(`document.querySelector('.wt-setup-list').hidden`), true);
+  assert.match(await js(`document.querySelector('.wt-setup-sum').textContent`), /\.env files · node_modules · own port · install · setup script/);
+  await js(`document.querySelector('.wt-setup-h').click()`);
+  assert.equal(await js(`document.querySelector('.wt-setup-list').hidden`), false);
   await shot('new-worktree');
   await js(`const i = document.querySelector('#modal-body input:not([type=checkbox])'); i.value = 'search'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   const dir = wt('search');

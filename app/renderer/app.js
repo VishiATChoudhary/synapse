@@ -1808,15 +1808,26 @@ async function setupChoices(project, box) {
     ['install', 'Install dependencies', s.install || 'none found', !!s.install],
     ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup],
   ];
-  const head = el('div', 'wt-setup-h'); head.append(el('b', '', 'Setup'), el('span', '', s.saved ? 'from .synapse/worktrees.json' : 'found in this project'));
-  const edit = el('button', 'wt-link', 'Settings'); edit.type = 'button'; edit.onclick = () => worktreeSettings(project); head.append(edit);
-  box.replaceChildren(head);
+  // one line saying what will be done; open it to change a step
+  const head = el('button', 'wt-setup-h'); head.type = 'button'; head.setAttribute('aria-expanded', 'false');
+  const summary = el('span', 'wt-setup-sum');
+  head.append(el('b', '', 'Setup'), summary, el('span', 'wt-setup-chev', '⌄'));
+  const edit = el('button', 'wt-link', 'Settings'); edit.type = 'button'; edit.onclick = () => worktreeSettings(project);
+  const list = el('div', 'wt-setup-list'); list.hidden = true;
+  head.onclick = () => { list.hidden = !list.hidden; head.setAttribute('aria-expanded', String(!list.hidden)); box.classList.toggle('open', !list.hidden); };
+  const short = { copy: '.env files', modules: 'node_modules', runtime: 'own port', install: 'install', script: 'setup script' };
   const boxes = {};
+  const paintSummary = () => { const on = Object.entries(boxes).filter(([, c]) => c.checked).map(([k]) => short[k]); summary.textContent = on.length ? on.join(' · ') : 'nothing, a plain checkout'; };
   for (const [id, label, sub, on] of rows) {
     const l = el('label', 'wt-check' + (on ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !on && id !== 'runtime';
+    c.onchange = paintSummary;
     const t = el('span'); t.append(el('b', '', label), el('small', '', sub));
-    l.append(c, t); box.append(l); boxes[id] = c;
+    l.append(c, t); list.append(l); boxes[id] = c;
   }
+  const foot = el('div', 'wt-setup-foot'); foot.append(el('span', '', s.saved ? 'From .synapse/worktrees.json' : 'Found in this project'), edit);
+  list.append(foot);
+  box.replaceChildren(head, list);
+  paintSummary();
   return () => Object.fromEntries(Object.entries(boxes).map(([k, c]) => [k, c.checked]));
 }
 
