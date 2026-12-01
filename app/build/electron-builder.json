@@ -37,6 +37,7 @@
     "app/main.mjs",
     "app/preload.cjs",
     "app/agent-browser.mjs",
+    "app/link-open.mjs",
     "app/worktree-setup.mjs",
     "app/orchestrator.mjs",
     "app/media.mjs",

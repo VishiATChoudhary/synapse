@@ -91,9 +91,16 @@ export function renderMarkdown(value) {
       try { safe = ['https:', 'http:'].includes(new URL(url).protocol); } catch {}
       return keep(safe ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>` : `<span title="${escapeHtml(url)}">${escapeHtml(label)}</span>`);
     });
-    // bare web addresses link too; a trailing full stop or bracket belongs to the sentence
-    result = result.replace(/\bhttps?:\/\/[^\s<>"'`\]\u0001]+/g, (raw) => {
-      const url = raw.replace(/[.,;:!?)]+$/, '');
+    // bare web addresses link too; a trailing full stop, bracket or markdown mark (the ** of **https://...**)
+    // belongs to the sentence, but a ) that closes a ( inside the address stays (wikipedia.org/wiki/X_(y))
+    result = result.replace(/(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`\]\u0001]+/g, (raw) => {
+      let url = raw;
+      for (let cut = true; cut;) {
+        cut = false;
+        const t = url.replace(/[.,;:!?*_~]+$/, '');
+        if (t !== url) { url = t; cut = true; }
+        if (url.endsWith(')') && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) { url = url.slice(0, -1); cut = true; }
+      }
       return keep(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`) + raw.slice(url.length);
     });
     return escapeHtml(result)

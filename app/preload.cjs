@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('synapse', {
   pathForFile: (file) => webUtils.getPathForFile(file),
   onState: (fn) => on('state', fn),
   onNotch: (fn) => on('window:notch', fn),
+  linkTargets: () => call('links:targets', {}),
   web: {
     open: (url) => call('web:open', { url }),
     sources: () => call('web:sources'),

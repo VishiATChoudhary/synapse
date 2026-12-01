@@ -12,6 +12,7 @@ import pty from 'node-pty';
 import { git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
+import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
 import { readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
@@ -901,7 +902,8 @@ function createWindow({ show = !startedHidden() } = {}) {
     if (command === 'browser-forward' && win?.webContents.navigationHistory.canGoForward()) win.webContents.navigationHistory.goForward();
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // a link clicked in a chat or a terminal: where Settings > Browser > Open links in says
+  win.webContents.setWindowOpenHandler(({ url }) => { openChatLink(url); return { action: 'deny' }; });
 }
 
 // ---------------------------------------------------------------- first launch
@@ -1180,6 +1182,8 @@ const webOpts = (c = config()) => {
 const web = createWeb({ root: ROOT, dataDir: DATA, cards, settings: () => webOpts(),
   signIns: { loginsFor: (url) => signIns.loginsFor(url), secret: (base) => signIns.secret(base), add: (l) => logins.add(l) },
   openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); } });
+const openChatLink = (url) => openLink(url, config().linkOpen || 'default', { openSynapse: (u) => web.open(u), openDefault: (u) => shell.openExternal(u) });
+handle('links:targets', () => ({ targets: linkTargets(), current: config().linkOpen || 'default' }));
 const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http'); } catch { return false; } };
 handle('web:open', ({ url } = {}) => { web.open(typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''); });
 handle('web:sources', () => chromeImport.sources());
@@ -1450,7 +1454,7 @@ handle('project:rename', ({ key, name }) => {
   if (name && all.some((p) => p.key !== key && p.label.toLowerCase() === name.toLowerCase())) throw new Error('another workspace already has that name');
   return renameProject(key, name);
 });
-const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
+const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, linkOpen: c.linkOpen || 'default', browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
 // how agents are tidied (Done to Idle, Archived, ended): the GUI keeps it with its other preferences
 const TIDY_DEFAULT = { idle: GC_DAY, archive: 3 * GC_DAY, close: 7 * GC_DAY };
 const cleanTidy = (t = {}) => Object.fromEntries(Object.entries(TIDY_DEFAULT).map(([k, d]) => { const n = Number(t?.[k]); return [k, Number.isFinite(n) && n >= 0 && n <= 365 * GC_DAY ? n : d]; }));
@@ -1538,6 +1542,7 @@ handle('settings:set', (patch) => {
   if (patch.web && typeof patch.web === 'object') { c.web = webOpts({ web: { ...(c.web || {}), ...patch.web } }); }
   if ('browserAskSites' in patch) c.browserAskSites = !!patch.browserAskSites;
   if ('synapseBrowserOnly' in patch) c.synapseBrowserOnly = !!patch.synapseBrowserOnly;
+  if ('linkOpen' in patch) { if (!validTarget(patch.linkOpen)) throw new Error('Pick where links open from the list.'); c.linkOpen = patch.linkOpen; }
   if ('safeWorktreeDelete' in patch) c.safeWorktreeDelete = !!patch.safeWorktreeDelete;
   // what a new worktree or workspace opens with: a shell, or one of the agents (a profile)
   if ('openWith' in patch) c.openWith = patch.openWith === 'new' || (typeof patch.openWith === 'string' && Object.hasOwn(c.profiles || {}, patch.openWith)) ? patch.openWith : 'new';

@@ -2755,10 +2755,19 @@ async function openSettings(start) {
     const statsRow = row('In the browser now', '', button('Sign out everywhere', async () => { await synapse.web.clear('cookies'); toast('Signed out of every site in Synapse Browser'); paintStats(); }),
       button('Clear everything', async () => { await synapse.web.clear('all'); toast('Cleared cookies, site data and cache'); paintStats(); }));
     statsRow.querySelector('.set-text').append(statsOut);
+    // where a link clicked in a chat or terminal opens
+    const linkSel = el('select', 'set-input'); linkSel.setAttribute('aria-label', 'Open links in');
+    linkSel.append(el('option', '', 'Loading…'));
+    synapse.linkTargets().then(({ targets, current }) => {
+      linkSel.replaceChildren(...targets.map((t) => { const o = el('option', '', t.label); o.value = t.id; return o; }));
+      linkSel.value = targets.some((t) => t.id === current) ? current : 'default';
+    }).catch(() => {});
+    linkSel.onchange = async () => { try { s = await synapse.settings.set({ linkOpen: linkSel.value }); toast(`Links open in ${linkSel.selectedOptions[0]?.textContent}`); } catch (e) { toast(e.message, true); } };
     pane('browser', 'Synapse Browser is your own browser (⇧⌘B), with your passwords, cards and sign-ins. Below it, the browser next to each chat that agents drive.',
       group('Synapse Browser',
         row('Open Synapse Browser', 'Tabs in a sidebar, ads blocked, tabs you leave alone go to sleep. No history is kept. ⇧⌘B from anywhere.', button('Open', () => { close(); synapse.web.open(); }, 'primary')),
         row('Default browser', 'Links you click in other apps open in Synapse Browser.', defBtn),
+        row('Open links in', 'Where a link you click in a chat or terminal opens: Synapse Browser, your default browser, or a browser and profile you pick.', linkSel),
         row('Theme', 'The browser’s sidebar and bars.', seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], W.theme || 'system', (v) => saveWeb({ theme: v }))),
         row('Search engine', 'What the address field searches when you type words.', engine),
         row('Block ads and trackers', 'Blocked before they load: pages are faster and lighter.', toggle(W.adblock !== false, async (on) => { await saveWeb({ adblock: on }); })),
