@@ -1674,3 +1674,12 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .notes-foot span:first-child { flex-shrink: 0; white-space: nowrap; }
 .notes-text { min-height: max(240px, calc(100vh - 330px)); }
 .notes-shared { flex: none; max-height: calc(100vh - 330px); }
+
+/* a session in a worktree whose branch is merged into its base: purple, until you keep working there */
+:root { --merged: #8b5cf6; }
+.session-row.merged { box-shadow: inset 2px 0 0 var(--merged); }
+.session-row.merged .session-name { color: color-mix(in oklab, var(--merged) 70%, var(--color-ink)); }
+.state-pill.merged { display: inline-flex; color: var(--merged); background: color-mix(in oklab, var(--merged) 15%, transparent); }
+.project-merged { flex: none; margin-left: auto; padding: 1px 8px; border: 0; border-radius: 999px; background: color-mix(in oklab, var(--merged) 15%, transparent); color: var(--merged); font: 500 11px var(--font-body); cursor: pointer; white-space: nowrap; }
+.project-merged:hover { background: color-mix(in oklab, var(--merged) 24%, transparent); }
+.project-merged + .project-add { margin-left: 2px; }

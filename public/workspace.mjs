@@ -554,6 +554,7 @@ function initialize() {
     if (message?.type === 'synapse:browser-cover') { browserCovered = !!message.covered; placeBrowser(); return; }
     // Settings, Cleanup changed how agents are tidied (the app saved it with the other preferences)
     // a worktree was just opened and Settings says to start on the New session screen there (app.js openIn)
+    if (message?.type === 'synapse:merged-changed') { refreshMerged(true); return; }
     if (message?.type === 'synapse:show-new' && typeof message.cwd === 'string') {
       (async () => { if (!worktreeList().some((w) => w.path === message.cwd)) desktop = await desktopCall('state').catch(() => desktop); showNew(message.cwd); })();
       return;
@@ -1165,9 +1166,11 @@ function initialize() {
     const linkable = !agent.owned || agent.backendId, peers = relations(agent.id);
     const others = state.agents.filter((a) => a.id !== agent.id && (!a.owned || a.backendId) && !a.remote);
     const mine = friends?.signedIn && friends.agents.some((a) => a.id === (agent.backendId || agent.id));
+    const merged = mergedOf(agent);
     return [
       { label: 'Open', icon: 'arrow-right', run: () => navigate('session', agent.id) },
       { label: 'Rename…', icon: 'edit', run: () => { navigate('session', agent.id); renameAgent(); } },
+      ...(merged ? [{ label: merged.kept ? 'Show as merged' : 'Keep working here (hide Merged)', icon: 'branch', run: async () => { await desktopCall('worktree-keep', { path: merged.dir, keep: !merged.kept }).catch((e) => toast(e.message)); await refreshMerged(true); } }] : []),
       ...(linkable ? [
         { heading: 'Synapse' },
         ...(others.length ? [{ label: 'Link to another agent…', icon: 'network', run: () => linkAgent(agent) }] : []),
@@ -1263,6 +1266,16 @@ function initialize() {
   }
 
   let orchestratorPin = null;
+  // worktrees merged into their base (app main.mjs mergedWorktrees): their sessions show purple until you say you keep
+  // working there; checked every minute and when the window comes back
+  let mergedWt = {};
+  const mergedEntry = (p) => { if (!p) return null; for (const [dir, m] of Object.entries(mergedWt)) if (p === dir || p.startsWith(`${dir}/`)) return { dir, ...m }; return null; };
+  const mergedOf = (agent) => (agent.remote ? null : mergedEntry(agent.worktreePath || agent.cwd));
+  async function refreshMerged(force = false) {
+    if (!embedded) return;
+    try { const next = await desktopCall('worktree-merged', { force }); if (JSON.stringify(next) !== JSON.stringify(mergedWt)) { mergedWt = next || {}; renderSidebar(); } } catch {}
+  }
+  if (embedded) { setTimeout(() => refreshMerged(), 3000); setInterval(() => refreshMerged(), 60000); addEventListener('focus', () => refreshMerged()); }
   function renderSidebar() {
     if (sidebarDrag || paneKey) return;
     trackStates();
@@ -1298,6 +1311,10 @@ function initialize() {
       const pill = row.querySelector('.state-pill');
       pill.className = `state-pill ${st}`;
       pill.innerHTML = st === 'needs' ? 'Needs you' : st === 'done' ? 'Active' : snoozed[agent.id] !== undefined ? `${icon('clock')}` : '';
+      const merged = mergedOf(agent), mergedOn = !!merged && !merged.kept;
+      row.classList.toggle('merged', mergedOn);
+      if (mergedOn && !pill.innerHTML) { pill.className = 'state-pill merged'; pill.textContent = 'Merged'; }
+      row.title = mergedOn ? `${merged.branch} is merged into ${merged.base}. Right-click > Keep working here to hide this.` : '';
       const label = titleOf(agent);
       row.querySelector('.session-name').textContent = label;
       // the second line says who: the agent's name, or its tool when the name is just a generated one
@@ -1378,6 +1395,11 @@ function initialize() {
         if (badge.dataset.dir !== dir) { badge.dataset.dir = dir; badge.querySelector('img')?.remove(); badge.classList.remove('has-img'); const img = avatarImg(dir, 'badge-img'); if (img) badge.append(img); }
         const home = group.worktrees.find((w) => w.home && w.managed);
         section.querySelector('.project-session').hidden = !home;
+        // merged worktrees of the project: a purple count that opens its worktree board
+        const mergedHere = Object.entries(mergedWt).filter(([dir, m]) => !m.kept && group.worktrees.some((w) => w.path === dir)).length;
+        let mp = section.querySelector('.project-merged');
+        if (mergedHere && !mp) { mp = document.createElement('button'); mp.type = 'button'; mp.className = 'project-merged desktop-only'; section.querySelector('.project-heading').insertBefore(mp, section.querySelector('.project-add')); }
+        if (mp) { mp.hidden = !mergedHere || !group.managed; mp.textContent = `${mergedHere} merged`; mp.title = 'Worktrees merged into the base branch: open the worktree board'; mp.dataset.board = group.key; }
         if (home) section.querySelector('.project-session').dataset.newSessionCwd = home.path;
         button.querySelector('.count').textContent = group.agents.length;
         button.title = group.managed ? `${group.name} · Drag to reorder` : group.name;
@@ -3285,8 +3307,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       $('new-project').dataset.sig = w.path; $('new-project').innerHTML = label;
       const img = avatarImg(groupDir(group), 'new-logo'); if (img) $('new-project').querySelector('.new-badge').append(img);
     }
-    const siblings = list.filter((x) => x.projectKey === w.projectKey);
-    $('new-branch').hidden = siblings.length < 2;
+    $('new-branch').hidden = false; // always: New worktree… lives in it, even before a project has one
     $('new-branch').innerHTML = `${icon('branch')}<span>${escapeHtml(w.home ? 'Main checkout' : w.branch || w.name)}</span>${icon('chevron-down')}`;
     const profile = desktop.profiles[newDraft.kind] || {};
     $('new-agent').innerHTML = `${avatar({ kind: newDraft.kind, name: profile.label || newDraft.kind })}<span>${escapeHtml(profile.label || newDraft.kind)}</span>${icon('chevron-down')}`;
@@ -3438,7 +3459,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('new-branch').onclick = () => {
     const w = worktreeList().find((x) => x.path === newDraft.cwd); if (!w) return;
     const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
-    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
+    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey, forNew: true }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
   $('new-agent').onclick = () => {
     const items = Object.entries(desktop.profiles).map(([k, p]) => ({ label: p.label || k, icon: k === newDraft.kind ? 'check' : k === 'shell' ? 'terminal' : null, run: () => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); renderNew(); $('new-input').focus(); } }));
@@ -4325,6 +4346,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   };
   document.querySelector('.canvas-link')?.addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('canvas'); } });
   document.querySelector('.brand').addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('overview'); } });
+  $('project-list').addEventListener('click', (event) => { const b = event.target.closest('.project-merged'); if (!b) return; event.stopPropagation(); runDesktop('worktree', { key: b.dataset.board, board: true }); }, true);
   $('project-list').addEventListener('contextmenu', (event) => {
     const row = event.target.closest('.session-row'), agent = row && byId.get(row.dataset.agent);
     if (agent) { event.preventDefault(); dropdown(row, sessionActions(agent), { x: event.clientX, y: event.clientY }); }

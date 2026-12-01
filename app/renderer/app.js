@@ -1769,12 +1769,14 @@ function openWorktreeDir(project, dir) {
 }
 
 // the steps of a new worktree's setup, live; it opens when they are done (or on Open anyway after a failure)
-function setupWorktreeThenOpen(project, dir, choose) {
+function setupWorktreeThenOpen(project, dir, choose, forNew = false) {
+  // from ⌘N: back to the New session screen, now in the new worktree, with what you typed still there
+  const go = () => (forNew && workspaceLive ? workspacePost({ type: 'synapse:show-new', cwd: dir }) : openWorktreeDir(project, dir));
   let steps = [], done = false, off = null;
   modal('setting up', (body, close) => {
     const list = el('ol', 'wt-steps'), hint = el('div', 'hint', dir.replace(/^\/Users\/[^/]+/, '~')), row = el('div', 'row');
     const open = el('button', 'btn sig', 'Open'); open.disabled = true;
-    open.onclick = () => { close(); openWorktreeDir(project, dir); };
+    open.onclick = () => { close(); go(); };
     row.append(open); body.append(hint, list, row);
     const draw = () => {
       list.replaceChildren(...steps.filter((s) => s.state !== 'skip').map((s) => {
@@ -1790,7 +1792,7 @@ function setupWorktreeThenOpen(project, dir, choose) {
       steps = r.steps; done = true; draw(); off?.();
       const failed = steps.filter((s) => s.state === 'fail');
       open.disabled = false;
-      if (!failed.length) { setTimeout(() => { if (!$('#modal').hidden && body.contains(list)) { close(); openWorktreeDir(project, dir); } }, 500); }
+      if (!failed.length) { setTimeout(() => { if (!$('#modal').hidden && body.contains(list)) { close(); go(); } }, 500); }
       else { open.textContent = 'Open anyway'; hint.textContent = `${failed.map((s) => s.label).join(', ')} failed. The worktree is there; the agent can finish it.`; hint.classList.add('err'); }
     }, (e) => { off?.(); open.disabled = false; open.textContent = 'Open anyway'; hint.textContent = e.message; hint.classList.add('err'); });
   });
@@ -1925,7 +1927,7 @@ function openWorktreeBoard(project) {
         else {
           st.append(w.changed ? wtChip(`${w.changed} changed`, 'warn') : wtChip('clean', 'ok'));
           if (w.unpushed && !w.home && !w.merged) st.append(wtChip(`${w.unpushed} not pushed`, 'bad'));
-          if (w.merged) st.append(wtChip('merged', 'ok'));
+          if (w.merged) st.append(w.kept ? wtChip('merged · kept working', 'plain') : wtChip('merged', 'merged'));
           if (w.home) st.append(wtChip('main checkout', 'plain'));
           const pr = prStatuses.get(w.path); if (pr?.number) st.append(wtChip(`PR #${pr.number}${pr.state ? ` ${String(pr.state).toLowerCase()}` : ''}`, 'info'));
         }
@@ -1938,6 +1940,11 @@ function openWorktreeBoard(project) {
             up.disabled = !!working;
             up.onclick = async () => { up.disabled = true; up.textContent = 'Catching up…'; try { const res = await synapse.worktree.catchUp(project.path, w.path); toast(res.ok ? `${w.branch} is up to date with ${board.base}` : res.error, !res.ok); } catch (e) { toast(e.message, true); } load(); };
             acts.append(up);
+          }
+          if (w.merged) {
+            const kb = el('button', 'wt-btn', w.kept ? 'Show merged' : 'Keep working'); kb.title = w.kept ? 'Mark it merged again in the sidebar' : 'Hide the merged mark here and in the sidebar while you keep working in it';
+            kb.onclick = async () => { kb.disabled = true; try { await synapse.worktree.keep(w.path, !w.kept); workspacePost?.({ type: 'synapse:merged-changed' }); } catch (e) { toast(e.message, true); } load(); };
+            acts.append(kb);
           }
           const op = el('button', 'wt-btn', 'Open'); op.onclick = () => { close(); openWorktreeDir(project, w.path); };
           const rm = el('button', 'wt-btn', 'Remove'); rm.disabled = !!working; if (working) rm.title = `${working.name || 'An agent'} is working here`;
@@ -1961,7 +1968,7 @@ function openWorktreeBoard(project) {
 
 // letters, digits and . _ - /, never two dots or slashes in a row, no leading - . or /
 const branchName = (v) => v.replace(/\s+/g, '-').replace(/[^\w./-]/g, '').replace(/\.{2,}/g, '.').replace(/\/{2,}/g, '/').replace(/^[-./]+/, '');
-function promptWorktree(project, start = 'existing') {
+function promptWorktree(project, start = 'existing', { forNew = false } = {}) {
   modal('open branch or worktree', (body, close) => {
     const setupBox = el('div', 'wt-setup'); let chosen = () => ({});
     setupChoices(project, setupBox).then((f) => { chosen = f; });
@@ -2023,7 +2030,7 @@ function promptWorktree(project, start = 'existing') {
       busy = true; go.disabled = fetch.disabled = inp.disabled = true;
       try {
         const dir = choice ? await synapse.worktree.open({ repo: project.path, choice }) : await synapse.worktree.add({ repo: project.path, name: inp.value.trim(), base: fromSel.value });
-        if (!choice) { const what = chosen(); if (alive()) close(); await refresh(); M.open.add(project.key); return setupWorktreeThenOpen(project, dir, what); }
+        if (!choice) { const what = chosen(); if (alive()) close(); await refresh(); M.open.add(project.key); return setupWorktreeThenOpen(project, dir, what, forNew); }
         if (choice?.pr) prStatuses.set(dir, choice.pr);
         if (alive()) close(); await refresh(); M.open.add(project.key);
         // already open there: its agent, rather than a shell (a shell's only view is its terminal)
@@ -5036,8 +5043,10 @@ async function desktopAction(action, args) {
     case 'worktree': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');
-      return args.board ? openWorktreeBoard(p) : promptWorktree(p);
+      return args.board ? openWorktreeBoard(p) : promptWorktree(p, args.forNew ? 'new' : 'existing', { forNew: !!args.forNew });
     }
+    case 'worktree-merged': return synapse.worktree.merged(!!args.force);
+    case 'worktree-keep': { const r = await synapse.worktree.keep(String(args.path || ''), !!args.keep); toast(args.keep ? 'Merged mark hidden: keep working here. It comes back if this branch is merged again.' : 'Shown as merged again'); return r; }
     case 'project-menu': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');

@@ -14,7 +14,7 @@ import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
-import { readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
+import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
 import { createEdge, allowTalkRequest, dismissTalkRequest, setMode, removeEdge } from '../ops.mjs';
 import { openRequests, talkPerHour, talkModel, clampPerHour } from '../talk.mjs';
@@ -319,6 +319,31 @@ async function removeWorktree(repo, dir, force = false, { checked = false } = {}
 
 // ---------------------------------------------------------------- worktrees that work (worktree-setup.mjs)
 const WT_PORTS = path.join(DATA, 'worktree-ports.json');
+// which worktrees of every project are merged into their base (the sidebar marks their sessions): checked at most
+// once a minute, the base fetched at most every five minutes so a merge on GitHub shows up
+const mergedCache = { at: 0, data: {}, running: null, fetched: new Map() };
+async function mergedWorktrees(force = false) {
+  if (!force && Date.now() - mergedCache.at < 60000) return mergedCache.data;
+  return mergedCache.running ||= (async () => {
+    const c = config(), out = {}, repos = new Set();
+    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} }
+    for (const repo of repos) {
+      try {
+        const base = await baseRef(repo);
+        if (base.includes('/') && Date.now() - (mergedCache.fetched.get(repo) || 0) > 300000) { mergedCache.fetched.set(repo, Date.now()); await freshenBase(repo, base); }
+        for (const w of listWorktrees(repo)) {
+          if (w.home || w.bare || w.missing || !w.branch) continue;
+          const merged = await mergedInto(repo, w.branch, base).catch(() => false);
+          if (!merged) continue;
+          const head = git(repo, ['rev-parse', `refs/heads/${w.branch}`]);
+          out[w.path] = { branch: w.branch, base, head, merged: true, kept: c.worktreeKeep?.[w.path] === head };
+        }
+      } catch {}
+    }
+    mergedCache.data = out; mergedCache.at = Date.now(); mergedCache.running = null;
+    return out;
+  })();
+}
 // the agents in a worktree: who, and whether one is working
 function agentsIn(dir) {
   return discovery.agents.filter((a) => !a.exited && (within(dir, a.cwd) || a.worktreePath === dir))
@@ -329,10 +354,10 @@ async function worktreeBoard(repo) {
   const base = await baseRef(repo);
   const c = config(), settings = wtSettings(repo);
   const list = listWorktrees(repo).filter((w) => !w.bare);
-  const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
+  const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), kept: !!c.worktreeKeep?.[w.path] && c.worktreeKeep[w.path] === (w.branch ? (() => { try { return git(repo, ['rev-parse', `refs/heads/${w.branch}`]); } catch { return ''; } })() : ''), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
   const over = await wtOverlaps(items, base);
   // merged (its commits are in base, pushed or not), nothing uncommitted, no agent, no commit for a day: safe to go
-  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
+  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
   return { repo, base, items, overlaps: over, tidy, settings };
 }
 
@@ -1565,6 +1590,16 @@ handle('settings:set', (patch) => {
 });
 handle('worktree:add', ({ repo, name, base }) => addWorktree(repo, name, base));
 handle('worktree:board', ({ repo }) => worktreeBoard(repo));
+handle('worktree:merged', ({ force } = {}) => mergedWorktrees(!!force));
+// keep working on a merged worktree: its merged mark goes until the branch moves again (new commits, merged again)
+handle('worktree:keep', ({ path: dir, keep }) => {
+  const c = config(), m = mergedCache.data[dir];
+  c.worktreeKeep = { ...(c.worktreeKeep || {}) };
+  if (keep && m) c.worktreeKeep[dir] = m.head; else delete c.worktreeKeep[dir];
+  writeJSON(FILES.app, c);
+  if (m) m.kept = !!keep;
+  return mergedCache.data;
+});
 handle('worktree:settings', ({ repo, patch }) => (patch ? wtSaveSettings(repo, patch) : wtSettings(repo)));
 handle('worktree:loss', async ({ repo, dir }) => ({ ...(await lossReport(repo, dir)), blocked: gcBlocked(dir), agents: agentsIn(dir) }));
 handle('worktree:catchup', async ({ repo, dir }) => { const why = gcBlocked(dir); if (why) throw new Error(`Not now: ${why}.`); return catchUp(dir, await baseRef(repo)); });

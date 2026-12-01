@@ -745,6 +745,7 @@ body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
 .wt-chip.ok { color: #2fa463; background: color-mix(in srgb, #2fa463 14%, transparent); }
 .wt-chip.warn { color: #c98a10; background: color-mix(in srgb, #e0a020 15%, transparent); }
 .wt-chip.bad { color: var(--sig); background: color-mix(in srgb, var(--sig) 13%, transparent); }
+.wt-chip.merged { color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 15%, transparent); }
 .wt-chip.info { color: #3a8dde; background: color-mix(in srgb, #3a8dde 14%, transparent); }
 .wt-num { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .wt-acts { display: flex; gap: 6px; justify-content: flex-end; }

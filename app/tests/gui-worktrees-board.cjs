@@ -71,6 +71,26 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   assert.match(await js(`document.querySelector('.wt-banner.warn').textContent`), /a\.js.*one.*two|a\.js.*two.*one/);
   console.log('PASS board: state per worktree, a merged idle one to clean up, an overlap');
   await shot('board');
+  assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('old')).querySelector('.wt-chip.merged')?.textContent || ''`), /merged/, 'merged is purple');
+
+  // the sidebar: the project says how many of its worktrees are merged; keep working hides it
+  await js(`document.querySelector('#modal-x').click()`);
+  await ui(`parent.postMessage({ type: 'synapse:desktop-call', request: 'm1', action: 'worktree-merged', args: { force: true } }, '*')`);
+  await until(() => ui(`/1 merged/.test(document.querySelector('.project-merged:not([hidden])')?.textContent || '')`), 'purple merged count in the sidebar', 40000);
+  await shot('sidebar-merged');
+  await desktop('worktree-keep', { path: wt('old'), keep: true });
+  await ui(`window.postMessage({ type: 'synapse:merged-changed' }, '*')`);
+  await until(() => ui(`!document.querySelector('.project-merged:not([hidden])')`), 'keep working hides it');
+  await desktop('worktree-keep', { path: wt('old'), keep: false });
+  console.log('PASS sidebar: merged count in purple, keep working hides it');
+
+  // ⌘N: the branch picker is there and offers New worktree
+  await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
+  assert.equal(await ui(`document.getElementById('new-branch').hidden`), false, 'branch picker shown');
+  await ui(`document.getElementById('new-branch').click()`);
+  await until(() => ui(`[...document.querySelectorAll('.dropdown button, .pop-menu button, [role=menuitem]')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
+  await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  console.log('PASS ⌘N: New worktree from the branch picker');
 
   // a new worktree, set up before it opens
   await js(`document.querySelector('#modal-x').click()`);
