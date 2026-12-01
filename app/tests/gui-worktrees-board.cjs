@@ -97,7 +97,17 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   assert.equal(await ui(`document.getElementById('new-branch').hidden`), false, 'branch picker shown');
   await ui(`document.getElementById('new-branch').click()`);
   await until(() => ui(`[...document.querySelectorAll('.dropdown button, .pop-menu button, [role=menuitem]')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
-  await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  assert.match(await ui(`[...document.querySelectorAll('.pop-menu button.merged')].map((b) => b.textContent).join()`), /old.*merged into main/, 'the merged worktree is purple in the menu');
+  await shot('cmdn-menu');
+  // start a session in the merged worktree: its row and the chat box say merged
+  await ui(`[...document.querySelectorAll('.pop-menu button')].find((b) => b.textContent.startsWith('old')).click()`);
+  await ui(`document.getElementById('new-start').click()`);
+  await until(() => ui(`!!document.querySelector('.session-row.merged')`), 'session in a merged worktree is purple', 40000);
+  await until(() => ui(`/Merged into main/.test(document.getElementById('changes-chip')?.textContent || '') && !document.getElementById('changes-chip').hidden`), 'chat box says merged', 30000);
+  await shot('session-merged');
+  const sid = await ui(`document.querySelector('.session-row.merged').dataset.agent`);
+  await desktop('close', { id: sid });
+  await sleep(1500);
   console.log('PASS ⌘N: New worktree from the branch picker');
 
   // a new worktree, set up before it opens

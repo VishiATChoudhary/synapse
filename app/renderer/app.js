@@ -5046,7 +5046,7 @@ async function desktopAction(action, args) {
       return args.board ? openWorktreeBoard(p) : promptWorktree(p, args.forNew ? 'new' : 'existing', { forNew: !!args.forNew });
     }
     case 'worktree-merged': return synapse.worktree.merged(!!args.force);
-    case 'worktree-keep': { const r = await synapse.worktree.keep(String(args.path || ''), !!args.keep); toast(args.keep ? 'Merged mark hidden: keep working here. It comes back if this branch is merged again.' : 'Shown as merged again'); return r; }
+    case 'worktree-keep': return synapse.worktree.keep(String(args.path || ''), !!args.keep); // the GUI says what happened
     case 'project-menu': {
       const p = M.projects.find((p) => p.key === args.key);
       if (!p) throw new Error('Choose an open project.');

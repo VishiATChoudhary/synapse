@@ -1170,7 +1170,7 @@ function initialize() {
     return [
       { label: 'Open', icon: 'arrow-right', run: () => navigate('session', agent.id) },
       { label: 'Rename…', icon: 'edit', run: () => { navigate('session', agent.id); renameAgent(); } },
-      ...(merged ? [{ label: merged.kept ? 'Show as merged' : 'Keep working here (hide Merged)', icon: 'branch', run: async () => { await desktopCall('worktree-keep', { path: merged.dir, keep: !merged.kept }).catch((e) => toast(e.message)); await refreshMerged(true); } }] : []),
+      ...(merged ? [{ label: merged.kept ? 'Show as merged' : 'Keep working here (hide Merged)', icon: 'branch', run: async () => { try { await desktopCall('worktree-keep', { path: merged.dir, keep: !merged.kept }); toast(merged.kept ? 'Shown as merged again' : 'Merged mark hidden while you keep working here'); } catch (e) { toast(e.message); } await refreshMerged(true); } }] : []),
       ...(linkable ? [
         { heading: 'Synapse' },
         ...(others.length ? [{ label: 'Link to another agent…', icon: 'network', run: () => linkAgent(agent) }] : []),
@@ -1273,7 +1273,7 @@ function initialize() {
   const mergedOf = (agent) => (agent.remote ? null : mergedEntry(agent.worktreePath || agent.cwd));
   async function refreshMerged(force = false) {
     if (!embedded) return;
-    try { const next = await desktopCall('worktree-merged', { force }); if (JSON.stringify(next) !== JSON.stringify(mergedWt)) { mergedWt = next || {}; renderSidebar(); } } catch {}
+    try { const next = await desktopCall('worktree-merged', { force }); if (JSON.stringify(next) !== JSON.stringify(mergedWt)) { mergedWt = next || {}; renderSidebar(); paintChangesChip(); } } catch {}
   }
   if (embedded) { setTimeout(() => refreshMerged(), 3000); setInterval(() => refreshMerged(), 8000); addEventListener('focus', () => refreshMerged()); }
   function renderSidebar() {
@@ -2058,8 +2058,13 @@ function initialize() {
   function paintChangesChip() {
     const agent = byId.get(selectedId), c = agent && changeCache.get(agent.id)?.data, chip = $('changes-chip');
     const n = c?.git ? c.files.length : 0;
-    chip.hidden = !n;
+    // nothing changed and its branch is merged: the chip says so, in purple
+    const m = !n && agent && mergedOf(agent), mergedOn = !!m && !m.kept;
+    chip.hidden = !n && !mergedOn;
+    chip.classList.toggle('merged', mergedOn);
+    chip.title = mergedOn ? `${m.branch} is merged into ${m.base}. A commit or an edit here ends this; right-click the session to hide it.` : '';
     if (n) chip.innerHTML = `${icon('branch')}<span>${n} file${n === 1 ? '' : 's'}</span> ${plusMinus(c.add, c.del)}`;
+    else if (mergedOn) chip.innerHTML = `${icon('branch')}<span>Merged into ${escapeHtml(m.base.split('/').pop())}</span>`;
     // the branch this session works on, top right: a worktree or the main checkout, and whether it is only local
     const pill = $('branch-pill');
     pill.hidden = !c?.git;
@@ -2068,7 +2073,8 @@ function initialize() {
         !c.published && c.remote && c.branch && ['local only', 'Only on this machine: not pushed to the remote yet'],
         !c.remote && ['no remote', 'This repository has no remote'],
         c.published && c.ahead && [`↑${c.ahead}`, `${c.ahead} commit${c.ahead === 1 ? '' : 's'} not pushed`]].filter(Boolean);
-      pill.innerHTML = `${icon('branch')}<span class="branch-name">${escapeHtml(c.branch || 'detached HEAD')}</span>${tags.map(([t, tip]) => `<span class="branch-tag${t === 'local only' ? ' local' : ''}" title="${escapeHtml(tip)}">${escapeHtml(t)}</span>`).join('')}`;
+      if (mergedOn || (m && !m.kept)) tags.unshift(['merged', `Merged into ${m.base}. A commit or an edit here ends this.`]);
+      pill.innerHTML = `${icon('branch')}<span class="branch-name">${escapeHtml(c.branch || 'detached HEAD')}</span>${tags.map(([t, tip]) => `<span class="branch-tag${t === 'local only' ? ' local' : t === 'merged' ? ' merged' : ''}" title="${escapeHtml(tip)}">${escapeHtml(t)}</span>`).join('')}`;
       pill.title = `${c.branch || 'Detached HEAD'}${c.worktree ? ' · worktree' : ' · main checkout'}${c.upstream ? ` · tracks ${c.upstream}` : c.published ? ' · on origin' : c.remote ? ' · only local' : ''}\nClick for changes`;
     }
   }
@@ -3458,7 +3464,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   };
   $('new-branch').onclick = () => {
     const w = worktreeList().find((x) => x.path === newDraft.cwd); if (!w) return;
-    const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
+    const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', ...(mergedEntry(x.path) && !mergedEntry(x.path).kept ? { tone: 'merged', hint: `merged into ${mergedEntry(x.path).base.split('/').pop()}` } : {}), run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
     dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey, forNew: true }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
   $('new-agent').onclick = () => {
@@ -4275,7 +4281,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (item === '-') { el.append(Object.assign(document.createElement('div'), { className: 'pop-sep' })); continue; }
       if (item.heading) { el.append(Object.assign(document.createElement('div'), { className: 'pop-heading', textContent: item.heading })); continue; }
       const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
-      b.className = item.danger ? 'danger' : '';
+      b.className = item.danger ? 'danger' : item.tone || '';
       b.innerHTML = `${item.avatar || (item.icon ? icon(item.icon) : '<span class="pop-gap"></span>')}<span>${escapeHtml(item.label)}${item.hint ? `<small class="pop-hint">${escapeHtml(item.hint)}</small>` : ''}</span>${item.check ? icon('check') : ''}${item.keys ? `<kbd>${escapeHtml(item.keys)}</kbd>` : ''}`;
       if (item.avatar) b.classList.add('with-avatar');
       if (item.action) b.dataset.sessionAction = item.action;

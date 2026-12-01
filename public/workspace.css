@@ -1679,7 +1679,12 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 :root { --merged: #8b5cf6; }
 .session-row.merged { box-shadow: inset 2px 0 0 var(--merged); }
 .session-row.merged .session-name { color: color-mix(in oklab, var(--merged) 70%, var(--color-ink)); }
-.state-pill.merged { display: inline-flex; color: var(--merged); background: color-mix(in oklab, var(--merged) 15%, transparent); }
+.session-row .state-pill.merged:not(:empty) { display: inline-flex; padding: 0 7px; color: var(--merged); background: color-mix(in oklab, var(--merged) 15%, transparent); }
 .project-merged { flex: none; margin-left: auto; padding: 1px 8px; border: 0; border-radius: 999px; background: color-mix(in oklab, var(--merged) 15%, transparent); color: var(--merged); font: 500 11px var(--font-body); cursor: pointer; white-space: nowrap; }
 .project-merged:hover { background: color-mix(in oklab, var(--merged) 24%, transparent); }
 .project-merged + .project-add { margin-left: 2px; }
+
+#changes-chip.merged { color: var(--merged); background: color-mix(in oklab, var(--merged) 14%, transparent); }
+.pop-menu button.merged { color: var(--merged); }
+.pop-menu button.merged .pop-hint { color: color-mix(in oklab, var(--merged) 75%, var(--color-muted)); }
+.branch-tag.merged { color: var(--merged); background: color-mix(in oklab, var(--merged) 16%, transparent); }
