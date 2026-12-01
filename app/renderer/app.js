@@ -1927,7 +1927,7 @@ function openWorktreeBoard(project) {
         else {
           st.append(w.changed ? wtChip(`${w.changed} changed`, 'warn') : wtChip('clean', 'ok'));
           if (w.unpushed && !w.home && !w.merged) st.append(wtChip(`${w.unpushed} not pushed`, 'bad'));
-          if (w.merged) st.append(w.kept ? wtChip('merged · kept working', 'plain') : wtChip('merged', 'merged'));
+          if (w.merged) st.append(w.kept ? wtChip('merged · kept working', 'plain') : w.changed ? wtChip('merged · changed since', 'plain') : wtChip('merged', 'merged'));
           if (w.home) st.append(wtChip('main checkout', 'plain'));
           const pr = prStatuses.get(w.path); if (pr?.number) st.append(wtChip(`PR #${pr.number}${pr.state ? ` ${String(pr.state).toLowerCase()}` : ''}`, 'info'));
         }

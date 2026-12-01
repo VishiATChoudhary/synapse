@@ -322,8 +322,15 @@ const WT_PORTS = path.join(DATA, 'worktree-ports.json');
 // which worktrees of every project are merged into their base (the sidebar marks their sessions): checked at most
 // once a minute, the base fetched at most every five minutes so a merge on GitHub shows up
 const mergedCache = { at: 0, data: {}, running: null, fetched: new Map() };
+// work there again (a new commit, or changes not committed yet) ends "merged" at once, without waiting for the next
+// full check
+const stillMerged = (dir, m) => { try { return git(dir, ['rev-parse', 'HEAD']) === m.head && !git(dir, ['status', '--porcelain', '--untracked-files=normal']); } catch { return false; } };
 async function mergedWorktrees(force = false) {
-  if (!force && Date.now() - mergedCache.at < 60000) return mergedCache.data;
+  if (!force && Date.now() - mergedCache.at < 60000) {
+    for (const [dir, m] of Object.entries(mergedCache.data)) if (!stillMerged(dir, m)) delete mergedCache.data[dir];
+    return mergedCache.data;
+  }
+  if (force && mergedCache.running) await mergedCache.running.catch(() => {}); // a check already under way may predate the change
   return mergedCache.running ||= (async () => {
     const c = config(), out = {}, repos = new Set();
     for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} }
@@ -336,7 +343,8 @@ async function mergedWorktrees(force = false) {
           const merged = await mergedInto(repo, w.branch, base).catch(() => false);
           if (!merged) continue;
           const head = git(repo, ['rev-parse', `refs/heads/${w.branch}`]);
-          out[w.path] = { branch: w.branch, base, head, merged: true, kept: c.worktreeKeep?.[w.path] === head };
+          const m = { branch: w.branch, base, head, merged: true, kept: c.worktreeKeep?.[w.path] === head };
+          if (stillMerged(w.path, m)) out[w.path] = m;
         }
       } catch {}
     }

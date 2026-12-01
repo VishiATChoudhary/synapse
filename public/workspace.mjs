@@ -1267,7 +1267,7 @@ function initialize() {
 
   let orchestratorPin = null;
   // worktrees merged into their base (app main.mjs mergedWorktrees): their sessions show purple until you say you keep
-  // working there; checked every minute and when the window comes back
+  // working there, or work there again (a commit or an edit clears it within seconds); the full check runs every minute
   let mergedWt = {};
   const mergedEntry = (p) => { if (!p) return null; for (const [dir, m] of Object.entries(mergedWt)) if (p === dir || p.startsWith(`${dir}/`)) return { dir, ...m }; return null; };
   const mergedOf = (agent) => (agent.remote ? null : mergedEntry(agent.worktreePath || agent.cwd));
@@ -1275,7 +1275,7 @@ function initialize() {
     if (!embedded) return;
     try { const next = await desktopCall('worktree-merged', { force }); if (JSON.stringify(next) !== JSON.stringify(mergedWt)) { mergedWt = next || {}; renderSidebar(); } } catch {}
   }
-  if (embedded) { setTimeout(() => refreshMerged(), 3000); setInterval(() => refreshMerged(), 60000); addEventListener('focus', () => refreshMerged()); }
+  if (embedded) { setTimeout(() => refreshMerged(), 3000); setInterval(() => refreshMerged(), 8000); addEventListener('focus', () => refreshMerged()); }
   function renderSidebar() {
     if (sidebarDrag || paneKey) return;
     trackStates();
