@@ -13,7 +13,7 @@ import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultB
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
-import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
+import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY, FINISHED_IDLE } from './worktree-gc.mjs';
 import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
 import { createEdge, allowTalkRequest, dismissTalkRequest, setMode, removeEdge } from '../ops.mjs';
@@ -325,16 +325,24 @@ const mergedCache = { at: 0, data: {}, running: null, fetched: new Map() };
 // work there again (a new commit, or changes not committed yet) ends "merged" at once, without waiting for the next
 // full check
 const stillMerged = (dir, m) => { try { return git(dir, ['rev-parse', 'HEAD']) === m.head && !git(dir, ['status', '--porcelain', '--untracked-files=normal']); } catch { return false; } };
+const MERGED_TTL = () => (!app.isPackaged && Number(process.env.SYNAPSE_TEST_MERGED_TTL)) || 60000; // tests: an old check
 async function mergedWorktrees(force = false) {
-  if (!force && Date.now() - mergedCache.at < 60000) {
+  // what is known answers at once; a check that is due runs behind it (it fetches and looks at every worktree of every
+  // project, which can take a while): the menus and the sidebar never wait on it
+  if (!force && mergedCache.at) {
     for (const [dir, m] of Object.entries(mergedCache.data)) if (!stillMerged(dir, m)) delete mergedCache.data[dir];
+    if (Date.now() - mergedCache.at >= MERGED_TTL() && !mergedCache.running) fullMergedCheck().catch(() => {});
     return mergedCache.data;
   }
+  return fullMergedCheck(force);
+}
+async function fullMergedCheck(force = false) {
   if (force && mergedCache.running) await mergedCache.running.catch(() => {}); // a check already under way may predate the change
   return mergedCache.running ||= (async () => {
     const c = config(), out = {}, repos = new Set();
-    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} }
+    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} await new Promise((r) => setImmediate(r)); }
     for (const repo of repos) {
+      await new Promise((r) => setImmediate(r)); // let clicks and messages through between projects
       try {
         const base = await baseRef(repo);
         if (base.includes('/') && Date.now() - (mergedCache.fetched.get(repo) || 0) > 300000) { mergedCache.fetched.set(repo, Date.now()); await freshenBase(repo, base); }
@@ -348,9 +356,10 @@ async function mergedWorktrees(force = false) {
         }
       } catch {}
     }
-    mergedCache.data = out; mergedCache.at = Date.now(); mergedCache.running = null;
+    if (process.env.SYNAPSE_TEST_SLOW_MERGED && !app.isPackaged) await new Promise((r) => setTimeout(r, Number(process.env.SYNAPSE_TEST_SLOW_MERGED))); // tests: a slow check
+    mergedCache.data = out; mergedCache.at = Date.now();
     return out;
-  })();
+  })().finally(() => { mergedCache.running = null; });
 }
 // the agents in a worktree: who, and whether one is working
 function agentsIn(dir) {
@@ -365,8 +374,8 @@ async function worktreeBoard(repo) {
   const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), kept: !!c.worktreeKeep?.[w.path] && c.worktreeKeep[w.path] === (w.branch ? (() => { try { return git(repo, ['rev-parse', `refs/heads/${w.branch}`]); } catch { return ''; } })() : ''), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
   const over = await wtOverlaps(items, base);
   // merged (its commits are in base, pushed or not), nothing uncommitted, no agent, no commit for a day: safe to go
-  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
-  return { repo, base, items, overlaps: over, tidy, settings };
+  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && (w.merged || w.fresh) && !w.kept && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
+  return { repo, base, items, overlaps: over, tidy, settings, gc: { ...cleanPolicy(c.worktreeGc), last: gcState().last || null } };
 }
 
 // ---------------------------------------------------------------- worktree cleanup
@@ -404,14 +413,26 @@ let gcRunning = null, gcTimer = null;
 function runGc() {
   return gcRunning ||= (async () => {
     const { policy, items } = gcPlan();
+    // finished ones (merged, or never used), clean and left alone for a day, go too, whatever the unused-for setting
+    if (policy.finished) {
+      for (const i of items) {
+        if (i.due || i.reason || !i.branch || Date.now() - i.lastUsed < FINISHED_IDLE) continue;
+        try {
+          if (git(i.dir, ['status', '--porcelain'])) continue;
+          const base = await baseRef(i.repo);
+          const st = await worktreeState(i.repo, { path: i.dir, branch: i.branch }, base);
+          if (st.merged || st.fresh) { i.due = true; i.finished = st.merged ? 'merged' : 'never used'; }
+        } catch {}
+      }
+    }
     const results = [];
     for (const w of items.filter((i) => i.due && !i.reason)) {
       try {
         // close its sessions first, so nothing writes while it is saved
         for (const t of ptys.values()) if (within(w.dir, t.cwd)) { try { t.p.kill(); } catch {} }
-        const r = await parkWorktree(w.dir, policy.action);
+        const r = await parkWorktree(w.dir, w.finished ? 'remove' : policy.action); // a finished one has nothing to push
         await removeWorktree(w.repo, w.dir, false, { checked: true }); // the plan already left busy ones alone
-        results.push({ dir: w.dir, label: w.label, branch: r.branch, pushed: r.pushed, saved: r.saved?.files || 0 });
+        results.push({ dir: w.dir, label: w.label, branch: r.branch, pushed: r.pushed, saved: r.saved?.files || 0, finished: w.finished || null });
       } catch (e) { results.push({ dir: w.dir, label: w.label, branch: w.branch, error: e.message }); }
     }
     const s = gcState(); s.last = { at: Date.now(), results }; writeJSON(GC_FILE, s);
@@ -428,7 +449,7 @@ function runGc() {
 function scheduleGc(launch = false) {
   clearTimeout(gcTimer); gcTimer = null;
   const policy = cleanPolicy(config().worktreeGc);
-  if (!policy.after) return;
+  if (!policy.after && !policy.finished) return;
   const last = gcState().last?.at || 0;
   let wait;
   if (launch) wait = Math.max(2 * 60_000, policy.every ? last + policy.every - Date.now() : 0); // never in the way of startup

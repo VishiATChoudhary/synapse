@@ -40,7 +40,7 @@ for (const b of ['claude/inv-1425-staging-latency', 'codex/agent-onboarding-stag
 git(repo, 'merge', '-q', '--squash', 'old'); git(repo, 'commit', '-qm', 'squash old'); git(repo, 'push', '-q', 'origin', 'HEAD:main');
 
 fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [repo, wt('one'), wt('two'), wt('old')], skipLogin: true, openWith: 'shell', profiles: { shell: { command: 'cat', label: 'Shell' } } }));
-Object.assign(process.env, { HOME: home, SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh' });
+Object.assign(process.env, { SYNAPSE_GC_FINISHED_IDLE: '0', HOME: home, SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'gui', SHELL: '/bin/sh' });
 for (const k of Object.keys(process.env)) if (k.startsWith('SYNAPSE_SHOT') || k === 'SYNAPSE_DEBUG' || k === 'SYNAPSE_DEMO') delete process.env[k];
 process.chdir(repo);
 app.setPath('userData', path.join(fixture, 'electron'));
@@ -77,11 +77,28 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await shot('board');
   assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('old')).querySelector('.wt-chip.merged')?.textContent || ''`), /merged/, 'merged is purple');
 
+  // the worktree menu opens at once even while a slow merged check runs (it used to wait for it)
+  await js(`document.querySelector('#modal-x')?.click()`);
+  // the last check is old (as after a minute), and the next one is slow (many projects, a fetch each)
+  process.env.SYNAPSE_TEST_SLOW_MERGED = '8000'; process.env.SYNAPSE_TEST_MERGED_TTL = '1';
+  await sleep(50);
+  await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
+  const tm = Date.now();
+  await ui(`document.getElementById('new-branch').click()`);
+  await until(() => ui(`!!document.querySelector('.pop-menu')`), 'menu opens during a slow check', 3000);
+  assert.ok(Date.now() - tm < 1500, `menu took ${Date.now() - tm} ms`);
+  const menuTook = Date.now() - tm;
+  await ui(`document.getElementById('new-branch').click()`); // a second click closes it
+  delete process.env.SYNAPSE_TEST_SLOW_MERGED; delete process.env.SYNAPSE_TEST_MERGED_TTL;
+  await sleep(8500); // let the slow check finish
+  console.log(`PASS the worktree menu opens at once during a slow check (${menuTook} ms)`);
+
   // ⌘N: the worktree picker is there, merged ones in purple, and New worktree
   await js(`document.querySelector('#modal-x').click()`);
   await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
   assert.equal(await ui(`document.getElementById('new-branch').hidden`), false, 'branch picker shown');
-  await until(async () => { await ui(`document.querySelector('.pop-menu') || document.getElementById('new-branch').click()`); await sleep(300); return ui(`[...document.querySelectorAll('.pop-menu button.merged')].some((b) => /old.*merged into main/.test(b.textContent))`); }, 'the merged worktree is purple in the menu', 40000);
+  // open the menu fresh each try (what it shows is read when it opens)
+  await until(async () => { if (await ui(`!!document.querySelector('.pop-menu')`)) await ui(`document.getElementById('new-branch').click()`); await ui(`document.getElementById('new-branch').click()`); await sleep(400); return ui(`[...document.querySelectorAll('.pop-menu button.merged')].some((b) => /old.*merged into main/.test(b.textContent))`); }, 'the merged worktree is purple in the menu', 40000);
   assert.ok(await ui(`[...document.querySelectorAll('.pop-menu button')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
   await shot('cmdn-menu');
   console.log('PASS ⌘N: worktree picker, merged in purple, New worktree');
@@ -194,6 +211,19 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   assert.equal(await ui(`document.getElementById('new-input').value`), 'try the quick path', 'what you typed is still there');
   assert.ok(fs.existsSync(path.join(wt('quick'), '.env')) && !fs.existsSync(path.join(wt('quick'), 'node_modules')), 'files copied, no node_modules');
   console.log(`PASS fast default: ⌘N > New worktree ready in ${took} ms, back on ⌘N in it; ⌘N alone makes nothing`);
+  // auto clean up from the board: done worktrees (merged or never used) go; ones with work stay
+  await desktop('worktree', { key: repo, board: true });
+  await until(() => js(`!!document.querySelector('.wt-auto')`), 'auto clean up on the board');
+  assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('quick'))?.textContent || ''`), /never used/);
+  await shot('board-auto');
+  await js(`[...document.querySelectorAll('.wt-auto-sw input[type=checkbox]')][0].click()`);
+  await until(() => js(`synapse.settings.get().then((x) => x.worktreeGc.finished === true)`).catch(() => js(`synapse.gc.preview().then((x) => x.policy.finished === true)`)), 'auto clean up saved');
+  await until(() => js(`!document.querySelector('.wt-auto .wt-btn').disabled`), 'Run now enabled');
+  await js(`document.querySelector('.wt-auto .wt-btn').click()`);
+  await until(() => !fs.existsSync(wt('quick')), 'the never-used worktree was cleaned up', 60000);
+  assert.ok(fs.existsSync(wt('one')) && fs.existsSync(wt('two')), 'worktrees with work stay');
+  assert.ok(git(repo, 'branch', '--list', 'quick'), 'its branch is kept');
+  console.log('PASS auto clean up: done worktrees go, ones with work stay, branches kept');
   // the files of removed worktrees are deleted in the background: wait for that before the fixture goes
   await until(() => !fs.readdirSync(path.join(state, 'worktrees', 'shop')).some((n) => n.startsWith('.synapse-removed-')), 'background deletes done', 120000);
 })().catch((e) => { failed = true; console.error(e); }).finally(() => { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); app.exit(failed ? 1 : 0); });

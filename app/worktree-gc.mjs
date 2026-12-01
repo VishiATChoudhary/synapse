@@ -13,7 +13,10 @@ const exec = promisify(execFile);
 export const HOUR = 3_600_000, DAY = 24 * HOUR;
 // after: how long unused before it is parked (0: never). action: 'push' (push the branch, then remove; without a
 // remote it is only removed) or 'remove' (remove, the branch stays local). every: how often to look (0: at launch only).
-export const GC_DEFAULT = { after: 0, action: 'push', every: 6 * HOUR };
+// finished: also clean up a worktree that is done, merged into its base or never used (no commits of its own), with
+// nothing uncommitted and nothing typed, said or committed there for a day (FINISHED_IDLE)
+export const GC_DEFAULT = { after: 0, action: 'push', every: 6 * HOUR, finished: false };
+export const FINISHED_IDLE = Number.isFinite(Number(process.env.SYNAPSE_GC_FINISHED_IDLE)) && process.env.SYNAPSE_GC_FINISHED_IDLE !== '' ? Number(process.env.SYNAPSE_GC_FINISHED_IDLE) : DAY; // tests set it shorter
 
 export function cleanPolicy(p = {}) {
   const num = (v, d, min, max) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? (n === 0 ? 0 : Math.min(max, Math.max(min, n))) : d; };
@@ -21,6 +24,7 @@ export function cleanPolicy(p = {}) {
     after: num(p?.after, GC_DEFAULT.after, HOUR, 365 * DAY),
     action: ['push', 'remove'].includes(p?.action) ? p.action : GC_DEFAULT.action,
     every: num(p?.every, GC_DEFAULT.every, 15 * 60_000, 7 * DAY),
+    finished: p?.finished === true,
   };
 }
 

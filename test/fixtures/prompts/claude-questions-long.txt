@@ -1,0 +1,25 @@
+
+ ▐▛███▛█   Claude Code v2.1.325
+▝▜██████▀  Opus 5.5 · Claude Ultra
+ ▝▝   ▝▝   /private/tmp/cap
+
+
+❯ Set up a spike with this new model!
+────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Routing  ☐ Credentials  ☐ Scope  ✔ Submit  →
+
+│
+│
+
+❯ 1. Global, synthetic data only (Recommended)
+     global.amazon.ergo-1.0 called from eu-central-1, $1/$3 per M tokens. Spike uses
+     benchmark/synthetic data only, no tenant data, so residency isn't touched.
+  2. US Geo, synthetic only
+     us.amazon.ergo-1.0 from us-west-2, 10% pricier ($1.10/$3.30). Predictable US-only routing.
+  3. Self-host open weights in EU
+     Weights on Hugging Face; 1.1T MoE needs a multi-GPU node. Much bigger spike, real EU residency.
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
