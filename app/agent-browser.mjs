@@ -15,7 +15,7 @@ const PARTITION = 'persist:synapse-browser';
 const TOOLBAR = 78; // the popped window's own bar (44) and its tab strip (34) above the page
 const ASK_FOR = 120_000; // how long an agent waits for you to allow a site
 
-export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true, popOut = null }) {
+export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true }) {
   const FILE = path.join(dataDir, 'agent-browser.json');
   const SITES = path.join(dataDir, 'agent-browser-sites.json');
   const LOGINS = path.join(dataDir, 'agent-browser-logins.json');
@@ -241,7 +241,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       case 'pause': a.paused = true; break;
       case 'resume': a.paused = false; break;
       // Pop out: the page opens in Synapse Browser, your own full browser (the agent keeps its tab here)
-      case 'pop': if (popOut && wc && originOf(wc.getURL())) popOut(wc.getURL()); else pop(id); break;
+      case 'pop': pop(id); break;
       case 'dock': dock(id); break;
       case 'external': if (wc && originOf(wc.getURL())) shell.openExternal(wc.getURL()); break;
       // a sign-in that went wrong: this site's data, or everything; the open pages load again afterwards
