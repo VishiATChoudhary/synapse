@@ -29,7 +29,8 @@
     "install.mjs",
     "demo.mjs",
     "server.mjs",
-    "discovery.mjs", "commands.mjs",
+    "discovery.mjs",
+    "commands.mjs",
     "tokens.css",
     "skill/**",
     "public/**",
@@ -37,12 +38,19 @@
     "app/preload.cjs",
     "app/agent-browser.mjs",
     "app/worktree-setup.mjs",
-    "app/orchestrator.mjs", "app/media.mjs",
+    "app/orchestrator.mjs",
+    "app/media.mjs",
     "app/vault.mjs",
     "app/logins.mjs",
     "app/site-icons.mjs",
     "app/browser-preload.cjs",
-    "app/worktrees.mjs", "app/worktree-gc.mjs",
+    "app/web.mjs",
+    "app/web-preload.cjs",
+    "app/web-tab-preload.cjs",
+    "app/chrome-import.mjs",
+    "app/cards.mjs",
+    "app/worktrees.mjs",
+    "app/worktree-gc.mjs",
     "app/api-keys.mjs",
     "app/updater.mjs",
     "app/phone.mjs",
@@ -133,5 +141,15 @@
   "electronLanguages": [
     "en-US"
   ],
-  "afterPack": "scripts/verify-app.cjs"
+  "afterPack": "scripts/verify-app.cjs",
+  "protocols": [
+    {
+      "name": "Web page",
+      "schemes": [
+        "http",
+        "https"
+      ],
+      "role": "Viewer"
+    }
+  ]
 }

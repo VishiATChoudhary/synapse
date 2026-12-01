@@ -332,6 +332,8 @@ body.full-screen .set-nav { padding-top: 18px; }
 .set-group > .set-row + .set-row { border-top-color: color-mix(in srgb, var(--color-border) 55%, transparent); }
 .set-group > .set-row:hover { background: var(--color-panel); }
 .set-row { min-height: 56px; padding: 12px 14px 12px 16px; }
+/* the last row of a group joins the one above it (an earlier rule rounded all its corners) */
+.set-group > .set-row + .set-row:not(:has(+ .set-row)) { border-top-left-radius: 0; border-top-right-radius: 0; }
 .set-title { font-size: 13.5px; }
 .set-desc { font-size: 12.5px; line-height: 1.5; }
 .set-btn, [data-kind="settings"] .btn { padding: 6px 13px; border-radius: 8px; background: var(--color-paper); border: 1px solid var(--color-border-strong); }
@@ -495,3 +497,12 @@ body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26
 /* the worktree board needs room for its table (style.css .wt-*) */
 .modal-card[data-kind="worktrees"] { width: min(1040px, calc(100vw - 40px)); max-height: calc(100vh - 40px); }
 .modal-card[data-kind="new worktree"], .modal-card[data-kind="open branch or worktree"] { width: 540px; }
+
+/* Settings > Browser: what to import */
+.web-checks { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 10px; }
+.web-check { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border-radius: 15px; border: 1px solid var(--color-border); font-size: var(--text-sm); cursor: default; }
+.web-check:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.web-check input { accent-color: var(--color-accent); margin: 0; }
+.web-check small { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.web-import-out { padding: 0 16px 12px; }
+.web-import-out:empty { display: none; }

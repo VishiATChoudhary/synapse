@@ -15,7 +15,7 @@ const PARTITION = 'persist:synapse-browser';
 const TOOLBAR = 78; // the popped window's own bar (44) and its tab strip (34) above the page
 const ASK_FOR = 120_000; // how long an agent waits for you to allow a site
 
-export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true }) {
+export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true, popOut = null }) {
   const FILE = path.join(dataDir, 'agent-browser.json');
   const SITES = path.join(dataDir, 'agent-browser-sites.json');
   const LOGINS = path.join(dataDir, 'agent-browser-logins.json');
@@ -130,6 +130,9 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     });
     wc.on('will-prevent-unload', (e) => { if ((tab.armedUntil || 0) > Date.now()) { e.preventDefault(); tab.notes.push({ type: 'leave page', message: 'The page asked whether to leave it', answered: 'Leave' }); } });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, push);
+    // the agent's cursor carries its name, and comes back where it was when a new page loads (while it is working)
+    wc.__synName = agentName(id);
+    wc.on('did-finish-load', () => { if (wc.__synCur && Date.now() - (wc.__synAt || 0) < 60_000) glide(wc, wc.__synCur.x, wc.__synCur.y, 'move', 0); });
     // a link that opens a new window opens a new tab of the same agent
     wc.setWindowOpenHandler(({ url: u }) => { if (originOf(u)) newTab(id, u); return { action: 'deny' }; });
     // the page closed itself: the tab goes; a crashed page loads again
@@ -237,7 +240,8 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       case 'select-tab': if (a.tabs.some((x) => x.id === args.tab)) { a.active = args.tab; place(); } break;
       case 'pause': a.paused = true; break;
       case 'resume': a.paused = false; break;
-      case 'pop': pop(id); break;
+      // Pop out: the page opens in Synapse Browser, your own full browser (the agent keeps its tab here)
+      case 'pop': if (popOut && wc && originOf(wc.getURL())) popOut(wc.getURL()); else pop(id); break;
       case 'dock': dock(id); break;
       case 'external': if (wc && originOf(wc.getURL())) shell.openExternal(wc.getURL()); break;
       // a sign-in that went wrong: this site's data, or everything; the open pages load again afterwards
@@ -303,7 +307,65 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     if (wc.isLoading()) wc.once('did-stop-loading', done);
   });
   // a dot where the agent clicks, so you can follow it
-  const cursor = (wc, x, y) => wc.executeJavaScript(`(() => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;z-index:2147483647;left:${x - 9}px;top:${y - 9}px;width:18px;height:18px;border-radius:50%;background:rgba(234,108,47,.35);border:2px solid #ea6c2f;pointer-events:none;transition:opacity .6s .5s,transform .3s;transform:scale(1.6)'; document.documentElement.appendChild(d); requestAnimationFrame(() => { d.style.transform = 'scale(1)'; d.style.opacity = '0'; }); setTimeout(() => d.remove(), 1400); })()`, true).catch(() => {});
+  // ---- the agent's cursor: an arrow with the agent's name that stays on the page and glides, on a soft curve, from
+  // where it last was to what it acts on next, then presses with a ripple when it clicks. It lives in a closed shadow
+  // root (the page's styles can't touch it) and never takes a click. Its spot is kept on the tab, so after a page
+  // loads it comes back where it was. Actions wait until it arrives (GLIDE_MIN..GLIDE_MAX ms, longer for farther).
+  const GLIDE_MIN = 180, GLIDE_MAX = 650, GLIDE_PER_PX = 0.45;
+  const CURSOR_JS = (from, to, ms, mode, name) => `(() => new Promise((done) => {
+    const K = '__synapseCursor';
+    let c = window[K];
+    if (!c || !c.host.isConnected) {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;contain:layout';
+      const root = host.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>' +
+        ':host{all:initial}' +
+        '.c{position:fixed;left:0;top:0;will-change:transform;pointer-events:none}' +
+        '.a{display:block;width:22px;height:22px;transform-origin:3px 2px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));transition:transform .14s cubic-bezier(.3,1.5,.5,1)}' +
+        '.c.down .a{transform:scale(.82)}' +
+        '.n{position:absolute;left:18px;top:19px;padding:3px 8px 3px 7px;border-radius:7px 9px 9px 9px;background:#ea6c2f;color:#fff;font:600 11px/1.25 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.01em;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25);opacity:.96}' +
+        '.r{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;border:2px solid #ea6c2f;opacity:0}' +
+        '.r.go{animation:r .5s cubic-bezier(.2,.8,.3,1)}' +
+        '@keyframes r{0%{opacity:.9;transform:scale(.3)}100%{opacity:0;transform:scale(1.6)}}' +
+        '@media (prefers-reduced-motion:reduce){.r.go{animation:none}}' +
+        '</style><div class="c"><div class="r"></div><svg class="a" viewBox="0 0 22 22"><path d="M3 2.2 18.4 10 11.2 11.6 7.6 18.4Z" fill="#ea6c2f" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="n"></span></div>';
+      (document.body || document.documentElement).appendChild(host);
+      c = window[K] = { host, el: root.querySelector('.c'), ring: root.querySelector('.r'), name: root.querySelector('.n'), x: ${from.x}, y: ${from.y} };
+      c.el.style.transform = 'translate(' + c.x + 'px,' + c.y + 'px)';
+    }
+    c.name.textContent = ${JSON.stringify(name)};
+    const fx = c.x, fy = c.y, tx = ${to.x}, ty = ${to.y}, ms = ${ms};
+    c.x = tx; c.y = ty;
+    const finish = () => {
+      c.el.style.transform = 'translate(' + tx + 'px,' + ty + 'px)';
+      if (${JSON.stringify(mode)} === 'click') {
+        c.el.classList.add('down'); c.ring.classList.remove('go'); void c.ring.offsetWidth; c.ring.classList.add('go');
+        setTimeout(() => c.el.classList.remove('down'), 140);
+      }
+      done();
+    };
+    if (!ms || (fx === tx && fy === ty)) return finish();
+    // a soft arc: the control point sits off the straight line, to one side, like a hand moving a mouse
+    const dx = tx - fx, dy = ty - fy, d = Math.hypot(dx, dy) || 1, bend = Math.min(80, d * 0.18);
+    const cx = (fx + tx) / 2 - (dy / d) * bend, cy = (fy + ty) / 2 + (dx / d) * bend;
+    const frames = [];
+    for (let i = 0; i <= 24; i++) { const t = i / 24, u = 1 - t; frames.push({ transform: 'translate(' + (u * u * fx + 2 * u * t * cx + t * t * tx) + 'px,' + (u * u * fy + 2 * u * t * cy + t * t * ty) + 'px)' }); }
+    const anim = c.el.animate(frames, { duration: ms, easing: 'cubic-bezier(.45,.05,.2,1)', fill: 'forwards' });
+    let ended = false;
+    const end = () => { if (ended) return; ended = true; anim.cancel(); finish(); };
+    anim.onfinish = end;
+    setTimeout(end, ms + 60); // a hidden tab does not run animations: never wait on one
+  }))()`;
+  async function glide(wc, x, y, mode = 'move', ms = null) {
+    if (wc.isDestroyed() || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    // the first time, it comes in from a little way off, so you see where it starts
+    const from = wc.__synCur || { x: Math.max(0, x - 140), y: y + 90 };
+    const dist = Math.hypot(x - from.x, y - from.y);
+    const dur = ms ?? Math.round(Math.min(GLIDE_MAX, GLIDE_MIN + dist * GLIDE_PER_PX));
+    wc.__synCur = { x, y }; wc.__synAt = Date.now();
+    await Promise.race([wc.executeJavaScript(CURSOR_JS(from, { x, y }, dur, mode, wc.__synName || 'Agent'), true).catch(() => {}), sleep(dur + 400)]);
+  }
 
   // ---- the page as an agent reads it, in every frame (embedded ones too, like a card form) and inside components'
   // shadow roots: numbered things it can click or type in, then the text. Each frame numbers its own elements from
@@ -398,7 +460,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const mouse = (wc, type, x, y, o = {}) => cdp(wc, 'Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: o.button || (type === 'mouseMoved' && !o.buttons ? 'none' : 'left'), buttons: o.buttons ?? 0, clickCount: o.clickCount ?? 1 }).catch(() => {});
   async function clickAt(wc, x, y, { button = 'left', double = false } = {}) {
-    cursor(wc, x, y);
+    await glide(wc, x, y, 'click');
     await mouse(wc, 'mouseMoved', x, y);
     for (let c = 1; c <= (double ? 2 : 1); c++) {
       await mouse(wc, 'mousePressed', x, y, { button, buttons: button === 'right' ? 2 : 1, clickCount: c });
@@ -567,7 +629,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
           if (p.x == null) await p.f.executeJavaScript(`(() => { const e = ${EL(args.ref)}; if (!e) return; for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) e.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: !type.endsWith('enter'), composed: true })); })()`, true).catch(() => {});
           else ({ x, y } = p);
         } else if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Give ref (from the last read), or x and y.');
-        if (x != null) { cursor(wc, x, y); await mouse(wc, 'mouseMoved', x, y); }
+        if (x != null) { await glide(wc, x, y); await mouse(wc, 'mouseMoved', x, y); }
         await settle(wc, 350); return read(t);
       }
       case 'drag': {
@@ -578,10 +640,11 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
         // a pointer-driven list just follows the mouse
         await cdp(wc, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
         const caught = event(wc, 'Input.dragIntercepted', 1500);
-        cursor(wc, from.x, from.y);
+        await glide(wc, from.x, from.y, 'click');
         await mouse(wc, 'mouseMoved', from.x, from.y);
         await mouse(wc, 'mousePressed', from.x, from.y, { buttons: 1 });
         const steps = 12;
+        const carry = glide(wc, to.x, to.y, 'move', steps * 18); // the cursor carries what it drags
         for (let i = 1; i <= steps; i++) { await mouse(wc, 'mouseMoved', from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, { buttons: 1 }); await sleep(16); }
         const drag = await Promise.race([caught, sleep(400).then(() => null)]);
         if (drag?.data) {
@@ -589,7 +652,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
         }
         await mouse(wc, 'mouseReleased', to.x, to.y);
         await cdp(wc, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
-        cursor(wc, to.x, to.y);
+        await carry;
         await settle(wc); await guard(); return { ...(await read(t)), dragged: drag?.data ? 'dragged and dropped' : 'moved with the button held' };
       }
       case 'type': {
