@@ -124,6 +124,10 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       preload: path.join(root, 'web-tab-preload.cjs'), spellcheck: true, scrollBounce: true,
     } });
     view.setBackgroundColor('#ffffff');
+    return wire(t, view);
+  }
+  // a tab's page: keep its title, icon and address in step and give it the browser's keys, menu and new-tab rules
+  function wire(t, view) {
     try { view.setBorderRadius(14); } catch {}
     t.view = view;
     const wc = view.webContents;
@@ -153,6 +157,19 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
     if (!background) select(t.id);
     else { place(); saveSoon(); }
     return t;
+  }
+  // a page from somewhere else (an agent's browser, Pop out) moves in as a tab, as it is: same page, same sign-ins
+  async function adopt(view) {
+    await setupSession();
+    if (!win || win.isDestroyed()) createWindow();
+    const wc = view.webContents;
+    const t = { id: crypto.randomBytes(4).toString('hex'), view: null, url: wc.getURL(), title: wc.getTitle(), icon: null, used: Date.now(), adopted: true };
+    wire(t, view);
+    const blank = activeTab();
+    if (blank && !blank.url) { const i = tabs.indexOf(blank); sleep(blank); tabs.splice(i, 1, t); } else tabs.push(t);
+    select(t.id);
+    if (win.isMinimized()) win.restore();
+    win.show(); win.focus();
   }
   function wake(t) {
     if (alive(t)) return;
@@ -207,7 +224,7 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
     const cutoff = Date.now() - mins * 60_000;
     let changed = false;
     for (const t of tabs) {
-      if (t.id === active || !alive(t) || t.used > cutoff) continue;
+      if (t.id === active || !alive(t) || t.used > cutoff || t.adopted) continue;
       const wc = t.view.webContents;
       if (wc.isCurrentlyAudible() || t.full) continue;
       sleep(t); changed = true;
@@ -496,5 +513,5 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
   }
 
   app.whenReady().then(() => { for (const u of pending.splice(0)) open(u); });
-  return { open, importCookies, clear: clearData, applySettings, stats, isOpen: () => !!win && !win.isDestroyed(), flush: saveNow };
+  return { open, adopt, importCookies, clear: clearData, applySettings, stats, isOpen: () => !!win && !win.isDestroyed(), flush: saveNow };
 }
