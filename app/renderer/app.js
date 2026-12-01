@@ -5053,6 +5053,7 @@ async function desktopAction(action, args) {
       ] }));
       contextMenu([
         { label: 'New worktree', run: () => promptWorktree(p) },
+        { label: 'Manage worktrees…', run: () => openWorktreeBoard(p) },
         { label: 'Worktrees', sub: worktrees },
         { label: 'Rename project', run: () => rename('Rename project', p.label, (name) => synapse.project.rename(p.key, name)) },
         ...(await browserItem(p).then((b) => (b ? [b] : []))),
