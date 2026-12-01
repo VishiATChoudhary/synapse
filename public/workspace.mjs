@@ -3431,7 +3431,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('new-branch').onclick = () => {
     const w = worktreeList().find((x) => x.path === newDraft.cwd); if (!w) return;
     const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
-    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
+    dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
   $('new-agent').onclick = () => {
     const items = Object.entries(desktop.profiles).map(([k, p]) => ({ label: p.label || k, icon: k === newDraft.kind ? 'check' : k === 'shell' ? 'terminal' : null, run: () => { newDraft.kind = k; if (k !== 'shell') setStorage('synapse-new-kind', k); renderNew(); $('new-input').focus(); } }));
@@ -3679,6 +3679,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const home = p.worktrees.find((w) => w.home);
       if (home) add(`New session in ${p.label}`, 'compose', () => connectAgent(home.path));
       add(`New worktree in ${p.label}`, 'branch', () => runDesktop('worktree', { key: p.key }));
+      add(`Worktrees of ${p.label}`, 'branch', () => runDesktop('worktree', { key: p.key, board: true }));
     }
     if (embedded) add('Add project', 'folder-plus', () => addProject());
     if (embedded) add(desktop?.orchestrator?.on ? 'Turn the Brain off' : 'Turn the Brain on', 'brain', () => runDesktop('orchestrator', { on: !desktop?.orchestrator?.on }));

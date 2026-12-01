@@ -13,6 +13,7 @@ import { git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBa
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY } from './worktree-gc.mjs';
+import { readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
 import { DATA, FILES, WIN, readJSON, writeJSON, listAgents, projectOf, colorOf, linked, renameProject, renameAgent, recordFork, readAgentMessages, takeInbox, gitLocate } from '../lib.mjs';
 import { createEdge, allowTalkRequest, dismissTalkRequest, setMode, removeEdge } from '../ops.mjs';
 import { openRequests, talkPerHour, talkModel, clampPerHour } from '../talk.mjs';
@@ -287,8 +288,18 @@ async function addWorktree(repo, name, base) {
   return addWorkspace(createWorktree(repo, name, base, path.join(DATA, 'worktrees')));
 }
 
-// safe deletion (the default, settings can turn it off): uncommitted work is committed to the branch first
-function removeWorktree(repo, dir, force = false) {
+// safe deletion (the default, settings can turn it off): uncommitted work is committed to the branch first, ignored
+// files that cannot be made again (.env.local, a key) are kept in ~/.synapse/removed, and a worktree an agent works
+// in is never pulled out from under it
+async function removeWorktree(repo, dir, force = false, { checked = false } = {}) {
+  const why = !checked && gcBlocked(dir);
+  if (why) throw new Error(`Not removed: ${why}. Stop it or let it finish first.`);
+  let kept = null;
+  try {
+    const loss = await lossReport(repo, dir);
+    if (loss.ignored.length) kept = keepIgnored(dir, loss.ignored, path.join(DATA, 'removed', `${path.basename(dir)}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`));
+  } catch {}
+  freePort(WT_PORTS, dir);
   const saved = config().safeWorktreeDelete !== false ? safeDeleteWorktree(repo, dir) : (deleteWorktree(repo, dir, force), null);
   const c = config();
   c.workspaces = c.workspaces.filter((w) => w !== dir);
@@ -296,7 +307,26 @@ function removeWorktree(repo, dir, force = false) {
   writeJSON(FILES.app, c);
   for (const [link, target] of libraryLinks()) if (target === dir) { try { fs.unlinkSync(link); } catch {} }
   for (const t of ptys.values()) if (t.cwd === dir || t.cwd.startsWith(dir + path.sep)) { try { t.p.kill(); } catch {} }
-  return saved;
+  return saved || kept ? { ...(saved || {}), kept } : saved;
+}
+
+// ---------------------------------------------------------------- worktrees that work (worktree-setup.mjs)
+const WT_PORTS = path.join(DATA, 'worktree-ports.json');
+// the agents in a worktree: who, and whether one is working
+function agentsIn(dir) {
+  return discovery.agents.filter((a) => !a.exited && (within(dir, a.cwd) || a.worktreePath === dir))
+    .map((a) => ({ id: a.id, name: a.name, kind: a.kind, status: a.status, working: ['busy', 'waiting', 'needs_input'].includes(a.status) }));
+}
+async function worktreeBoard(repo) {
+  try { git(repo, ['worktree', 'prune']); } catch {} // folders deleted by hand stop blocking their branch
+  const base = await baseRef(repo);
+  const c = config(), settings = wtSettings(repo);
+  const list = listWorktrees(repo).filter((w) => !w.bare);
+  const items = await Promise.all(list.map(async (w) => ({ ...(await worktreeState(repo, w, base)), label: c.worktreeNames?.[w.path] || (w.home ? path.basename(repo) : path.basename(w.path)), agents: agentsIn(w.path), port: portOf(WT_PORTS, w.path), open: c.workspaces.includes(w.path) })));
+  const over = await wtOverlaps(items, base);
+  // merged (its commits are in base, pushed or not), nothing uncommitted, no agent, no commit for a day: safe to go
+  const tidy = settings.tidyMerged ? items.filter((w) => !w.home && w.merged && !w.changed && !w.agents.length && (!w.lastCommit || Date.now() - w.lastCommit > GC_DAY)).map((w) => w.path) : [];
+  return { repo, base, items, overlaps: over, tidy, settings };
 }
 
 // ---------------------------------------------------------------- worktree cleanup
@@ -340,7 +370,7 @@ function runGc() {
         // close its sessions first, so nothing writes while it is saved
         for (const t of ptys.values()) if (within(w.dir, t.cwd)) { try { t.p.kill(); } catch {} }
         const r = await parkWorktree(w.dir, policy.action);
-        removeWorktree(w.repo, w.dir);
+        await removeWorktree(w.repo, w.dir, false, { checked: true }); // the plan already left busy ones alone
         results.push({ dir: w.dir, label: w.label, branch: r.branch, pushed: r.pushed, saved: r.saved?.files || 0 });
       } catch (e) { results.push({ dir: w.dir, label: w.label, branch: w.branch, error: e.message }); }
     }
@@ -1486,6 +1516,16 @@ handle('settings:set', (patch) => {
   return settingsOut(c);
 });
 handle('worktree:add', ({ repo, name, base }) => addWorktree(repo, name, base));
+handle('worktree:board', ({ repo }) => worktreeBoard(repo));
+handle('worktree:settings', ({ repo, patch }) => (patch ? wtSaveSettings(repo, patch) : wtSettings(repo)));
+handle('worktree:loss', async ({ repo, dir }) => ({ ...(await lossReport(repo, dir)), blocked: gcBlocked(dir), agents: agentsIn(dir) }));
+handle('worktree:catchup', async ({ repo, dir }) => { const why = gcBlocked(dir); if (why) throw new Error(`Not now: ${why}.`); return catchUp(dir, await baseRef(repo)); });
+// a new worktree made ready to run, its steps told as they go (worktree:setup-step)
+handle('worktree:setup', async ({ repo, dir, choose }) => {
+  const branch = git(dir, ['branch', '--show-current']);
+  return setupWorktree({ repo, dir, branch, settings: wtSettings(repo), registry: WT_PORTS, choose: choose || {},
+    onStep: (steps) => win?.webContents.send('worktree:setup-step', { dir, steps }) });
+});
 handle('worktree:remove', ({ repo, dir, force }) => removeWorktree(repo, dir, force));
 handle('project:order', ({ keys }) => { const c = config(); c.projectOrder = keys.filter((k) => typeof k === 'string'); writeJSON(FILES.app, c); });
 // a workspace's worktrees show in the order their folders sit in app.json: deal the dragged order into the same places
