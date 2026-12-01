@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import pty from 'node-pty';
-import { git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
+import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
@@ -1002,6 +1002,7 @@ function noReload() {
 
 app.whenReady().then(() => {
   agentBrowser.start();
+  sweepRemoved(path.join(DATA, 'worktrees')); // folders an earlier removal had not finished deleting
   orchestrator.start();
   media.start();
   ensureCanvas().catch(() => {}); // the GUI's server, started with the app rather than when the window asks

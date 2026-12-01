@@ -33,6 +33,9 @@ write(path.join(wt('one'), 'a.js'), 'one\n'); git(wt('one'), 'commit', '-qam', '
 write(path.join(wt('two'), 'a.js'), 'two\n');
 write(path.join(wt('old'), 'o.txt'), 'o\n'); git(wt('old'), 'add', '-A'); git(wt('old'), 'commit', '-qm', 'old', '--date=2026-01-01T00:00:00');
 execFileSync('git', ['-C', wt('old'), 'commit', '--amend', '-q', '--no-edit'], { env: { ...env, GIT_COMMITTER_DATE: '2026-01-01T00:00:00' } });
+// the merged one carries a real project's weight: a node_modules of 150,000 files (removing it with git worktree remove
+// took longer than the app waited, and the clean up failed with "spawnSync git ETIMEDOUT")
+for (let i = 0; i < 600; i++) { const d = path.join(wt('old'), 'node_modules', `p${i}`); fs.mkdirSync(d, { recursive: true }); for (let j = 0; j < 250; j++) fs.writeFileSync(path.join(d, `f${j}.js`), 'x'); }
 git(repo, 'merge', '-q', '--squash', 'old'); git(repo, 'commit', '-qm', 'squash old'); git(repo, 'push', '-q', 'origin', 'HEAD:main');
 
 fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [repo, wt('one'), wt('two'), wt('old')], skipLogin: true, openWith: 'shell', profiles: { shell: { command: 'cat', label: 'Shell' } } }));
@@ -142,7 +145,13 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await desktop('worktree', { key: repo, board: true });
   await until(() => js(`!!document.querySelector('.wt-banner.info .btn')`), 'clean up button');
   await js(`document.querySelector('.wt-banner.info .btn').click()`);
+  const t0 = Date.now();
   await until(() => !fs.existsSync(wt('old')), 'merged one removed');
+  assert.ok(Date.now() - t0 < 8000, `clean up took ${Date.now() - t0} ms`);
+  await until(() => js(`!document.querySelector('.toast.error, #toast.err') || !/ETIMEDOUT|timed out/i.test(document.body.innerText)`), 'no time-out error shown');
+  assert.doesNotMatch(await js(`document.body.innerText`), /ETIMEDOUT/);
   assert.ok(git(repo, 'branch', '--list', 'old'), 'its branch kept');
   console.log('PASS tidy: merged idle worktree removed, branch kept');
-})().catch((e) => { failed = true; console.error(e); }).finally(() => { fs.rmSync(fixture, { recursive: true, force: true }); app.exit(failed ? 1 : 0); });
+  // the files of removed worktrees are deleted in the background: wait for that before the fixture goes
+  await until(() => !fs.readdirSync(path.join(state, 'worktrees', 'shop')).some((n) => n.startsWith('.synapse-removed-')), 'background deletes done', 120000);
+})().catch((e) => { failed = true; console.error(e); }).finally(() => { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); app.exit(failed ? 1 : 0); });

@@ -122,7 +122,9 @@ export function deleteWorktree(repo, dir, force = false) {
   if (!w || w.home || w.bare) throw new Error('Only a linked worktree can be deleted.');
   if (w.locked) throw new Error('This worktree is locked. Unlock it in Git before deleting it.');
   // Normal deletion protects local changes; the existing context menu explicitly confirms force.
-  git(repo, ['worktree', 'remove', ...(force === true ? ['--force'] : []), '--', dir]);
+  // without force, changes stop it, as git worktree remove would
+  if (force !== true && slow(dir, ['status', '--porcelain', '--untracked-files=normal'])) throw new Error(`'${dir}' contains modified or untracked files, use --force to delete it`);
+  dropWorktree(repo, dir);
 }
 
 // Safe deletion: nothing in the checkout is lost. Uncommitted work (staged, unstaged, untracked, conflicted) becomes
@@ -137,7 +139,7 @@ const has = (cwd, args) => { try { git(cwd, args); return true; } catch { return
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
 
 export function saveWorktree(dir) {
-  const files = git(dir, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter(Boolean).length;
+  const files = slow(dir, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter(Boolean).length;
   let branch = git(dir, ['branch', '--show-current']);
   let made = false;
   if (!branch) { // detached (or mid-rebase): keep HEAD reachable before anything else
@@ -158,14 +160,35 @@ export function saveWorktree(dir) {
   return { saved: true, files, branch, commit: git(dir, ['rev-parse', '--short', 'HEAD']), created: made };
 }
 
+// git worktree remove deletes the folder file by file, and a worktree with node_modules has 100,000+ files: that takes
+// longer than the app can wait (and a git killed halfway leaves half a folder). So the folder is moved aside first
+// (a rename on the same disk, instant), git forgets the worktree, and the files are deleted in the background.
+export function dropWorktree(repo, dir) {
+  const aside = path.join(path.dirname(dir), `.synapse-removed-${path.basename(dir)}-${Date.now()}`);
+  fs.renameSync(dir, aside);
+  try { slow(repo, ['worktree', 'prune']); }
+  catch (e) { try { fs.renameSync(aside, dir); } catch {} throw e; }
+  if (listWorktrees(repo).some((w) => w.path === dir)) { try { fs.renameSync(aside, dir); } catch {} throw new Error('Git still lists this worktree; nothing was deleted.'); }
+  fs.promises.rm(aside, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  return aside;
+}
+// what an earlier removal left to delete (the app quit before it finished)
+export function sweepRemoved(home) {
+  let projects = []; try { projects = fs.readdirSync(home, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return; }
+  for (const p of projects) {
+    let items = []; try { items = fs.readdirSync(path.join(home, p.name)); } catch { continue; }
+    for (const n of items) if (n.startsWith('.synapse-removed-')) fs.promises.rm(path.join(home, p.name, n), { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export function safeDeleteWorktree(repo, dir) {
   const w = listWorktrees(repo).find(w => w.path === dir);
   if (!w || w.home || w.bare) throw new Error('Only a linked worktree can be deleted.');
   if (w.missing) { git(repo, ['worktree', 'prune']); return { saved: false, files: 0, branch: w.branch || null }; }
   const result = saveWorktree(dir);
   if (w.locked) git(repo, ['worktree', 'unlock', '--', dir]);
-  if (git(dir, ['status', '--porcelain', '--untracked-files=all'])) throw new Error('Could not save every change in this worktree; nothing was deleted.');
-  git(repo, ['worktree', 'remove', '--force', '--', dir]); // clean now; --force only for ignored files and submodules
+  if (slow(dir, ['status', '--porcelain', '--untracked-files=all'])) throw new Error('Could not save every change in this worktree; nothing was deleted.');
+  dropWorktree(repo, dir); // clean now: only ignored files (node_modules, build output) and submodules go with it
   return result;
 }
 

@@ -3457,7 +3457,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const items = worktreeList().filter((w) => w.home && !seen.has(w.projectKey) && seen.add(w.projectKey)).map((w) => ({ label: w.project, avatar: projectAvatar(w), check: w.path === newDraft.cwd || newDraft.cwd?.startsWith(`${w.path}/`), run: () => { newDraft.cwd = w.path; renderNew(); $('new-input').focus(); } }));
     dropdown($('new-project'), [...items, '-', { label: 'Add a workspace…', icon: 'plus', run: () => addProject() }], (() => { const r = $('new-project').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
   };
-  $('new-branch').onclick = () => {
+  $('new-branch').onclick = async () => {
+    await refreshMerged(); // which ones are merged, as of now (cheap: a full check at most once a minute)
     const w = worktreeList().find((x) => x.path === newDraft.cwd); if (!w) return;
     const items = worktreeList().filter((x) => x.projectKey === w.projectKey).map((x) => ({ label: x.home ? 'Main checkout' : x.branch || x.name, icon: x.path === w.path ? 'check' : 'branch', ...(mergedEntry(x.path) && !mergedEntry(x.path).kept ? { tone: 'merged', hint: `merged into ${mergedEntry(x.path).base.split('/').pop()}` } : {}), run: () => { newDraft.cwd = x.path; renderNew(); $('new-input').focus(); } }));
     dropdown($('new-branch'), [...items, '-', { label: 'New worktree…', icon: 'plus', run: () => runDesktop('worktree', { key: w.projectKey, forNew: true }) }, { label: 'Manage worktrees…', icon: 'branch', run: () => runDesktop('worktree', { key: w.projectKey, board: true }) }], (() => { const r = $('new-branch').getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 }; })());
