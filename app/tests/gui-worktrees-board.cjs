@@ -77,11 +77,28 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   await shot('board');
   assert.match(await js(`[...document.querySelectorAll('.wt-row')].find((r) => r.textContent.trim().startsWith('old')).querySelector('.wt-chip.merged')?.textContent || ''`), /merged/, 'merged is purple');
 
+  // the worktree menu opens at once even while a slow merged check runs (it used to wait for it)
+  await js(`document.querySelector('#modal-x')?.click()`);
+  // the last check is old (as after a minute), and the next one is slow (many projects, a fetch each)
+  process.env.SYNAPSE_TEST_SLOW_MERGED = '8000'; process.env.SYNAPSE_TEST_MERGED_TTL = '1';
+  await sleep(50);
+  await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
+  const tm = Date.now();
+  await ui(`document.getElementById('new-branch').click()`);
+  await until(() => ui(`!!document.querySelector('.pop-menu')`), 'menu opens during a slow check', 3000);
+  assert.ok(Date.now() - tm < 1500, `menu took ${Date.now() - tm} ms`);
+  const menuTook = Date.now() - tm;
+  await ui(`document.getElementById('new-branch').click()`); // a second click closes it
+  delete process.env.SYNAPSE_TEST_SLOW_MERGED; delete process.env.SYNAPSE_TEST_MERGED_TTL;
+  await sleep(8500); // let the slow check finish
+  console.log(`PASS the worktree menu opens at once during a slow check (${menuTook} ms)`);
+
   // ⌘N: the worktree picker is there, merged ones in purple, and New worktree
   await js(`document.querySelector('#modal-x').click()`);
   await until(async () => { if (await ui(`!document.getElementById('new-view').hidden`)) return true; await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`); await sleep(400); return false; }, 'New session screen');
   assert.equal(await ui(`document.getElementById('new-branch').hidden`), false, 'branch picker shown');
-  await until(async () => { await ui(`document.querySelector('.pop-menu') || document.getElementById('new-branch').click()`); await sleep(300); return ui(`[...document.querySelectorAll('.pop-menu button.merged')].some((b) => /old.*merged into main/.test(b.textContent))`); }, 'the merged worktree is purple in the menu', 40000);
+  // open the menu fresh each try (what it shows is read when it opens)
+  await until(async () => { if (await ui(`!!document.querySelector('.pop-menu')`)) await ui(`document.getElementById('new-branch').click()`); await ui(`document.getElementById('new-branch').click()`); await sleep(400); return ui(`[...document.querySelectorAll('.pop-menu button.merged')].some((b) => /old.*merged into main/.test(b.textContent))`); }, 'the merged worktree is purple in the menu', 40000);
   assert.ok(await ui(`[...document.querySelectorAll('.pop-menu button')].some((b) => /New worktree/.test(b.textContent))`), 'New worktree in the ⌘N picker');
   await shot('cmdn-menu');
   console.log('PASS ⌘N: worktree picker, merged in purple, New worktree');

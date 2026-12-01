@@ -325,16 +325,24 @@ const mergedCache = { at: 0, data: {}, running: null, fetched: new Map() };
 // work there again (a new commit, or changes not committed yet) ends "merged" at once, without waiting for the next
 // full check
 const stillMerged = (dir, m) => { try { return git(dir, ['rev-parse', 'HEAD']) === m.head && !git(dir, ['status', '--porcelain', '--untracked-files=normal']); } catch { return false; } };
+const MERGED_TTL = () => (!app.isPackaged && Number(process.env.SYNAPSE_TEST_MERGED_TTL)) || 60000; // tests: an old check
 async function mergedWorktrees(force = false) {
-  if (!force && Date.now() - mergedCache.at < 60000) {
+  // what is known answers at once; a check that is due runs behind it (it fetches and looks at every worktree of every
+  // project, which can take a while): the menus and the sidebar never wait on it
+  if (!force && mergedCache.at) {
     for (const [dir, m] of Object.entries(mergedCache.data)) if (!stillMerged(dir, m)) delete mergedCache.data[dir];
+    if (Date.now() - mergedCache.at >= MERGED_TTL() && !mergedCache.running) fullMergedCheck().catch(() => {});
     return mergedCache.data;
   }
+  return fullMergedCheck(force);
+}
+async function fullMergedCheck(force = false) {
   if (force && mergedCache.running) await mergedCache.running.catch(() => {}); // a check already under way may predate the change
   return mergedCache.running ||= (async () => {
     const c = config(), out = {}, repos = new Set();
-    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} }
+    for (const dir of c.workspaces) { try { const home = listWorktrees(dir)[0]; if (home && !home.bare) repos.add(home.path); } catch {} await new Promise((r) => setImmediate(r)); }
     for (const repo of repos) {
+      await new Promise((r) => setImmediate(r)); // let clicks and messages through between projects
       try {
         const base = await baseRef(repo);
         if (base.includes('/') && Date.now() - (mergedCache.fetched.get(repo) || 0) > 300000) { mergedCache.fetched.set(repo, Date.now()); await freshenBase(repo, base); }
@@ -348,9 +356,10 @@ async function mergedWorktrees(force = false) {
         }
       } catch {}
     }
-    mergedCache.data = out; mergedCache.at = Date.now(); mergedCache.running = null;
+    if (process.env.SYNAPSE_TEST_SLOW_MERGED && !app.isPackaged) await new Promise((r) => setTimeout(r, Number(process.env.SYNAPSE_TEST_SLOW_MERGED))); // tests: a slow check
+    mergedCache.data = out; mergedCache.at = Date.now();
     return out;
-  })();
+  })().finally(() => { mergedCache.running = null; });
 }
 // the agents in a worktree: who, and whether one is working
 function agentsIn(dir) {
