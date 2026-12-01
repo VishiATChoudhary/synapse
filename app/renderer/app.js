@@ -1772,6 +1772,11 @@ function openWorktreeDir(project, dir) {
 function setupWorktreeThenOpen(project, dir, choose, forNew = false) {
   // from ⌘N: back to the New session screen, now in the new worktree, with what you typed still there
   const go = () => (forNew && workspaceLive ? workspacePost({ type: 'synapse:show-new', cwd: dir }) : openWorktreeDir(project, dir));
+  // only the quick steps (files, port): no progress to watch, it opens at once
+  if (!choose.modules && !choose.install && !choose.script) {
+    synapse.worktree.setup({ repo: project.path, dir, choose }).catch((e) => toast(`Setup: ${e.message}`, true)).finally(go);
+    return;
+  }
   let steps = [], done = false, off = null;
   modal('setting up', (body, close) => {
     const list = el('ol', 'wt-steps'), hint = el('div', 'hint', dir.replace(/^\/Users\/[^/]+/, '~')), row = el('div', 'row');
@@ -1802,11 +1807,11 @@ function setupWorktreeThenOpen(project, dir, choose, forNew = false) {
 async function setupChoices(project, box) {
   let s; try { s = await synapse.worktree.settings(project.path); } catch { box.hidden = true; return () => ({}); }
   const rows = [
-    ['copy', 'Copy files git leaves out', s.include.join(', ') || 'nothing set', s.include.length > 0],
-    ['modules', 'Clone node_modules', 'copy-on-write from the main checkout: seconds, no extra disk', !!s.cloneModules],
-    ['runtime', 'Its own port' + (s.database ? ' and database' : ''), `PORT from ${s.portFrom}${s.database ? ` · database ${s.database}` : ''}${s.compose ? ' · compose project' : ''}, in .env.local`, true],
-    ['install', 'Install dependencies', s.install || 'none found', !!s.install],
-    ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup],
+    ['copy', 'Copy files git leaves out', s.include.join(', ') || 'nothing set', s.include.length > 0, s.include.length > 0],
+    ['modules', 'Clone node_modules', 'copy-on-write from the main checkout; can take a while on a big project', !!s.cloneModules, true],
+    ['runtime', 'Its own port' + (s.database ? ' and database' : ''), `PORT from ${s.portFrom}${s.database ? ` · database ${s.database}` : ''}${s.compose ? ' · compose project' : ''}, in .env.local`, true, true],
+    ['install', 'Install dependencies', s.install || 'none found', !!s.install && !!s.runInstall, !!s.install],
+    ['script', 'Run the setup script', s.setup || 'none (add .synapse/setup.sh)', !!s.setup && !!s.runScript, !!s.setup],
   ];
   // one line saying what will be done; open it to change a step
   const head = el('button', 'wt-setup-h'); head.type = 'button'; head.setAttribute('aria-expanded', 'false');
@@ -1817,9 +1822,9 @@ async function setupChoices(project, box) {
   head.onclick = () => { list.hidden = !list.hidden; head.setAttribute('aria-expanded', String(!list.hidden)); box.classList.toggle('open', !list.hidden); };
   const short = { copy: '.env files', modules: 'node_modules', runtime: 'own port', install: 'install', script: 'setup script' };
   const boxes = {};
-  const paintSummary = () => { const on = Object.entries(boxes).filter(([, c]) => c.checked).map(([k]) => short[k]); summary.textContent = on.length ? on.join(' · ') : 'nothing, a plain checkout'; };
-  for (const [id, label, sub, on] of rows) {
-    const l = el('label', 'wt-check' + (on ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !on && id !== 'runtime';
+  const paintSummary = () => { const on = Object.entries(boxes).filter(([, c]) => c.checked).map(([k]) => short[k]); summary.textContent = on.length ? on.join(' · ') : 'nothing, a plain checkout'; summary.title = 'node_modules, install and the setup script are off unless you turn them on (Settings or here)'; };
+  for (const [id, label, sub, on, can] of rows) {
+    const l = el('label', 'wt-check' + (can ? '' : ' off')), c = el('input'); c.type = 'checkbox'; c.checked = on; c.disabled = !can;
     c.onchange = paintSummary;
     const t = el('span'); t.append(el('b', '', label), el('small', '', sub));
     l.append(c, t); list.append(l); boxes[id] = c;
@@ -1841,18 +1846,20 @@ function worktreeSettings(project) {
     const [prt, prtI] = field('Ports from', String(s.portFrom)), [db, dbI] = field('Database name ({project}, {branch})', s.database);
     const two = (a, b) => { const d = el('div', 'wt-two'); d.append(a, b); return d; };
     const check = (label, on) => { const l = el('label', 'wt-check'), c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, el('span', '', label)); return [l, c]; };
-    const [cl, clC] = check('Clone node_modules copy-on-write (macOS)', !!s.cloneModules);
+    const [cl, clC] = check('Clone node_modules copy-on-write (macOS; can take a while on a big project)', !!s.cloneModules);
+    const [ri, riC] = check('Run the install command on every new worktree', !!s.runInstall);
+    const [rs, rsC] = check('Run the setup script on every new worktree', !!s.runScript);
     const [co, coC] = check('A compose project per worktree', !!s.compose);
     const [td, tdC] = check('Offer to remove merged, idle worktrees', s.tidyMerged !== false);
     const row = el('div', 'row'), save = el('button', 'btn sig', 'Save'), hint = el('div', 'hint', `Saved in ${project.label}/.synapse/worktrees.json, so everyone on the project gets the same setup.`);
     save.onclick = async () => {
       try {
-        await synapse.worktree.settings(project.path, { include: incI.value, install: insI.value.trim(), setup: setI.value.trim(), portFrom: Number(prtI.value) || 3001, database: dbI.value.trim(), cloneModules: clC.checked, compose: coC.checked, tidyMerged: tdC.checked });
+        await synapse.worktree.settings(project.path, { include: incI.value, install: insI.value.trim(), setup: setI.value.trim(), portFrom: Number(prtI.value) || 3001, database: dbI.value.trim(), cloneModules: clC.checked, runInstall: riC.checked, runScript: rsC.checked, compose: coC.checked, tidyMerged: tdC.checked });
         close(); toast('Worktree settings saved');
       } catch (e) { hint.textContent = e.message; hint.classList.add('err'); }
     };
     row.append(save);
-    body.replaceChildren(inc, two(ins, set), two(prt, db), cl, co, td, hint, row);
+    body.replaceChildren(inc, two(ins, set), two(prt, db), el('div', 'hint', 'By default a new worktree is ready at once: files copied, its own port. These take longer:'), cl, ri, rs, co, td, hint, row);
   });
 }
 

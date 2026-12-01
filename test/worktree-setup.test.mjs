@@ -54,7 +54,7 @@ test('setup: copies ignored files, clones node_modules, gives a port and databas
   const settings = { ...readSettings(main), install: '', portFrom: 45110 };
   const registry = path.join(root, 'ports.json');
   const seen = [];
-  const r = await setupWorktree({ repo: main, dir, branch: 'feature/search', settings, registry, onStep: (s) => seen.push(s) });
+  const r = await setupWorktree({ repo: main, dir, branch: 'feature/search', settings, registry, choose: { modules: true, script: true }, onStep: (s) => seen.push(s) });
   const st = Object.fromEntries(r.steps.map((s) => [s.id, s.state]));
   assert.equal(st.copy, 'done');
   assert.equal(fs.readFileSync(path.join(dir, '.env'), 'utf8').includes('API_KEY=abc'), true);
@@ -76,6 +76,22 @@ test('setup: copies ignored files, clones node_modules, gives a port and databas
   const after = fs.readFileSync(path.join(dir, '.env.local'), 'utf8');
   assert.equal(after.split('>>> synapse worktree').length, 2, 'one block');
   assert.match(after, /MINE=1/);
+});
+
+test('by default a new worktree is ready at once: files and a port, no node_modules, install or script', async () => {
+  const { root, main } = repo();
+  write(path.join(main, '.synapse/setup.sh'), 'touch setup-ran.txt\n');
+  git(main, 'add', '.synapse'); git(main, 'commit', '-qm', 'setup'); git(main, 'push', '-q', 'origin', 'HEAD:main');
+  const dir = path.join(root, 'wt-fast');
+  git(main, 'worktree', 'add', '-q', '-b', 'fast', dir, 'origin/main');
+  const s = readSettings(main);
+  assert.equal(s.cloneModules, false); assert.equal(s.runInstall, false); assert.equal(s.runScript, false);
+  const t0 = Date.now();
+  const r = await setupWorktree({ repo: main, dir, branch: 'fast', settings: { ...s, install: 'sleep 5' }, registry: path.join(root, 'p.json') });
+  assert.ok(Date.now() - t0 < 2000, 'quick');
+  const st = Object.fromEntries(r.steps.map((x) => [x.id, x.state]));
+  assert.deepEqual(st, { copy: 'done', modules: 'skip', runtime: 'done', install: 'skip', script: 'skip' });
+  assert.ok(fs.existsSync(path.join(dir, '.env')) && !fs.existsSync(path.join(dir, 'node_modules')) && !fs.existsSync(path.join(dir, 'setup-ran.txt')));
 });
 
 test('ports: two worktrees never get the same one', async () => {

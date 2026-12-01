@@ -37,7 +37,10 @@ export function detect(repo) {
     portFrom: 3001,
     database: env.DATABASE_URL ? '{project}_{branch}' : '',
     compose: ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'].some(has),
-    cloneModules: process.platform === 'darwin' && has('node_modules'),
+    // the slow steps are yours to turn on: by default a new worktree is ready at once (files copied, its own port)
+    cloneModules: false,
+    runInstall: false,
+    runScript: false,
     tidyMerged: true,
   };
 }
@@ -51,7 +54,7 @@ export function readSettings(repo) {
   return { ...s, saved: Object.keys(saved).length > 0, found };
 }
 export function saveSettings(repo, patch) {
-  const keep = ['include', 'install', 'setup', 'portFrom', 'database', 'compose', 'cloneModules', 'tidyMerged'];
+  const keep = ['include', 'install', 'setup', 'portFrom', 'database', 'compose', 'cloneModules', 'runInstall', 'runScript', 'tidyMerged'];
   const s = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => keep.includes(k)));
   if (typeof s.include === 'string') s.include = s.include.split(',').map((x) => x.trim()).filter(Boolean);
   if (s.setup && (path.isAbsolute(s.setup) || s.setup.split(/[\\/]/).includes('..'))) throw new Error('The setup script is a path inside the project.');
@@ -164,7 +167,9 @@ function moduleDirs(repo) {
 
 // steps: [{ id, label, state: wait|run|done|skip|fail, detail }]; onStep gets them every time one changes
 export async function setupWorktree({ repo, dir, branch, settings, registry, choose = {}, onStep = () => {}, onLog = () => {} }) {
-  const want = { copy: true, modules: true, runtime: true, install: true, script: true, ...choose };
+  // fast by default: copying the files git leaves out and a port take a moment; node_modules, install and the script only
+  // when the project's settings (or this one worktree) ask for them
+  const want = { copy: true, runtime: true, modules: !!settings.cloneModules, install: !!settings.runInstall, script: !!settings.runScript, ...choose };
   const steps = [];
   const step = (id, label) => { const s = { id, label, state: 'wait', detail: '' }; steps.push(s); return s; };
   const set = (s, state, detail = s.detail) => { Object.assign(s, { state, detail }); onStep(steps.map((x) => ({ ...x }))); };
@@ -189,7 +194,7 @@ export async function setupWorktree({ repo, dir, branch, settings, registry, cho
   } else set(copy, 'skip');
 
   // 2. node_modules, cloned (APFS clonefile: instant and shares disk until a file changes)
-  if (want.modules && settings.cloneModules && process.platform === 'darwin') {
+  if (want.modules && process.platform === 'darwin') {
     set(mods, 'run');
     const t0 = Date.now(), dirs = moduleDirs(repo);
     let n = 0;

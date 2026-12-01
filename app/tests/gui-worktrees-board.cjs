@@ -22,7 +22,7 @@ git(fixture, 'clone', '-q', remote, repo);
 write(path.join(repo, '.gitignore'), '.env*\nnode_modules/\n');
 write(path.join(repo, 'a.js'), 'a\n');
 write(path.join(repo, '.synapse/setup.sh'), 'echo "port=$PORT" > setup-ran.txt\n');
-write(path.join(repo, '.synapse/worktrees.json'), JSON.stringify({ install: 'echo installed > installed.txt', portFrom: 46100 }));
+write(path.join(repo, '.synapse/worktrees.json'), JSON.stringify({ install: 'echo installed > installed.txt', portFrom: 46100, cloneModules: true, runInstall: true, runScript: true }));
 git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'init'); git(repo, 'push', '-q', 'origin', 'HEAD:main'); git(repo, 'remote', 'set-head', 'origin', 'main');
 write(path.join(repo, '.env'), 'DATABASE_URL=postgres://localhost/shop\nAPI_KEY=abc\n');
 write(path.join(repo, 'node_modules/left-pad/index.js'), 'module.exports = 1;\n');
@@ -170,6 +170,30 @@ const rowText = () => js(`[...document.querySelectorAll('.wt-row:not(.wt-th)')].
   assert.doesNotMatch(await js(`document.body.innerText`), /ETIMEDOUT/);
   assert.ok(git(repo, 'branch', '--list', 'old'), 'its branch kept');
   console.log('PASS tidy: merged idle worktree removed, branch kept');
+  // the fast default: from ⌘N, New worktree makes it and you are straight back on ⌘N in it, no progress to sit through;
+  // ⌘N itself makes nothing
+  await js(`synapse.worktree.settings(${JSON.stringify(repo)}, { cloneModules: false, runInstall: false, runScript: false })`);
+  const before = (await js(`synapse.worktree.list(${JSON.stringify(repo)})`)).filter((c) => c.kind === 'worktree').length;
+  // the board from the step before is still open: close it
+  if (!(await js(`document.querySelector('#modal').hidden`))) await js(`document.querySelector('#modal-x').click()`);
+  await ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }))`);
+  await until(() => ui(`!document.getElementById('new-view').hidden`), 'New session screen');
+  await sleep(800);
+  assert.equal((await js(`synapse.worktree.list(${JSON.stringify(repo)})`)).filter((c) => c.kind === 'worktree').length, before, '⌘N alone makes no worktree');
+  assert.equal(await js(`document.querySelector('#modal').hidden`), true, `⌘N opens no dialog: ${await js(`document.querySelector('#modal-title').textContent`)}`);
+  await ui(`document.getElementById('new-input').value = 'try the quick path'`);
+  await until(async () => { await ui(`document.querySelector('.pop-menu') || document.getElementById('new-branch').click()`); await sleep(300); return ui(`[...document.querySelectorAll('.pop-menu button')].some((b) => /New worktree/.test(b.textContent))`); }, 'worktree menu');
+  await ui(`[...document.querySelectorAll('.pop-menu button')].find((b) => /New worktree/.test(b.textContent)).click()`);
+  await until(() => js(`!!document.querySelector('.wt-setup-sum')`), 'new worktree dialog');
+  assert.match(await js(`document.querySelector('.wt-setup-sum').textContent`), /^\.env files · own port$/);
+  const t1 = Date.now();
+  await js(`{ const i = document.querySelector('#modal-body input:not([type=checkbox])'); i.value = 'quick'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }`);
+  await until(() => ui(`!document.getElementById('new-view').hidden && /quick/.test(document.getElementById('new-branch').textContent)`), 'back on ⌘N in the new worktree', 15000);
+  const took = Date.now() - t1;
+  assert.ok(took < 6000, `took ${took} ms`);
+  assert.equal(await ui(`document.getElementById('new-input').value`), 'try the quick path', 'what you typed is still there');
+  assert.ok(fs.existsSync(path.join(wt('quick'), '.env')) && !fs.existsSync(path.join(wt('quick'), 'node_modules')), 'files copied, no node_modules');
+  console.log(`PASS fast default: ⌘N > New worktree ready in ${took} ms, back on ⌘N in it; ⌘N alone makes nothing`);
   // the files of removed worktrees are deleted in the background: wait for that before the fixture goes
   await until(() => !fs.readdirSync(path.join(state, 'worktrees', 'shop')).some((n) => n.startsWith('.synapse-removed-')), 'background deletes done', 120000);
 })().catch((e) => { failed = true; console.error(e); }).finally(() => { fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); app.exit(failed ? 1 : 0); });
