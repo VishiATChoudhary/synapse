@@ -353,30 +353,18 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   await tap('[data-browser="resume"]');
   await until(async () => !(await act('read')).error, 'agent can use it again');
 
-  // pop out into its own window, then back to the agent
+  // Pop out: the page itself moves into Synapse Browser, your own browser window (web.mjs), and leaves the panel
   await tap('[data-browser="pop"]');
-  await until(() => BrowserWindow.getAllWindows().length === 2, 'popped window');
-  const popped = BrowserWindow.getAllWindows().find((w) => w !== win);
-  await until(() => views(popped) === 1 && views(win) === 0, 'page moved to its window');
-  await until(() => ui(`/own window/.test(document.querySelector('.browser-pane').textContent)`), 'panel says where it is');
-  await shot(win, 'popped-panel'); await shot(popped, 'popped-window');
-  await until(() => popped.webContents.executeJavaScript(`document.getElementById('url').value`).then((v) => v.startsWith('http://shop.example')), 'popped bar shows the address');
-  // its tabs are there too: one per tab, + opens another, a click switches back, × closes
-  const popTabs = () => popped.webContents.executeJavaScript(`[...document.querySelectorAll('#tabs .tab')].map((t) => (t.getAttribute('aria-selected') === 'true' ? '*' : '') + t.textContent.replace('×', '').trim())`);
-  await until(async () => (await popTabs()).length >= 1 && (await popTabs())[0].startsWith('*'), 'the popped window shows the tabs');
-  const tabsBefore = (await popTabs()).length;
-  await popped.webContents.executeJavaScript(`document.querySelector('#tabs .new-tab').click()`);
-  await until(async () => { const t = await popTabs(); return t.length === tabsBefore + 1 && t[t.length - 1].startsWith('*'); }, 'a new tab from the popped window');
-  await popped.webContents.executeJavaScript(`document.querySelectorAll('#tabs .tab')[0].click()`);
-  await until(async () => (await popTabs())[0].startsWith('*'), 'switching tabs in the popped window');
-  await until(() => views(popped) === 1, 'the chosen tab shows in the window');
-  await popped.webContents.executeJavaScript(`document.querySelectorAll('#tabs .tab')[${tabsBefore}].querySelector('.x').click()`);
-  await until(async () => (await popTabs()).length === tabsBefore, 'closing a tab in the popped window');
-  if (process.env.POP_SHOT) fs.writeFileSync(process.env.POP_SHOT, (await popped.webContents.capturePage()).toPNG());
-  console.log('PASS the popped window shows the tabs: new, switch, close');
-  await popped.webContents.executeJavaScript(`document.getElementById('dock').click()`);
-  await until(() => BrowserWindow.getAllWindows().length === 1, 'popped window closed');
-  await until(() => views(win) === 1, 'docked back in the panel');
+  await until(() => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('web.html')), 'Synapse Browser opened');
+  const popped = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('web.html'));
+  await until(() => popped.webContents.executeJavaScript(`window.web.state().then((s) => s.url)`).then((u) => /^http:\/\/shop\.example/.test(u || '')), 'it shows the agent\'s page');
+  await until(() => views(popped) === 1 && views(win) === 0, 'page moved: in Synapse Browser, gone from the panel');
+  await shot(popped, 'popped-window');
+  console.log('PASS Pop out moves the page into Synapse Browser');
+  popped.close();
+  await until(() => BrowserWindow.getAllWindows().length === 1, 'Synapse Browser closed');
+  await act('open', { url });
+  await until(() => views(win) === 1, 'the agent opens a page again');
 
   // a sheet over the GUI hides the page; switching to Details hides it too
   await tap('[data-inspector-tab="details"]');
