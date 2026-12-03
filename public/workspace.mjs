@@ -571,9 +571,13 @@ function initialize() {
       updateThemeButton();
       if (desktopActive) {
         const follow = view === 'session' && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
+        // the session in view handed over to a new one in its place (switchAgent / switchModel): its conversation stays
+        const swap = follow && pendingSwap?.from.id === selectedId && !desktop.sessions.some((s) => s.id === selectedId) ? pendingSwap : null;
+        if (swap) seedSwap(swap, desktop.active);
         if (follow) { persistDraft(); selectedId = desktop.active; $('message-input').value = drafts[selectedId] || ''; }
         applyState(rawState);
-        if (follow) navigate('session', desktop.active);
+        if (swap) { pendingSwap = null; seamless = true; try { navigate('session', desktop.active); } finally { seamless = false; } }
+        else if (follow) navigate('session', desktop.active);
       }
     }
     if (message?.type === 'synapse:friends-changed') { loadFriends().then(() => { renderFriendsList(); renderSidebar(); renderInspector(); composerPaint?.(); }, () => {}); return; }
@@ -1677,7 +1681,7 @@ function initialize() {
     persistDraft();
     recentController?.abort(); recentTarget = null; recentRequest++;
     // another agent or page: its content eases in instead of snapping
-    if (nextView !== view || (nextView === 'session' && id !== selectedId)) {
+    if (!seamless && (nextView !== view || (nextView === 'session' && id !== selectedId))) {
       const area = document.querySelector('.content-area');
       area.classList.remove('switching'); void area.offsetWidth; area.classList.add('switching');
     }
@@ -2903,7 +2907,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
           .catch((error) => { if (agent.owned && error.status === 404) return desktopCall('output', { id }); throw error; });
       // a conversation already shown never gives way to the raw terminal: an empty or missing answer for a moment
       // (the agent waiting on you, its session being matched again) keeps it, and the next load fills it in
-      const had = cached?.data?.messages?.length && cached.transcript === agent.transcript; // (a new transcript, after /clear, may be empty)
+      // (what is shown now: a thread carried over to a new session while this load was out counts too)
+      const shown = recentCache.get(id) || cached, had = shown?.data?.messages?.length && (shown.transcript || null) === (agent.transcript || null); // (a new transcript, after /clear, may be empty)
       if (had && (typeof data.terminal === 'string' || !data.messages?.length)) return;
       if (agent.owned && !data.messages?.length && !data.chat?.length) Object.assign(data, await desktopCall('output', { id }));
       recentCache.delete(id); recentCache.set(id, { data, activity, revision, limit: requestedLimit, backend: agent.backendId, transcript: agent.transcript });
@@ -4400,27 +4405,51 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const name = String(agent.modelName || '').toLowerCase();
     return list?.models.find((m) => name && (name.startsWith(m.label.toLowerCase()) || name.includes(m.id.toLowerCase()) || m.label.toLowerCase().startsWith(name.split(' ')[0]) && agent.kind === 'claude'))?.id || '';
   }
+  // the session that takes over a thread (another agent, or the same one restarted on a new model) shows the
+  // conversation as it was until its own transcript is read: no starting screen, no page switch, nothing blinks
+  // (the desktop's state may name the new session before the call that made it returns: whichever comes first carries over)
+  let seamless = false, pendingSwap = null;
+  function seedSwap(swap, to) {
+    const { from, handoff } = swap, old = recentCache.get(from.id);
+    if (drafts[from.id] && !drafts[to]) drafts[to] = drafts[from.id];
+    if (!old?.data?.messages?.length || recentCache.has(to)) return;
+    const messages = handoff ? [...old.data.messages, { role: 'user', text: '', ts: new Date().toISOString(), handoff }] : old.data.messages;
+    // no backend or transcript yet: loadRecent keeps this until the new session's own conversation can be read
+    recentCache.set(to, { ...old, data: { ...old.data, messages, terminal: undefined }, activity: undefined, backend: undefined, transcript: undefined });
+    $('message-list').dataset.shownFor = to;
+  }
+  function carryOver(swap, to) {
+    if (pendingSwap === swap) pendingSwap = null;
+    if (selectedId === to && view === 'session') return; // already there (the desktop's state came first)
+    seedSwap(swap, to);
+    seamless = true;
+    try { navigate('session', to); } finally { seamless = false; }
+  }
   async function switchModel(agent, model, effort = '') {
     const label = knownModels(agent.kind)?.models.find((m) => m.id === model)?.label || model;
+    const swap = pendingSwap = { from: agent, handoff: null };
     try {
       const r = await desktopCall('model', { id: agent.id, model, effort });
       chatModels.set(r?.id || agent.id, { model, effort });
       agent.modelName = label; renderMain();
-      if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
-    } catch (e) { toast(e.message, true); }
+      if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); carryOver(swap, r.id); }
+    } catch (e) { toast(e.message, true); } finally { if (pendingSwap === swap) pendingSwap = null; }
   }
   // another agent takes over the thread: the server writes the conversation so far (handoff.mjs), the desktop closes
   // this session and starts the new agent in the same place with a first prompt that points at it
   async function switchAgent(agent, kind, model) {
     const label = desktop.profiles[kind]?.label || kind;
+    let swap = null;
     try {
       // a session Synapse has not read a conversation from yet (404) has nothing to hand over: the new agent just starts
       const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+      swap = pendingSwap = { from: agent, handoff: h.prompt ? { from: kindName(agent), model: agent.modelName || '' } : null };
       const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
       chatModels.set(r.id, { model, effort: '' });
       toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
-      desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
-    } catch (e) { toast(e.message, true); }
+      desktop = await desktopCall('state'); applyState(rawState);
+      carryOver(swap, r.id);
+    } catch (e) { toast(e.message, true); } finally { if (pendingSwap === swap) pendingSwap = null; }
   }
   function chatPicker(agent) {
     return {

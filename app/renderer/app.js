@@ -361,7 +361,7 @@ async function autoTrust(x) {
 }
 synapse.pty.onExit(({ id, code }) => {
   let crashed = false;
-  for (const s of M.slots) for (const x of s.sessions) if (x.pty === id) { crashed ||= code !== 0 && ![129, 130, 143].includes(code) && x.kind !== 'shell'; x.exited = true; x.term.write(`\r\n\x1b[2m[exited ${code}]\x1b[0m\r\n`); }
+  for (const s of M.slots) for (const x of s.sessions) if (x.pty === id && !x.swapping) { crashed ||= code !== 0 && ![129, 130, 143].includes(code) && x.kind !== 'shell'; x.exited = true; x.term.write(`\r\n\x1b[2m[exited ${code}]\x1b[0m\r\n`); }
   if (crashed) errorCue(); // an agent that quit with an error; Ctrl-C (130), hangups and closed tabs are not one
   render();
 });
@@ -515,6 +515,26 @@ function closeSession(s, id) {
   if (fanOpen) closeFan();
   render();
   if (!canvasOpen && $('#modal').hidden) top(focusedSlot())?.term.focus();
+}
+
+// another agent (or the same one on another model) takes over a session in place: the new one starts in the same
+// pane and the old one goes only once it runs, so the layout, the focus and the GUI never pass through an empty state.
+// first: kill the old process before the new one starts (a resumed conversation must be let go of first)
+async function swapSession(s, x, { kind, title, spawn, first = false }) {
+  const doomed = sessionBranch(s, x.id), each = (f) => { for (const d of doomed) { const y = sess(s, d); if (y) f(y); } };
+  each((y) => { y.swapping = true; });
+  if (first) { each((y) => { if (!y.exited) synapse.pty.kill(y.pty); }); await new Promise((r) => setTimeout(r, 600)); }
+  let made;
+  try { made = await makeSession(s, { kind, title, spawn }); }
+  catch (e) { each((y) => { y.swapping = false; }); if (first) closeSession(s, x.id); throw e; }
+  each((y) => { M.collapsed.delete(y.id); if (!y.exited && !first) synapse.pty.kill(y.pty); y.term.dispose(); y.el.remove(); });
+  // the new session takes the old one's place in the slot
+  const at = s.sessions.indexOf(x);
+  s.sessions = s.sessions.filter((y) => y !== made && !doomed.includes(y.id));
+  s.sessions.splice(Math.max(0, Math.min(at, s.sessions.length)), 0, made);
+  focusPath(s, made.id);
+  render();
+  return made;
 }
 
 function pop() {
@@ -4996,11 +5016,10 @@ async function desktopAction(action, args) {
       if (args.kind && args.kind !== x.kind) {
         if (!['claude', 'codex', 'opencode', 'antigravity'].includes(args.kind)) throw new Error('That agent cannot take over a thread.');
         if (statusOf(x) === 'working') throw new Error('It is working. Switch when this turn is done (or stop it first).');
-        const wt = s.worktree, title = x.title, wasFocused = M.focused === s.id;
-        closeSession(s, x.id);
-        const made = await newSlot(wt, args.kind, null, null, { title: title && title !== x.kind ? title : args.kind, prompt: typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null, model, tune: effort ? { effort } : null, quiet: !wasFocused });
-        const n = made?.sessions[0];
-        if (!n) throw new Error('The new agent could not start.');
+        const wt = s.worktree, kind = args.kind, command = (M.profiles[kind] || { command: kind }).command;
+        const prompt = typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null, tune = effort ? { effort } : null;
+        const n = await swapSession(s, x, { kind, title: x.title && x.title !== x.kind ? x.title : kind,
+          spawn: (cols, rows) => synapse.pty.spawn({ cwd: wt, kind, command, cols, rows, ...(prompt ? { prompt } : {}), model, ...(tune ? { tune } : {}) }) });
         return { id: `desktop-${n.key}`, restarted: true };
       }
       if (x.kind === 'claude') {
@@ -5011,12 +5030,11 @@ async function desktopAction(action, args) {
       if (statusOf(x) === 'working') throw new Error('It is working. Switch the model when this turn is done (or stop it first).');
       const resume = x.resume;
       if (!resume?.transcript && x.kind !== 'opencode') throw new Error('Synapse has not found this conversation yet; send a first message, then switch.');
-      const wt = s.worktree, kind = x.kind, title = x.title, wasFocused = M.focused === s.id;
-      closeSession(s, x.id);
-      await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
-      const made = await newSlot(wt, kind, null, null, { resume, title, model, tune: effort ? { effort } : null, quiet: !wasFocused });
-      const n = made?.sessions[0];
-      if (!n) throw new Error('The session could not start again on that model.');
+      const kind = x.kind, tune = effort ? { effort } : null;
+      // first: the old process lets go of its conversation before the new one resumes it
+      const n = await swapSession(s, x, { kind, title: x.title, first: true,
+        spawn: (cols, rows) => synapse.pty.restore({ cwd: s.worktree, kind, resume, cols, rows, model, tune }) });
+      n.resume = resume;
       return { id: `desktop-${n.key}`, restarted: true };
     }
     case 'submit': { const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.'); return synapse.pty.submit(x.pty, args.text); }

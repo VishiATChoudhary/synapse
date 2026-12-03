@@ -85,7 +85,22 @@ const text = (sel) => ui(`[...document.querySelectorAll(${JSON.stringify(sel)})]
   await ui(`document.querySelector('.model-picker [data-kind="codex"]').click()`);
   await until(() => ui(`[...document.querySelectorAll('.model-picker .mp-model')].some((b) => b.textContent.includes('GPT A'))`), 'codex models');
   if (process.env.HANDOFF_SHOT) fs.writeFileSync(process.env.HANDOFF_SHOT.replace(/\.png$/, '-picker.png'), (await win.webContents.capturePage()).toPNG());
+  // what the screen shows through the switch, every 30 ms: it must never blank, jump to another view or lose the row
+  await ui(`window.__frames = []; window.__probe = setInterval(() => { const q = (s) => document.querySelector(s); window.__frames.push([Math.round(performance.now()), 
+    q('#thread-view')?.hidden ? 'nothread' : 'thread', document.querySelectorAll('#message-list .message').length, q('.boot') ? 'boot:' + q('.boot').dataset.phase : '-',
+    document.querySelectorAll('.session-row').length, (q('.session-row.active, .session-row[aria-current]')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 20),
+    q('.content-area')?.classList.contains('switching') ? 'anim' : '', q('#new-view')?.hidden === false ? 'NEW' : '', q('.empty-state') ? 'EMPTY' : ''].join('|')); }, 30)`);
   await ui(`[...document.querySelectorAll('.model-picker .mp-model')].find((b) => b.textContent.includes('GPT A')).click()`);
+  await sleep(5000);
+  const frames = await ui(`clearInterval(window.__probe), window.__frames`);
+  const runs = []; for (const f of frames.map((x) => x.replace(/^\d+\|/, ''))) if (runs.at(-1)?.[0] !== f) runs.push([f, 1]); else runs.at(-1)[1]++;
+  const shown = runs.map(([f, n]) => `${String(n * 30).padStart(5)}ms ${f}`).join('\n');
+  for (const [f] of runs) {
+    const [thread, count, boot, , , , nw, empty] = f.split('|');
+    assert.ok(thread === 'thread' && Number(count) > 0 && boot === '-' && !nw && !empty, `the switch blinked:\n${shown}`);
+  }
+  assert.match((await text('.handoff-divider')).at(-1), /^Switched from Claude/, 'the new line shows at once');
+  console.log('PASS no blink: the conversation stays on screen through the switch, a "Switched from Claude" line under it');
   await until(() => started().some((l) => l[0] === 'codex'), 'codex started');
   assert.match(started().find((l) => l[0] === 'codex')[1], /-m gpt-a/);
   await until(() => fs.existsSync(typed) && fs.readFileSync(typed, 'utf8').includes('Synapse handoff'), 'handoff prompt sent to codex', 40000);
