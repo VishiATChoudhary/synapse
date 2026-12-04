@@ -58,11 +58,11 @@ export function createOrchestrator({ dataDir, getWin }) {
   const DIR = path.join(dataDir, 'orchestrator');
   const token = crypto.randomBytes(24).toString('hex');
   const pending = new Map();
-  let server = null, port = 0, agent = null;
+  let server = null, port = 0, agents = []; // the Synapse ids of the Brain's chat threads
 
   const save = () => {
     if (!port) return;
-    fs.writeFileSync(FILE, JSON.stringify({ port, token, pid: process.pid, agent }), { mode: 0o600 });
+    fs.writeFileSync(FILE, JSON.stringify({ port, token, pid: process.pid, agent: agents[0] || null, agents }), { mode: 0o600 });
     try { fs.chmodSync(FILE, 0o600); } catch {}
   };
 
@@ -102,8 +102,8 @@ export function createOrchestrator({ dataDir, getWin }) {
       let raw = ''; for await (const c of req) { raw += c; if (raw.length > 1e6) return send(413, { error: 'Too big.' }); }
       try {
         const { agent: from, action, args } = JSON.parse(raw || '{}');
-        if (!agent) return send(200, { error: 'The Brain is off. The user turns it on in Synapse (Settings > Agents > Brain).' });
-        if (from !== agent) return send(200, { error: 'Only the Synapse Brain can use this tool.' });
+        if (!agents.length) return send(200, { error: 'The Brain is off. The user turns it on in Synapse (Settings > Agents > Brain).' });
+        if (!agents.includes(from)) return send(200, { error: 'Only the Synapse Brain can use this tool.' });
         send(200, { value: await ask(from, String(action || ''), args || {}) });
       } catch (e) { send(200, { error: e.message }); }
     });
@@ -113,8 +113,11 @@ export function createOrchestrator({ dataDir, getWin }) {
     try { server?.close(); } catch {}
     try { const f = JSON.parse(fs.readFileSync(FILE, 'utf8')); if (f.pid === process.pid) fs.unlinkSync(FILE); } catch {}
   }
-  // which agent is the orchestrator now (its Synapse id), or null when it is off
-  function setAgent(id) { const next = typeof id === 'string' && id ? id.slice(0, 200) : null; if (next !== agent) { agent = next; save(); } }
+  // which agents are the Brain now (the Synapse id of each of its chat threads), none when it is off
+  function setAgent(ids) {
+    const next = [...new Set((Array.isArray(ids) ? ids : [ids]).filter((id) => typeof id === 'string' && id).map((id) => id.slice(0, 200)))].slice(0, 50);
+    if (next.join('\n') !== agents.join('\n')) { agents = next; save(); }
+  }
 
   return { start, stop, folder, reply, setAgent };
 }

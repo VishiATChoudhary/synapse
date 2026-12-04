@@ -48,9 +48,11 @@ function mcpTools(cwd) {
   await until(() => (win = BrowserWindow.getAllWindows()[0]), 'window'); win.setBounds({ width: 1300, height: 850 }); win.show();
   await until(() => win.webContents.mainFrame.frames.some((f) => f.url.includes('?desktop=1')), 'frame');
 
-  await until(() => ui(`!!document.querySelector('.orchestrator-pin .session-row')`), 'the pinned orchestrator row');
+  await until(() => ui(`!!document.querySelector('.orchestrator-pin .brain-card')`), 'the pinned Brain card');
+  await ui(`document.querySelector('.brain-card').click()`);
+  await until(() => ui(`!!document.querySelector('#inspector .brain-chat')`), 'the panel lists the Brain chats');
   assert.equal(await ui(`document.getElementById('project-list').firstElementChild.classList.contains('orchestrator-pin')`), true);
-  const pinned = await ui(`document.querySelector('.orchestrator-pin .session-row').dataset.agent`);
+  const pinned = await ui(`document.querySelector('#inspector .brain-chat').dataset.brainChat`);
   assert.equal(await ui(`[...document.querySelectorAll('.project-group .session-row')].some((r) => r.dataset.agent === ${JSON.stringify(pinned)})`), false, 'the orchestrator is not listed under a project');
   console.log('PASS the orchestrator is pinned at the top of the sessions');
   assert.equal(fs.readFileSync(path.join(state, 'orchestrator', 'GEMINI.md'), 'utf8').includes('synapse_orch_sessions'), true);
@@ -127,9 +129,105 @@ function mcpTools(cwd) {
   await assert.rejects(act('close', { session: 'Orchestrator' }), /No session matches|That is you/);
   console.log('PASS it closes a session, never itself');
 
+  // the Brain: one card saying Brain; it opens the latest chat, whose list shows under it like ChatGPT's. New chat
+  // picks agent and model; the first message names a chat; clearing starts it over in place; deleting removes it
+  const chats = () => ui(`[...document.querySelectorAll('.brain-chat')].map((r) => [r.dataset.brainChat, r.querySelector('.bc-name').textContent, r.querySelector('.bc-who').textContent])`);
+  assert.equal(await ui(`document.querySelector('.orchestrator-pin .brain-title').textContent`), 'Brain');
+  assert.ok(await ui(`!!document.querySelector('.orchestrator-pin .brain-mark svg')`), 'the card has the brain icon');
+  assert.match(await ui(`document.querySelector('.orchestrator-pin .brain-status').textContent`), /^(Idle · \d+ chats?|Working .+)$/);
+  await ui(`document.querySelector('.brain-card').click()`);
+  await until(() => ui(`document.querySelector('#inspector [data-inspector-tab="chats"]')?.getAttribute('aria-selected') === 'true' && !!document.querySelector('#inspector .brain-chat')`), 'the Brain opens with its chats in the panel');
+  assert.equal(await ui(`document.querySelectorAll('.orchestrator-pin .brain-chat').length`), 0, 'the sidebar holds just the card');
+  let rows = await chats();
+  assert.equal(rows.length, 1); assert.equal(rows[0][1], 'New chat'); assert.match(rows[0][2], /Gemini/);
+  const first = rows[0][0];
+  await ui(`document.querySelector('.brain-new-chat').click()`);
+  await until(() => ui(`!!document.querySelector('.model-picker .mp-agent[data-kind="gemini"]')`), 'the agent and model picker');
+  await ui(`document.querySelector('.model-picker .mp-agent[data-kind="gemini"]').click()`);
+  await until(async () => (await chats()).length === 2, 'a second Brain chat');
+  rows = await chats();
+  assert.notEqual(rows[0][0], first, 'the newest chat is listed first');
+  await until(() => ui(`document.querySelector('.brain-chat.on')?.dataset.brainChat === ${JSON.stringify(rows[0][0])}`), 'the new chat opens');
+  await until(() => orchFile().agents?.length === 2, 'both chats may use the tools', 40000);
+  const second = orchFile().agents.find((a) => a !== orchFile().agent);
+  assert.ok((await act('sessions', {}, second)).projects.length);
+  console.log('PASS New chat starts another Brain chat on the picked agent; each chat can use the tools');
+
+  await ui(`document.getElementById('message-input').value = 'Which sessions are stuck right now?'; document.getElementById('message-input').dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('composer').requestSubmit()`);
+  await until(async () => (await chats())[0][1] === 'Which sessions are stuck right now?', 'the first message names the chat');
+  console.log('PASS a Brain chat is named after its first message');
+  if (process.env.BRAIN_SHOT) { await sleep(1500); fs.writeFileSync(process.env.BRAIN_SHOT, (await win.webContents.capturePage()).toPNG()); }
+
+  // the Brain's panel: Chats, Files, Browser, Notes (no Details). Files walks anywhere: crumbs, Up, back home
+  const tabs = await ui(`[...document.querySelectorAll('#inspector [data-inspector-tab]')].map((b) => b.dataset.inspectorTab)`);
+  assert.deepEqual(tabs, ['chats', 'files', 'browser', 'notes']);
+  // (made first: printing the page to a pdf resizes it for a moment)
+  const brainDir = path.join(state, 'orchestrator');
+  fs.writeFileSync(path.join(brainDir, 'shot.png'), (await win.webContents.capturePage()).toPNG());
+  fs.writeFileSync(path.join(brainDir, 'doc.pdf'), await win.webContents.printToPDF({}));
+  await ui(`document.querySelector('#inspector [data-inspector-tab="files"]').click()`);
+  const here = () => ui(`document.querySelector('#inspector .ftree-crumbs .crumb.here')?.textContent`);
+  await until(async () => (await here()) === 'orchestrator' && await ui(`!!document.querySelector('#inspector .ftree-row[data-ftree$="/GEMINI.md"]')`), 'the Files tab on the Brain folder');
+  await ui(`document.querySelector('#inspector [data-ftree-act="up"]').click()`);
+  await until(async () => (await here()) === path.basename(state) && await ui(`!!document.querySelector('#inspector .ftree-row.sel[data-ftree$="/orchestrator"]')`), 'up one folder, the folder you came from marked');
+  await ui(`document.querySelector('#inspector [data-ftree-act="home"]').click()`);
+  await until(async () => (await here()) === 'orchestrator', 'back to the agent folder');
+  await ui(`document.querySelector('#inspector .ftree-row[data-ftree$="/GEMINI.md"]').click()`);
+  await until(() => ui(`document.querySelector('#inspector .file-title h2')?.textContent === 'GEMINI.md' && document.querySelector('#inspector .file-crumbs .crumb.here')?.textContent === 'orchestrator' && document.querySelectorAll('#inspector .file-tools .chip-button').length === 4`), 'the file view: crumbs, name, actions');
+  if (process.env.FILE_SHOT) { await sleep(800); fs.writeFileSync(process.env.FILE_SHOT, (await win.webContents.capturePage()).toPNG()); }
+  // an image and a pdf open in Synapse's own viewer: centered, zoomable; ‹ › steps through the folder's files
+  const frame = () => win.webContents.mainFrame.framesInSubtree.find((x) => x.url.includes('/file?') && x.url.includes('embed=1'));
+  const inFrame = (code) => frame()?.executeJavaScript(code, true);
+  await until(() => ui(`!!document.querySelector('#inspector .file-step:not([hidden])')`), 'the file steps through its folder');
+  for (let i = 0; i < 6 && !(await ui(`document.querySelector('#inspector .file-title h2')?.textContent === 'shot.png'`)); i++) {
+    await ui(`document.querySelector('#inspector [data-file-act="next"]').click()`); await sleep(500);
+  }
+  await until(() => inFrame(`(() => { const i = document.getElementById('img'); return !!i?.naturalWidth && /%/.test(document.querySelector('.zoom .pct')?.textContent || ''); })()`), 'the image in the viewer, with zoom');
+  const pct = () => inFrame(`document.querySelector('.zoom .pct').textContent`);
+  const before = await pct();
+  await inFrame(`document.querySelector('[data-act="zoom-in"]').click()`);
+  await until(async () => (await pct()) !== before, 'zoom in');
+  const box = await inFrame(`(() => { const s = document.getElementById('img-stage').getBoundingClientRect(); return [s.width, s.height]; })()`);
+  assert.ok(box[1] > 200, 'the image stage fills the pane');
+  if (process.env.IMG_SHOT) { await inFrame(`document.querySelector('[data-act="zoom-fit"]').click()`); await sleep(600); fs.writeFileSync(process.env.IMG_SHOT, (await win.webContents.capturePage()).toPNG()); }
+  for (let i = 0; i < 6 && !(await ui(`document.querySelector('#inspector .file-title h2')?.textContent === 'doc.pdf'`)); i++) {
+    await ui(`document.querySelector('#inspector [data-file-act="next"]').click()`); await sleep(500);
+  }
+  await until(() => inFrame(`!!document.querySelector('.pdf-scroll .page canvas') && /page/.test(document.querySelector('.bar .state')?.textContent || '')`), 'the pdf drawn by pdf.js', 20000);
+  if (process.env.PDF_SHOT) { await sleep(800); fs.writeFileSync(process.env.PDF_SHOT, (await win.webContents.capturePage()).toPNG()); }
+  console.log('PASS images and pdfs open in the Synapse viewer, zoom, and step through the folder');
+  await ui(`document.querySelector('#inspector .file-crumbs .crumb.here').click()`);
+  await until(() => ui(`!!document.querySelector('#inspector .ftree-row.sel[data-ftree$="/doc.pdf"]') && document.querySelector('#inspector [data-inspector-tab="files"]').getAttribute('aria-selected') === 'true'`), 'a crumb goes back to Files with the file marked');
+  if (process.env.TREE_SHOT) { await ui(`document.querySelector('#inspector [data-ftree-act="up"]').click()`); await sleep(800); fs.writeFileSync(process.env.TREE_SHOT, (await win.webContents.capturePage()).toPNG()); }
+  await ui(`document.querySelector('#inspector [data-inspector-tab="chats"]').click()`);
+  await until(() => ui(`!!document.querySelector('#inspector .brain-chat')`), 'back on the chats');
+  console.log('PASS the Brain panel has no Details; Files goes up, home and into files, crumbs lead back');
+
+  await ui(`document.querySelector('[data-brain-chat=${JSON.stringify(first)}]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 200 }))`);
+  await until(() => ui(`[...document.querySelectorAll('.pop-menu [role=menuitem], .pop-menu button')].some((b) => /Clear this chat/.test(b.textContent))`), 'the chat menu');
+  await ui(`[...document.querySelectorAll('.pop-menu [role=menuitem], .pop-menu button')].find((b) => /Clear this chat/.test(b.textContent)).click()`);
+  await until(() => ui(`!document.getElementById('dialog-submit').hidden`), 'the clear dialog');
+  await ui(`document.getElementById('dialog-submit').click()`);
+  await until(async () => { const r = await chats(); return r.length === 2 && r[1][0] !== first && r[1][1] === 'New chat'; }, 'the cleared chat starts over in place');
+  rows = await chats();
+  await until(() => orchFile().agents?.length === 2 && orchFile().agents.includes(second), 'the cleared chat gets the tools again', 40000);
+  console.log('PASS clearing a Brain chat starts it over in the same place');
+
+  await ui(`document.querySelector('[data-brain-del=${JSON.stringify(rows[0][0])}]').click()`);
+  await until(() => win.webContents.executeJavaScript(`[...document.querySelectorAll('button.btn.danger')].some((b) => b.textContent === 'Delete chat')`), 'the delete confirm');
+  await win.webContents.executeJavaScript(`[...document.querySelectorAll('button.btn.danger')].find((b) => b.textContent === 'Delete chat').click()`);
+  await until(async () => (await chats()).length === 1, 'one Brain chat left');
+  await until(() => orchFile().agents?.length === 1, 'the deleted chat loses the tools');
+  console.log('PASS deleting a Brain chat removes it; the Brain stays on');
+  await ui(`document.querySelector('#inspector [data-action="close-inspector"]').click()`);
+  await until(() => ui(`document.getElementById('workspace').dataset.inspector === 'closed'`), 'the chats panel collapses');
+  await ui(`document.getElementById('context-toggle').click()`);
+  await until(() => ui(`document.getElementById('workspace').dataset.inspector === 'open' && !!document.querySelector('#inspector .brain-chat')`), 'and opens again on the chats');
+  console.log('PASS the chats panel collapses and opens again');
+
   await win.webContents.executeJavaScript(`synapse.settings.set({ orchestrator: { on: false } })`);
   await win.webContents.executeJavaScript(`synapse.state()`); // the next state push carries it
-  await until(() => ui(`!document.querySelector('.orchestrator-pin .session-row')`), 'the orchestrator is gone when turned off', 30000);
+  await until(() => ui(`!document.querySelector('.orchestrator-pin')?.isConnected`), 'the orchestrator is gone when turned off', 30000);
   await until(() => orchFile().agent === null, 'its tools stop working');
   await assert.rejects(act('sessions', {}, 'x'), /Brain is off/);
   console.log('PASS turning it off removes it and its tools');

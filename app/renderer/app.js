@@ -490,8 +490,11 @@ function sessionBranch(s, id) {
 function requestCloseSession(s, id) {
   const x = sess(s, id);
   if (!x) return;
-  // closing the orchestrator by hand turns it off (it would come back at the next launch otherwise)
-  if (x.orchestrator) return confirm('Turn the Brain off? Settings > Agents turns it back on.', () => setOrchestrator({ on: false }).catch((e) => toast(e.message, true)), { danger: 'Turn off' });
+  // closing one of several Brain chats just ends that chat; closing the last turns the Brain off (it would come back
+  // at the next launch otherwise)
+  // deleting a Brain chat ends it and its history; the last one gone, a fresh one takes its place (Settings > Agents
+  // turns the Brain off)
+  if (x.orchestrator) return confirm(`Delete the Brain chat "${x.title}"? Its history goes with it.`, () => { closeSession(s, id); scheduleSave(); syncOrchestrator(); }, { danger: 'Delete chat' });
   const branch = sessionBranch(s, id);
   const working = branch.some((sid) => statusOf(sess(s, sid)) === 'working');
   if (branch.length > 1 || working) {
@@ -547,28 +550,63 @@ function orderedSlots() {
 // One agent of any kind (Settings > Agents > Orchestrator) pinned at the top of the sidebar. It runs in its own
 // folder (~/.synapse/orchestrator) and drives the other sessions through the synapse_orch_* tools: main forwards
 // each call here (orchestrator.mjs), since this page owns the sessions, and only that agent's calls are taken.
+// The Brain can hold several chats (threads): each is its own session of the Brain's agent in that folder, all pinned
+// under the Brain heading and all allowed to use the tools. A chat can be cleared (it starts over, same name and place).
 let orchSaved = null, orchReady = false, orchBusy = null, orchReported;
-const orchSession = () => { for (const s of M.slots) for (const x of s.sessions) if (x.orchestrator) return { s, x }; return null; };
+const orchSessions = () => M.slots.flatMap((s) => s.sessions.filter((x) => x.orchestrator).map((x) => ({ s, x })));
+const orchSession = () => orchSessions()[0] || null;
+// each chat runs on its own agent and model (like picking a model for a new ChatGPT chat); a new one is "New chat"
+// until its first message names it
+async function startBrain({ kind = M.orchestrator?.kind, model = null, resume = null, title = null, titled = false, key = null, at = null } = {}) {
+  const dir = await synapse.orchestrator.folder();
+  const name = title || 'New chat';
+  let s = resume ? await newSlot(dir, kind, null, null, { resume, title: name, quiet: true, model }) : null;
+  s ||= await newSlot(dir, kind, null, null, { title: name, quiet: true, model });
+  const x = s?.sessions[0];
+  if (!x) return null;
+  x.orchestrator = true; x.title = name; x.brainModel = model || null; x.titled = !!titled;
+  if (key) x.key = key; // the GUI keeps its draft and place for it
+  if (at != null) { M.slots = M.slots.filter((y) => y !== s); M.slots.splice(Math.min(at, M.slots.length), 0, s); }
+  return { s, x };
+}
 function syncOrchestrator({ restart = false } = {}) {
   if (!orchReady) return Promise.resolve();
   if (orchBusy) return orchBusy.then(() => syncOrchestrator({ restart }));
   orchBusy = (async () => {
     const want = !!M.orchestrator?.on, kind = M.orchestrator?.kind;
-    let have = orchSession();
-    // off, another agent picked, or (asked to) ended: it goes; an ended one stays in place until asked
-    if (have && (!want || have.x.kind !== kind || (restart && have.x.exited))) { closeSession(have.s, have.x.id); have = null; }
-    if (have || !want || !M.profiles?.[kind]) return;
-    const dir = await synapse.orchestrator.folder();
-    const saved = orchSaved?.kind === kind ? orchSaved : null; orchSaved = null;
-    let s = saved?.resume ? await newSlot(dir, kind, null, null, { resume: saved.resume, title: 'Brain', quiet: true }) : null;
-    s ||= await newSlot(dir, kind, null, null, { title: 'Brain', quiet: true });
-    const x = s?.sessions[0];
-    if (!x) return;
-    x.orchestrator = true;
-    if (saved?.key) x.key = saved.key; // the GUI keeps its draft and place for it
+    // off, or (asked to) ended: it goes; an ended one stays in place until asked
+    for (const h of orchSessions()) if (!want || (restart && h.x.exited)) closeSession(h.s, h.x.id);
+    if (orchSessions().length || !want) return;
+    // the saved chats come back, each on its own agent (an older save holds just one)
+    const saved = [orchSaved].flat().filter((t) => t && M.profiles?.[t.kind]); orchSaved = null;
+    for (const t of saved) await startBrain({ kind: t.kind, model: t.model, resume: t.resume, title: t.title, titled: t.titled ?? true, key: t.key });
+    if (!orchSessions().length && M.profiles?.[kind]) await startBrain({ kind });
     render(); scheduleSave();
   })().finally(() => { orchBusy = null; });
   return orchBusy;
+}
+// a new Brain chat, or one cleared: it starts over in the same place under the same name (the old one ends)
+async function brainChat(args = {}) {
+  const { op, id } = args;
+  if (!M.orchestrator?.on) await setOrchestrator({ on: true });
+  if (orchBusy) await orchBusy;
+  const kind = typeof args.kind === 'string' && args.kind !== 'shell' && M.profiles?.[args.kind] ? args.kind : M.orchestrator?.kind;
+  if (!M.profiles?.[kind]) throw new Error('That agent is not installed. Pick another, or set one in Settings > Agents.');
+  const model = typeof args.model === 'string' && args.model ? args.model.slice(0, 160) : null;
+  let made;
+  if (op === 'new') made = await startBrain({ kind, model });
+  else if (op === 'clear') {
+    const all = orchSessions();
+    const old = all.find(({ x }) => `desktop-${x.key}` === id || x.key === id) || (id ? null : all.find(({ s }) => s.id === M.focused) || all[0]);
+    if (!old) throw new Error('No such Brain chat.');
+    const at = M.slots.indexOf(old.s), { title, titled } = old.x, same = { kind: old.x.kind, model: old.x.brainModel };
+    closeSession(old.s, old.x.id);
+    made = await startBrain({ ...(M.profiles?.[same.kind] ? same : { kind }), title, titled, at });
+  } else throw new Error('Choose new or clear.');
+  if (!made) throw new Error('The Brain chat could not start. Check its agent in Settings > Agents.');
+  M.focused = made.s.id;
+  render(); scheduleSave();
+  return { id: `desktop-${made.x.key}`, title: made.x.title };
 }
 async function setOrchestrator({ on, kind, restart }) {
   const now = M.orchestrator || {};
@@ -581,11 +619,11 @@ async function setOrchestrator({ on, kind, restart }) {
 }
 // main only takes tool calls from the agent the orchestrator runs now
 function reportOrchestrator() {
-  const o = orchSession();
-  const id = o && !o.x.exited ? M.agents[o.x.pty]?.synapseId || null : null;
-  if (id === orchReported) return;
-  orchReported = id;
-  synapse.orchestrator.agent(id).catch(() => { orchReported = undefined; });
+  const ids = orchSessions().filter(({ x }) => !x.exited).map(({ x }) => M.agents[x.pty]?.synapseId).filter(Boolean);
+  const sig = ids.join('\n');
+  if (sig === orchReported) return;
+  orchReported = sig;
+  synapse.orchestrator.agent(ids).catch(() => { orchReported = undefined; });
 }
 const orchIso = (t) => (t ? new Date(t).toISOString() : null);
 function orchFind(query) {
@@ -759,8 +797,7 @@ async function orchAct(action, args) {
 }
 synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
   try {
-    const o = orchSession();
-    if (!o || o.x.exited || M.agents[o.x.pty]?.synapseId !== agent) throw new Error('Only the Synapse Brain can use this tool.');
+    if (!orchSessions().some(({ x }) => !x.exited && M.agents[x.pty]?.synapseId === agent)) throw new Error('Only the Synapse Brain can use this tool.');
     const value = await orchAct(String(action), args || {});
     await synapse.orchestrator.reply({ id, value: value ?? null });
   } catch (e) { synapse.orchestrator.reply({ id, error: e.message }).catch(() => {}); }
@@ -775,10 +812,10 @@ synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
 let persist = false, lastSaved = '', saveTimer = null;
 function snapshot() {
   const slots = [];
-  let orchestrator = null;
+  const orchestrator = [];
+  for (const s of M.slots) { const o = s.sessions.find((x) => x.orchestrator); if (o && !o.exited) orchestrator.push({ kind: o.kind, model: o.brainModel || null, key: o.key, title: o.title, titled: !!o.titled, resume: o.resume || null }); }
   for (const s of orderedSlots()) {
-    const o = s.sessions.find((x) => x.orchestrator);
-    if (o) { if (!o.exited) orchestrator = { kind: o.kind, key: o.key, resume: o.resume || null }; continue; }
+    if (s.sessions.some((x) => x.orchestrator)) continue;
     const index = new Map(), sessions = [];
     for (const x of s.sessions) {
       if (x.exited) continue;
@@ -1124,7 +1161,8 @@ function tabCloseButton(s, x) {
 async function renameTab(x, name) {
   const out = M.agents[x.pty] && !x.exited ? await synapse.agent.rename(x.pty, name) : null;
   if (out && M.agents[x.pty]) M.agents[x.pty].name = out.name;
-  x.title = out?.name || name || x.kind;
+  x.title = x.orchestrator ? name || x.title : out?.name || name || x.kind;
+  if (x.orchestrator) { x.titled = true; scheduleSave(); }
   render();
 }
 
@@ -2731,7 +2769,7 @@ async function openSettings(start) {
     pane('agents', null,
       group('Brain',
         row('Brain', 'An agent pinned at the top of your sessions. It sees every session and can answer questions about them, start sessions, send them prompts, and open or close worktrees.', toggle(!!s.orchestrator?.on, async (on) => { await setOrchestrator({ on }); toast(on ? 'The orchestrator is pinned at the top of your sessions' : 'The orchestrator is off'); })),
-        row('Runs on', 'Which agent the Brain runs on. Changing it starts a new Brain.', orchKind)),
+        row('New chats on', 'Which agent a new Brain chat runs on. Each chat can pick its own agent and model when you start it.', orchKind)),
       group('Integrations', card(row('Agent integrations', 'Add Synapse tools and prompt hooks to your agents’ settings. Existing files are backed up.', setupButton), setupReport)),
       group('Commands', el('p', 'set-desc set-pad', 'The command each agent starts with. New sessions use these; running ones keep theirs.'), commands),
       group('Forks', row('Send forks right away', 'Send a fork’s question at once, instead of leaving it in the child’s prompt for you to send.', toggle(!!s.autoSendFork, async (on) => { M.autoSendFork = (await synapse.settings.set({ autoSendFork: on })).autoSendFork; toast(on ? 'Forks send their question right away' : 'A fork’s question waits in its prompt for you'); }))));
@@ -4814,10 +4852,10 @@ function workspaceState() {
     sessions: M.slots.flatMap((s) => s.sessions.map((x) => ({
       id: `desktop-${x.key}`, pty: x.pty, pid: x.pid, backendId: M.agents[x.pty]?.synapseId || null,
       pane: `pane-${root(s).key}`,
-      name: M.agents[x.pty]?.name || x.title, kind: x.kind, cwd: s.worktree,
+      name: x.orchestrator ? x.title : M.agents[x.pty]?.name || x.title, kind: x.kind, cwd: s.worktree,
       projectKey: x.orchestrator ? 'synapse:orchestrator' : worktreeOf(s.worktree)?.project.key || s.worktree,
       project: x.orchestrator ? 'Brain' : worktreeOf(s.worktree)?.project.label || s.worktree.split('/').pop(),
-      orchestrator: !!x.orchestrator,
+      orchestrator: !!x.orchestrator, ...(x.orchestrator ? { brainModel: x.brainModel || null } : {}),
       status: x.exited ? 'exited' : statusOf(x) === 'working' ? 'busy' : statusOf(x),
       lastActivity: x.updatedAt, parent: x.parent == null ? null : `desktop-${sess(s, x.parent)?.key}`,
       exited: x.exited, drawer: !!x.drawer,
@@ -4944,6 +4982,7 @@ async function desktopAction(action, args) {
     }
     case 'preference': return synapse.workspace.save(args.key, args.value);
     case 'orchestrator': return setOrchestrator(args || {});
+    case 'brain-chat': return brainChat(args || {});
     case 'new-session': {
       // a terminal under the chat (drawer) may open in any folder inside an open worktree; it stays out of the GUI's list
       const worktrees = M.projects.flatMap((p) => p.worktrees.map((w) => w.path));
@@ -5019,7 +5058,12 @@ async function desktopAction(action, args) {
       if (!n) throw new Error('The session could not start again on that model.');
       return { id: `desktop-${n.key}`, restarted: true };
     }
-    case 'submit': { const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.'); return synapse.pty.submit(x.pty, args.text); }
+    case 'submit': {
+      const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
+      // a Brain chat is named after its first message, like a new ChatGPT chat
+      if (x.orchestrator && !x.titled && typeof args.text === 'string' && args.text.trim()) { x.titled = true; x.title = forkTitle(args.text); render(); scheduleSave(); }
+      return synapse.pty.submit(x.pty, args.text);
+    }
     // approvals from the GUI: what the terminal shows now, and a few safe keys (a menu choice, Enter, Escape, arrows)
     case 'screen': {
       const { x } = ownSession(args.id), buffer = x.term.buffer.active, lines = [];
