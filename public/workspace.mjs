@@ -332,6 +332,7 @@ const ICONS = {
   branch: '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10m0-5h6a6 6 0 0 0 6-4"/>',
   home: '<path d="m3 10 9-7 9 7v10H3V10Zm6 10v-7h6v7"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'chevron-left': '<path d="m15 6-6 6 6 6"/>',
   'chevron-right': '<path d="m9 5 7 7-7 7"/>',
   'panel-left': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/>',
   'panel-right': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/>',
@@ -353,6 +354,7 @@ const ICONS = {
   'arrow-down': '<path d="M12 4v16m-6-6 6 6 6-6"/>',
   'arrows': '<path d="M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4"/>',
   x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   'circle-check': '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   'circle-alert': '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.2v.1"/>',
@@ -654,7 +656,10 @@ function initialize() {
   let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
   // the panel's tabs: Details (the session) or Browser (the agent browser, agent-browser.mjs in the app)
   const PANEL_TABS = ['details', 'files', 'browser', 'notes'];
-  let inspectorTab = PANEL_TABS.includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
+  let inspectorTab = [...PANEL_TABS, 'chats'].includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
+  // a Brain chat's panel has Chats first: its chats, like ChatGPT's list (new, open, delete), collapsible with the panel
+  // (no Details: the Brain is not a project session, its chats are the details)
+  const tabsFor = (agent) => (agent?.orchestrator ? ['chats', ...PANEL_TABS.filter((t) => t !== 'details')] : PANEL_TABS);
   let browserSettle = 0; // while the panel eases to its new width, the page waits to be placed
   let panelFull = false, panelDragging = false;
   let browserState = { agents: {}, asks: [] }, browserCovered = false, browserPlaced = '', browserSignature = '';
@@ -1161,7 +1166,60 @@ function initialize() {
   const tomorrowMorning = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); };
   // Right-click an agent: everything the /synapse skill does (link, message, plan, read, share), plus snooze,
   // archive and the session itself
+  // the Brain's chats: start another, clear one (it starts over, its history gone), close one
+  // the latest Brain chat (the one used last), or a new one when there is none
+  function openBrain() {
+    const chats = state.agents.filter((a) => a.orchestrator);
+    inspectorTab = 'chats'; setStorage('synapse-inspector-tab', 'chats');
+    inspectorOpen = true; setStorage('synapse-inspector', 'open'); inspectorSignature = '';
+    if (!chats.length) return runDesktop('brain-chat', { op: 'new' });
+    navigate('session', chats.reduce((a, b) => (usedAt(b) > usedAt(a) ? b : a)).id);
+    syncInspector();
+  }
+  // the panel's Chats tab: New chat, then every Brain chat, newest first, with its agent and model; delete on hover
+  function renderBrainChats(agent) {
+    const brains = state.agents.filter((a) => a.orchestrator);
+    const signature = `chats:${JSON.stringify(brains.map((a) => [a.id, titleOf(a), a.kind, a.brainModel, stateOf(a)]))}:${agent.id}`;
+    if (signature === inspectorSignature) return;
+    inspectorSignature = signature;
+    inspectorBody(agent).innerHTML = `<div class="brain-chats"><button type="button" class="brain-new-chat">${icon('compose')}<span>New chat</span></button><div class="brain-list">${[...brains].reverse().map((a) => {
+      const who = [desktop?.profiles?.[a.kind]?.label || a.kind, a.brainModel].filter(Boolean).join(' · ');
+      return `<div class="brain-chat${a.id === agent.id ? ' on' : ''}" data-brain-chat="${escapeHtml(a.id)}" role="button" tabindex="0" title="${escapeHtml(`${titleOf(a)} · ${who}`)}"><span class="bc-text"><span class="bc-name">${escapeHtml(titleOf(a))}</span><span class="bc-who">${escapeHtml(who)}</span></span>${stateOf(a) === 'working' ? '<span class="bc-busy"></span>' : ''}<span class="bc-del" data-brain-del="${escapeHtml(a.id)}" role="button" title="Delete chat" aria-label="Delete chat">${icon('trash')}</span></div>`;
+    }).join('')}</div></div>`;
+  }
+  // New chat: the agent and model picker, then the chat starts on what was picked
+  function brainNew(anchor) {
+    const kinds = Object.keys(desktop?.profiles || {}).filter((k) => k !== 'shell');
+    let kind = getStorage('synapse-brain-kind') || desktop?.orchestrator?.kind || kinds[0];
+    if (!kinds.includes(kind)) kind = kinds[0];
+    const start = (k, model = '') => { setStorage('synapse-brain-kind', k); return runDesktop('brain-chat', { op: 'new', kind: k, model }); };
+    if (!anchor) return start(kind, getStorage(`synapse-brain-model:${kind}`) || '');
+    openModelPicker({
+      anchor, kind, kinds, modes: false, noEffort: () => true,
+      note: () => 'Start a Brain chat on',
+      choose: (k) => { if (!PICKER_KINDS.includes(k)) { closeMenu(); start(k); } },
+      picked: (k) => getStorage(`synapse-brain-model:${k}`) || '', effort: () => '',
+      pick: (k, id) => { setStorage(`synapse-brain-model:${k}`, id); start(k, id); },
+      setEffort: () => {}, focus: () => {},
+    });
+  }
+  function brainClear(agent) {
+    openModal('Clear this Brain chat?', `<p class="dialog-copy">"${escapeHtml(titleOf(agent))}" starts over with an empty history. The Brain still sees every session; only this conversation is gone.</p>`, 'Clear chat', async () => {
+      await runDesktop('brain-chat', { op: 'clear', id: agent.id }); forget(agent.id);
+    });
+  }
+  function brainActions(agent) {
+    return [
+      { label: 'Open', icon: 'arrow-right', run: () => navigate('session', agent.id) },
+      { label: 'Rename…', icon: 'edit', run: () => { navigate('session', agent.id); renameAgent(); } },
+      { label: 'New chat', icon: 'compose', run: () => brainNew() },
+      { label: 'Clear this chat…', icon: 'refresh', run: () => brainClear(agent) },
+      '-',
+      { label: 'Delete chat', danger: true, run: () => runDesktop('close', { id: agent.id }) },
+    ];
+  }
   function sessionActions(agent) {
+    if (agent.orchestrator) return brainActions(agent);
     const z = snoozed[agent.id] !== undefined, arch = archived[agent.id] !== undefined;
     const linkable = !agent.owned || agent.backendId, peers = relations(agent.id);
     const others = state.agents.filter((a) => a.id !== agent.id && (!a.owned || a.backendId) && !a.remote);
@@ -1365,16 +1423,26 @@ function initialize() {
     };
     const visibleGroups = groups.filter((g) => !hits || g.agents.some((a) => hits.has(a.id)));
     // the orchestrator (Settings > Agents) stays pinned at the top, whatever the grouping, never settled or archived
-    const orchestrator = state.agents.find((a) => a.orchestrator);
-    if (orchestrator && (!hits || hits.has(orchestrator.id))) {
+    // the Brain: one card saying Brain. Clicking it opens its latest chat with the panel on its chats (renderBrainChats)
+    const brains = state.agents.filter((a) => a.orchestrator);
+    if (brains.length || desktop?.orchestrator?.on) {
       if (!orchestratorPin) {
         orchestratorPin = document.createElement('section'); orchestratorPin.className = 'orchestrator-pin';
-        orchestratorPin.innerHTML = `<h3 class="orchestrator-heading">${icon('brain')}<span>Brain</span></h3><div class="orchestrator-list"></div>`;
+        orchestratorPin.innerHTML = `<button type="button" class="brain-card"><span class="brain-mark">${icon('brain')}</span><span class="brain-text"><span class="brain-title">Brain</span><span class="brain-status"></span></span></button>`;
+        orchestratorPin.querySelector('.brain-card').onclick = () => openBrain();
       }
-      const node = sessionNode({ agent: orchestrator, children: [] }, 0, '');
-      node.querySelector('.row-actions').hidden = true;
-      sortHandle(node, node.firstElementChild, 'session', orchestrator.id, false);
-      syncChildren(orchestratorPin.lastElementChild, [node]);
+      const inBrain = view === 'session' && byId.get(selectedId)?.orchestrator;
+      orchestratorPin.querySelector('.brain-card').setAttribute('aria-current', inBrain ? 'page' : 'false');
+      // what the Brain is up to: the chat it works in, else how many chats it has
+      const busy = brains.filter((a) => stateOf(a) === 'working');
+      const status = !desktop?.orchestrator?.on && desktop?.orchestrator ? 'Off'
+        : busy.length ? (busy.length === 1 ? `Working on ${titleOf(busy[0])}` : `Working in ${busy.length} chats`)
+        : `Idle · ${brains.length} chat${brains.length === 1 ? '' : 's'}`;
+      const card = orchestratorPin.querySelector('.brain-card');
+      card.classList.toggle('busy', busy.length > 0);
+      const line = card.querySelector('.brain-status');
+      if (line.textContent !== status) line.textContent = status;
+      card.title = status;
       desired.push(orchestratorPin);
     }
     if (groupBy === 'project') {
@@ -1950,6 +2018,23 @@ function initialize() {
     });
   }
 
+  // a folder as clickable crumbs: ~ / shennies / synapse, the last one is where you are
+  const crumbsOf = (dir) => {
+    const short = shortDir(dir), home = short.startsWith('~') ? dir.slice(0, dir.length - short.length + 1) : '';
+    const parts = short.split('/').filter(Boolean); let at = home ? home : '';
+    return parts.map((name, i) => { at = i === 0 && name === '~' ? home : `${at}/${name}`; return { name, path: at || '/' }; });
+  };
+  const crumbBar = (dir, cls = '') => `<nav class="crumbs ${cls}" aria-label="Folder">${crumbsOf(dir).map((c, i, all) => `${i ? '<span class="crumb-sep">/</span>' : ''}<button type="button" class="crumb${i === all.length - 1 ? ' here' : ''}" data-crumb="${escapeHtml(c.path)}" title="${escapeHtml(c.path)}">${escapeHtml(c.name)}</button>`).join('')}</nav>`;
+  // ‹ 3 / 12 ›: the other files in the folder of the file shown, so a folder of images or pdfs flips through
+  async function stepper(pane, filePath, request) {
+    const dir = filePath.replace(/\/[^/]*$/, '') || '/';
+    let list;
+    try { list = (await api(`/api/file?${new URLSearchParams({ path: dir })}`)).entries.filter((e) => !e.dir && !e.name.startsWith('.')).map((e) => `${dir === '/' ? '' : dir}/${e.name}`); } catch { return; }
+    const at = list.indexOf(filePath), box = pane.querySelector('.file-step');
+    if (request !== fileRequest || !box || at < 0 || list.length < 2) return;
+    box.hidden = false; box.dataset.prev = list[(at - 1 + list.length) % list.length]; box.dataset.next = list[(at + 1) % list.length];
+    box.querySelector('.file-pos').textContent = `${at + 1} / ${list.length}`;
+  }
   let inspectorFile = null, fileRequest = 0, fileShown = ''; // { agent, path, cwd, mode, stack }; what the panel shows now
   const fileSize = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
   function openFile(path, cwd, { back = false } = {}) {
@@ -1967,8 +2052,9 @@ function initialize() {
     try { f = await api(`/api/file?${new URLSearchParams({ path: file.path, cwd: file.cwd || '' })}`); }
     catch (error) { f = { error: error.message }; }
     if (request !== fileRequest || inspectorFile !== file) return;
-    const head = (title, sub, tools = '') => `<div class="inspector-heading file-heading">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<div class="file-title"><h2>${escapeHtml(title)}</h2>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</div><button class="text-button" data-file-act="details">${inspectorTab === 'files' ? 'Files' : 'Details'}</button><button class="icon-button" data-action="close-inspector" aria-label="Close file" title="Close">${icon('x')}</button></div>${tools}`;
-    if (f.error) { fileShown = ''; pane.innerHTML = head(file.path.split('/').pop(), file.path) + `<p class="inspector-note">Synapse can't open this file: ${escapeHtml(f.error)}</p>`; return; }
+    // top: back, the folder it sits in (each crumb opens that folder in Files), close. Then the file and what you can do with it
+    const head = (title, dir, tools = '') => `<div class="file-bar">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<button class="icon-button" data-file-act="details" aria-label="Back to the files" title="All files">${icon('folder')}</button>${dir ? crumbBar(dir, 'file-crumbs') : '<span class="crumbs"></span>'}<button class="icon-button" data-action="close-inspector" aria-label="Close file" title="Close">${icon('x')}</button></div><div class="file-title"><span class="file-glyph">${icon(f.type === 'dir' ? 'folder' : 'file')}</span><h2 title="${escapeHtml(title)}">${escapeHtml(title)}</h2><span class="file-step" hidden><button class="icon-button" data-file-act="prev" aria-label="Previous file" title="Previous file in this folder">${icon('chevron-left')}</button><span class="file-pos"></span><button class="icon-button" data-file-act="next" aria-label="Next file" title="Next file in this folder">${icon('chevron-right')}</button></span></div>${tools}`;
+    if (f.error) { fileShown = ''; pane.innerHTML = head(file.path.split('/').pop(), '') + `<p class="inspector-note">Synapse can't open this file: ${escapeHtml(f.error)}</p>`; return; }
     // the same file, unchanged on disk, is already showing: leave it (a PDF or video would reload from the start)
     // a text file is the editable pane (/file): it follows changes on disk by itself, so a save is no reason to redraw
     const shown = JSON.stringify([f.path, f.type === 'text' ? 0 : f.mtime, f.type === 'text' ? 0 : f.size, file.mode, file.stack.length]);
@@ -1977,19 +2063,19 @@ function initialize() {
     const raw = `/api/file/raw?${new URLSearchParams({ path: f.path, v: String(f.mtime || '') })}`;
     const lines = f.type === 'text' ? f.text.split('\n') : [];
     const facts = [f.type === 'dir' ? `${f.entries.length} items` : f.type === 'text' ? `${lines.length} lines` : f.ext || f.type, f.type !== 'dir' && fileSize(f.size), `edited ${relativeTime(f.mtime)} ago`, f.truncated && 'first 1 MB'].filter(Boolean);
-    const tools = `<div class="file-tools"><span>${facts.map(escapeHtml).join(' · ')}</span><button class="text-button" data-file-act="open" title="Open it in its default app">Open</button><button class="text-button" data-file-act="open-with" aria-haspopup="menu" aria-expanded="false" title="Pick the app to open it in">Open with…</button><button class="text-button" data-file-act="reveal">Show in Finder</button><button class="text-button" data-file-act="copy">Copy path</button></div>`;
+    const tools = `${['text', 'image', 'pdf'].includes(f.type) ? '' : `<div class="file-meta">${facts.map(escapeHtml).join(' · ')}</div>`}<div class="file-tools"><button class="chip-button" data-file-act="open" title="Open it in its default app">${icon('external')}Open</button><button class="chip-button" data-file-act="open-with" aria-haspopup="menu" aria-expanded="false" title="Pick the app to open it in">Open with…</button><button class="chip-button" data-file-act="reveal" title="Show in Finder">${icon('folder')}Finder</button><button class="chip-button" data-file-act="copy" title="Copy the full path">${icon('copy')}Copy path</button></div>`;
     let body;
-    if (f.type === 'dir') body = `<div class="file-dir">${f.entries.map((e) => `<button type="button" class="file-link" data-file="${escapeHtml(`${f.path}/${e.name}`)}">${escapeHtml(e.name)}${e.dir ? '/' : ''}</button>`).join('') || '<p class="inspector-note">Empty folder.</p>'}</div>`;
-    else if (f.type === 'image') body = `<div class="file-media"><img src="${raw}" alt="${escapeHtml(f.name)}"></div>`;
+    if (f.type === 'dir') body = `<div class="file-dir">${f.entries.map((e) => `<button type="button" class="ftree-row${e.dir ? ' dir' : ''}" data-file="${escapeHtml(`${f.path}/${e.name}`)}"><span class="ftree-icon">${icon(e.dir ? 'folder' : 'file')}</span><span class="ftree-name">${escapeHtml(e.name)}</span></button>`).join('') || '<p class="inspector-note">Empty folder.</p>'}</div>`;
+    // images and pdfs open in Synapse's own viewer (file.mjs): centered, zoomable, pdfs drawn by pdf.js in the app's colours
+    else if (f.type === 'image' || f.type === 'pdf') body = `<iframe class="file-frame" title="${escapeHtml(f.name)}" src="/file?${new URLSearchParams({ path: f.path, cwd: file.cwd || '', theme: document.documentElement.dataset.theme || '', embed: '1' })}"></iframe>`;
     else if (f.type === 'video' || f.type === 'audio') body = `<div class="file-media"><${f.type} src="${raw}" controls></${f.type}></div>`;
-    else if (f.type === 'pdf') body = `<iframe class="file-pdf" src="${raw}" title="${escapeHtml(f.name)}"></iframe>`;
     else if (f.type === 'binary') body = `<p class="inspector-note">Binary file. Open it in its own app instead.</p>`;
     else if (f.type === 'text') body = `<iframe class="file-frame" title="${escapeHtml(f.name)}" src="/file?${new URLSearchParams({ path: file.path, cwd: file.cwd || '', theme: document.documentElement.dataset.theme || '', embed: '1', ...(file.mode ? { mode: file.mode === 'rendered' ? 'preview' : 'edit' } : {}) })}"></iframe>`;
     else body = `<div class="file-source">${lines.slice(0, 20000).map((l, i) => `<div class="file-line${i + 1 >= from && i + 1 <= to ? ' hit' : ''}"><span>${i + 1}</span><code>${escapeHtml(l) || ' '}</code></div>`).join('')}</div>`;
     const dir = f.type === 'dir' ? f.path : f.path.replace(/\/[^/]*$/, '');
-    const root = (file.cwd || '').replace(/\/+$/, ''), inside = root && (dir === root || dir.startsWith(`${root}/`));
-    pane.innerHTML = head(f.name + (f.type === 'dir' ? '/' : ''), inside ? `${root.split('/').pop()}${dir.slice(root.length)}/` : dir.replace(/^\/Users\/[^/]+/, '~'), tools) + body;
+    pane.innerHTML = head(f.name, f.type === 'dir' ? f.path.replace(/\/[^/]*$/, '') || '/' : dir, tools) + body;
     pane.dataset.filePath = f.path;
+    if (f.type !== 'dir') stepper(pane, f.path, request);
     const hit = pane.querySelector('.file-line.hit');
     if (hit) hit.scrollIntoView({ block: 'center' });
     else pane.scrollTop = 0;
@@ -2022,7 +2108,12 @@ function initialize() {
     const act = event.target.closest('[data-file-act]')?.dataset.fileAct;
     if (!act || !inspectorFile) return;
     const path = $('inspector').dataset.filePath;
-    if (act === 'details') { inspectorFile = null; syncInspector(); }
+    if (act === 'details') {
+      const agent = byId.get(selectedId);
+      if (agent && path) treeReveal(treeOf(agent), path.replace(/\/[^/]*$/, '') || '/', path);
+      inspectorFile = null; inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
+    }
+    else if (act === 'prev' || act === 'next') { const to = $('inspector').querySelector('.file-step')?.dataset[act]; if (to) { inspectorFile.stack.pop(); openFile(to, inspectorFile.cwd); } }
     else if (act === 'back') { inspectorFile.stack.pop(); const prev = inspectorFile.stack.at(-1); openFile(prev.path, prev.cwd, { back: true }); }
     else if (act === 'mode') { inspectorFile.mode = event.target.textContent === 'Source' ? 'source' : 'rendered'; renderInspector(); }
     else if (act === 'copy') navigator.clipboard.writeText(path).catch(() => toast(path));
@@ -2226,13 +2317,15 @@ function initialize() {
   let shownTab = null;
   function inspectorBody(agent) {
     const pane = $('inspector');
-    if (!pane.querySelector(':scope > .inspector-tabbar')) {
-      pane.innerHTML = `<div class="inspector-heading inspector-tabbar"><div class="inspector-tabs" role="tablist" aria-label="Panel"><span class="tab-glider" aria-hidden="true"></span>${PANEL_TABS.map((t) => `<button role="tab" data-inspector-tab="${t}"><span>${t[0].toUpperCase()}${t.slice(1)}</span><span class="tab-mark"></span></button>`).join('')}</div><button class="icon-button" data-action="panel-full" id="panel-full" aria-label="Full size" title="Full size">${icon('maximize')}</button><button class="icon-button" data-action="close-inspector" aria-label="Close panel" title="Close">${icon('x')}</button></div><div class="inspector-body" id="inspector-body"></div>`;
+    const tabs = tabsFor(agent);
+    if (!pane.querySelector(':scope > .inspector-tabbar') || pane.dataset.tabs !== tabs.join()) {
+      pane.dataset.tabs = tabs.join();
+      pane.innerHTML = `<div class="inspector-heading inspector-tabbar"><div class="inspector-tabs" role="tablist" aria-label="Panel"><span class="tab-glider" aria-hidden="true"></span>${tabs.map((t) => `<button role="tab" data-inspector-tab="${t}"><span>${t[0].toUpperCase()}${t.slice(1)}</span><span class="tab-mark"></span></button>`).join('')}</div><button class="icon-button" data-action="panel-full" id="panel-full" aria-label="Full size" title="Full size">${icon('maximize')}</button><button class="icon-button" data-action="close-inspector" aria-label="Close panel" title="Close">${icon('x')}</button></div><div class="inspector-body" id="inspector-body"></div>`;
       shownTab = null;
     }
     const full = $('panel-full'); if (full && full.dataset.on !== String(panelFull)) { full.dataset.on = String(panelFull); full.innerHTML = icon(panelFull ? 'minimize' : 'maximize'); full.title = full.ariaLabel = panelFull ? 'Back to the side' : 'Full size'; }
     const b = browserOf(agent), live = b?.driving && !b.paused, asking = asksOf(agent).length;
-    const marks = { details: '', files: '', notes: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
+    const marks = { chats: '', details: '', files: '', notes: '', browser: asking ? '<span class="tab-badge" title="Waiting for you">1</span>' : live ? '<span class="tab-live" title="The agent is using it"></span>' : '' };
     for (const btn of pane.querySelectorAll('[data-inspector-tab]')) {
       const t = btn.dataset.inspectorTab, mark = btn.querySelector('.tab-mark');
       btn.setAttribute('aria-selected', String(t === inspectorTab));
@@ -2326,7 +2419,7 @@ function initialize() {
   const browserAct = (action, args = {}) => desktopCall('browser-user', { agent: browserKey(byId.get(selectedId)), action, args }).catch((e) => toast(e.message));
   document.addEventListener('click', (event) => {
     const t = event.target.closest('[data-inspector-tab]');
-    if (t) { if (t.dataset.inspectorTab === inspectorTab) return; inspectorTab = PANEL_TABS.includes(t.dataset.inspectorTab) ? t.dataset.inspectorTab : 'details'; setStorage('synapse-inspector-tab', inspectorTab); if (inspectorTab === 'files' && byId.get(selectedId)) { const ag = byId.get(selectedId); refreshTree(ag, treeOf(ag)); } inspectorSignature = ''; browserSignature = ''; browserSettle = Date.now() + 360; syncInspector(); setTimeout(placeBrowser, 380); return; }
+    if (t) { if (t.dataset.inspectorTab === inspectorTab) return; inspectorTab = tabsFor(byId.get(selectedId)).includes(t.dataset.inspectorTab) ? t.dataset.inspectorTab : tabsFor(byId.get(selectedId))[0]; setStorage('synapse-inspector-tab', inspectorTab); if (inspectorTab === 'files' && byId.get(selectedId)) { const ag = byId.get(selectedId); refreshTree(ag, treeOf(ag)); } inspectorSignature = ''; browserSignature = ''; browserSettle = Date.now() + 360; syncInspector(); setTimeout(placeBrowser, 380); return; }
     const a = event.target.closest('[data-browser-answer]');
     if (a) { desktopCall('browser-answer', { id: a.dataset.ask, choice: a.dataset.browserAnswer }).catch((e) => toast(e.message)); return; }
     const v = event.target.closest('#browser-vault');
@@ -2366,12 +2459,23 @@ function initialize() {
   // back here with the tree as it was. Find looks through every file in the project by name.
   const fileTrees = new Map(); // agent id -> { root, open, entries, q, hits, sel, scroll }
   let filesSignature = '', findTimer = null;
+  // home: the agent's own folder. root: the folder the tree shows now; crumbs, Up and a folder's double click move it anywhere
   const treeOf = (agent) => {
-    const root = String(agent.cwd || '').replace(/\/+$/, '');
+    const home = String(agent.cwd || '').replace(/\/+$/, '');
     let t = fileTrees.get(agent.id);
-    if (!t || t.root !== root) { t = { root, open: new Set([root]), entries: new Map(), q: '', hits: null, sel: '', scroll: 0 }; fileTrees.set(agent.id, t); }
+    if (!t || t.home !== home) { t = { home, root: home, open: new Set([home]), entries: new Map(), q: '', hits: null, sel: '', scroll: 0 }; fileTrees.set(agent.id, t); }
     return t;
   };
+  const within = (dir, top) => dir === top || dir.startsWith(`${top === '/' ? '' : top}/`);
+  function treeGo(t, dir) { t.root = dir.replace(/(.)\/+$/, '$1'); t.open = new Set([t.root]); t.q = ''; t.hits = null; t.scroll = 0; filesSignature = ''; }
+  // show a folder in the tree, opened down from the agent's folder when it is inside it; sel marks a file there
+  function treeReveal(t, dir, sel = '') {
+    if (t.home && within(dir, t.home)) {
+      if (!within(t.root, t.home) || !within(dir, t.root)) treeGo(t, t.home);
+      for (let at = t.root; ; ) { t.open.add(at); if (at === dir) break; const next = dir.slice(at.length + 1).split('/')[0]; at = `${at === '/' ? '' : at}/${next}`; }
+    } else treeGo(t, dir);
+    t.sel = sel; t.q = ''; t.hits = null; filesSignature = '';
+  }
   async function loadDir(t, dir) {
     try { const f = await api(`/api/file?${new URLSearchParams({ path: dir, cwd: t.root })}`); t.entries.set(dir, f.type === 'dir' ? f.entries : []); }
     catch (error) { t.entries.set(dir, { error: error.message }); }
@@ -2415,8 +2519,8 @@ function initialize() {
       walk(t.root, 0);
     }
     panelBody.innerHTML = `<div class="ftree">
-      <div class="ftree-head"><button type="button" class="ftree-root" data-reveal-dir="${escapeHtml(t.root)}" title="Show in Finder">${icon('folder')}<span>${escapeHtml(t.root.split('/').pop() || t.root)}</span></button><button class="icon-button" data-ftree-act="collapse" aria-label="Collapse all" title="Collapse all">${icon('minimize')}</button><button class="icon-button" data-ftree-act="refresh" aria-label="Refresh" title="Refresh">${icon('refresh')}</button></div>
-      <label class="ftree-find">${icon('search')}<input class="field" type="search" spellcheck="false" autocomplete="off" placeholder="Find a file" aria-label="Find a file" value="${escapeHtml(t.q)}"></label>
+      <div class="ftree-head"><button class="icon-button" data-ftree-act="up" aria-label="Up one folder" title="Up one folder"${t.root === '/' ? ' disabled' : ''}>${icon('arrow-up')}</button>${crumbBar(t.root, 'ftree-crumbs')}${t.home && t.root !== t.home ? `<button class="icon-button" data-ftree-act="home" aria-label="Back to the agent's folder" title="Back to ${escapeHtml(t.home.split('/').pop())}">${icon('home')}</button>` : ''}</div>
+      <div class="ftree-bar"><label class="ftree-find">${icon('search')}<input class="field" type="search" spellcheck="false" autocomplete="off" placeholder="Find a file in ${escapeHtml(t.root.split('/').pop() || '/')}" aria-label="Find a file" value="${escapeHtml(t.q)}"></label><button class="icon-button" data-ftree-act="collapse" aria-label="Collapse all" title="Collapse all">${icon('minimize')}</button><button class="icon-button" data-ftree-act="refresh" aria-label="Refresh" title="Refresh">${icon('refresh')}</button><button class="icon-button" data-reveal-dir="${escapeHtml(t.root)}" aria-label="Show in Finder" title="Show in Finder">${icon('external')}</button></div>
       <div class="ftree-list" role="tree">${rows.join('')}</div></div>`;
     t.drawn = new Set([...panelBody.querySelectorAll('[data-ftree]')].map((n) => n.dataset.ftree)); // only rows that just appeared ease in next time
     const newList = panelBody.querySelector('.ftree-list'); newList.scrollTop = t.scroll;
@@ -2434,6 +2538,20 @@ function initialize() {
       if (t.q === q) { t.hits = hits; filesSignature = ''; if (byId.get(selectedId) === agent && inspectorTab === 'files' && !inspectorFile) renderInspector(); }
     }, 140);
   });
+  // a crumb: in the tree it goes to that folder; in the file view it opens Files on it, the file marked
+  document.addEventListener('click', (event) => {
+    const c = event.target.closest('[data-crumb]'), agent = byId.get(selectedId);
+    if (!c || !agent) return;
+    const t = treeOf(agent), dir = c.dataset.crumb;
+    if (c.closest('.ftree-crumbs')) { if (dir !== t.root) { treeGo(t, dir); renderInspector(); } return; }
+    treeReveal(t, dir, inspectorFile?.path || $('inspector').dataset.filePath || '');
+    inspectorFile = null; inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
+  });
+  document.addEventListener('dblclick', (event) => {
+    const r = event.target.closest('[data-ftree-dir="1"]'), agent = byId.get(selectedId);
+    if (!r || !agent) return;
+    treeGo(treeOf(agent), r.dataset.ftree); renderInspector();
+  });
   document.addEventListener('keydown', (event) => {
     if (!event.target.matches('.ftree-find input')) return;
     if (event.key === 'Escape' && event.target.value) { event.stopPropagation(); event.target.value = ''; event.target.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -2442,7 +2560,13 @@ function initialize() {
   document.addEventListener('click', (event) => {
     const agent = byId.get(selectedId); if (!agent) return;
     const act = event.target.closest('[data-ftree-act]')?.dataset.ftreeAct;
-    if (act) { const t = treeOf(agent); if (act === 'collapse') { t.open = new Set([t.root]); filesSignature = ''; renderInspector(); } else refreshTree(agent, t); return; }
+    if (act) {
+      const t = treeOf(agent);
+      if (act === 'collapse') { t.open = new Set([t.root]); filesSignature = ''; renderInspector(); }
+      else if (act === 'up' || act === 'home') { const from = t.root; treeGo(t, act === 'home' ? t.home : from.replace(/\/[^/]*$/, '') || '/'); if (act === 'up') t.sel = from; renderInspector(); }
+      else refreshTree(agent, t);
+      return;
+    }
     const r = event.target.closest('[data-ftree]'); if (!r) return;
     const t = treeOf(agent), p = r.dataset.ftree;
     if (r.dataset.ftreeDir === '1') { t.open.has(p) ? t.open.delete(p) : t.open.add(p); filesSignature = ''; renderInspector(); return; }
@@ -2511,6 +2635,9 @@ function initialize() {
       return;
     }
     inspectorFile = null; fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
+    if (!tabsFor(agent).includes(inspectorTab)) inspectorTab = tabsFor(agent)[0];
+    $('inspector').classList.toggle('chats-mode', inspectorTab === 'chats');
+    if (inspectorTab === 'chats') { renderBrainChats(agent); return; }
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
     $('inspector').classList.toggle('files-mode', inspectorTab === 'files');
     if (inspectorTab !== 'notes' && notesShown) { saveNotes(); notesShown = ''; notesData = null; } // left the tab: read it fresh next time
@@ -3732,6 +3859,9 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     if (embedded) add('Add project', 'folder-plus', () => addProject());
     if (embedded) add(desktop?.orchestrator?.on ? 'Turn the Brain off' : 'Turn the Brain on', 'brain', () => runDesktop('orchestrator', { on: !desktop?.orchestrator?.on }));
+    if (embedded) add('Open the Brain', 'brain', () => openBrain());
+    if (embedded) add('New Brain chat', 'compose', () => brainNew());
+    if (embedded && agent?.orchestrator) add('Clear this Brain chat', 'refresh', () => brainClear(agent));
     if (agent) {
       add(`Rename "${titleOf(agent)}"`, 'edit', renameAgent);
       if (agent.owned) {
@@ -4260,6 +4390,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('context-toggle').onclick = () => { inspectorOpen = !inspectorOpen; setStorage('synapse-inspector', inspectorOpen ? 'open' : 'closed'); syncInspector(); };
   $('connect-agent').onclick = connectAgent;
   const runDesktop = (action, args = {}) => desktopCall(action, args).then(async (result) => {
+    if (action === 'brain-chat') { desktop = await desktopCall('state'); applyState(rawState); navigate('session', result.id); }
     if (action === 'new-session' || action === 'split') {
       desktop = action === 'split' ? result : await desktopCall('state');
       applyState(rawState); navigate('session', action === 'split' ? desktop.active : result.id);
@@ -4367,7 +4498,21 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   };
   document.querySelector('.canvas-link')?.addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('canvas'); } });
   document.querySelector('.brand').addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('overview'); } });
+  $('inspector').addEventListener('click', (event) => {
+    const add = event.target.closest('.brain-new-chat'); if (add) return brainNew(add);
+    const del = event.target.closest('[data-brain-del]');
+    if (del) { event.stopPropagation(); return runDesktop('close', { id: del.dataset.brainDel }); }
+    const chat = event.target.closest('[data-brain-chat]'); if (chat) navigate('session', chat.dataset.brainChat);
+  });
+  $('inspector').addEventListener('keydown', (event) => {
+    const chat = event.target.closest?.('[data-brain-chat]'); if (chat && event.key === 'Enter') navigate('session', chat.dataset.brainChat);
+  });
+  $('inspector').addEventListener('contextmenu', (event) => {
+    const bc = event.target.closest('[data-brain-chat]'), ba = bc && byId.get(bc.dataset.brainChat);
+    if (ba) { event.preventDefault(); dropdown(bc, brainActions(ba), { x: event.clientX, y: event.clientY }); }
+  });
   $('project-list').addEventListener('contextmenu', (event) => {
+    if (event.target.closest('.brain-card')) { const a = byId.get(selectedId)?.orchestrator ? byId.get(selectedId) : state.agents.find((x) => x.orchestrator); if (a) { event.preventDefault(); return dropdown(event.target.closest('.brain-card'), brainActions(a), { x: event.clientX, y: event.clientY }); } }
     const row = event.target.closest('.session-row'), agent = row && byId.get(row.dataset.agent);
     if (agent) { event.preventDefault(); dropdown(row, sessionActions(agent), { x: event.clientX, y: event.clientY }); }
   });

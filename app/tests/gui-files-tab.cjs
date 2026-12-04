@@ -98,7 +98,8 @@ const row = (rel) => `#inspector .ftree-row[data-ftree="${path.join(fixture, rel
   // a file opens in the panel's viewer; Files brings back the tree with src still open and the file marked
   await tap(row('src/app.js'));
   await until(() => has('#inspector iframe.file-frame'), 'the file opens in the panel');
-  assert.equal(await ui(`document.querySelector('#inspector [data-file-act="details"]').textContent`), 'Files');
+  assert.equal(await ui(`document.querySelector('#inspector [data-file-act="details"]').title`), 'All files');
+  assert.equal(await ui(`document.querySelector('#inspector .file-crumbs .crumb.here').textContent`), 'src', 'the folder it sits in, as crumbs');
   await tap('#inspector [data-file-act="details"]');
   await until(() => has(row('src/app.js')), 'back to the tree');
   assert.ok(await ui(`document.querySelector(${JSON.stringify(row('src/app.js'))}).classList.contains('sel')`), 'the opened file is marked');

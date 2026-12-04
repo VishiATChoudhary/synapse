@@ -103,16 +103,16 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   const pdf = path.join(fixture, 'report.pdf');
   fs.writeFileSync(pdf, '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
   await ui(`(() => { const a = document.createElement('a'); a.dataset.file = ${JSON.stringify(pdf)}; a.dataset.cwd = ${JSON.stringify(fixture)}; a.id = 'open-pdf'; document.body.append(a); a.click(); })()`);
-  await until(() => ui(`!!document.querySelector('#inspector .file-pdf')`), 'the PDF shows');
-  await ui(`document.querySelector('#inspector .file-pdf').dataset.mark = 'first'`);
+  await until(() => ui(`!!document.querySelector('#inspector iframe.file-frame')`), 'the PDF shows');
+  await ui(`document.querySelector('#inspector iframe.file-frame').dataset.mark = 'first'`);
   // the agent keeps working and its checkout changes (what made the panel redraw every few seconds)
   for (let i = 0; i < 12; i++) { fs.writeFileSync(path.join(fixture, `note-${i}.txt`), String(i)); await sleep(1000); }
-  assert.equal(await ui(`document.querySelector('#inspector .file-pdf')?.dataset.mark || 'replaced'`), 'first', 'the viewer was not reloaded');
+  assert.equal(await ui(`document.querySelector('#inspector iframe.file-frame')?.dataset.mark || 'replaced'`), 'first', 'the viewer was not reloaded');
   console.log('PASS PDF: stays loaded while the agent works');
   // the file changes on disk: it shows the new version
   fs.appendFileSync(pdf, '% edited\n'); const later = new Date(Date.now() + 5000); fs.utimesSync(pdf, later, later);
   await ui(`document.getElementById('open-pdf').click()`);
-  await until(() => ui(`!!document.querySelector('#inspector .file-pdf') && !document.querySelector('#inspector .file-pdf').dataset.mark`), 'a changed file loads again', 20000);
+  await until(() => ui(`!!document.querySelector('#inspector iframe.file-frame') && !document.querySelector('#inspector iframe.file-frame').dataset.mark`), 'a changed file loads again', 20000);
   console.log('PASS PDF: a changed file loads again');
 
   // a markdown file in the panel: the preview edits in place (⌘B / ⌘U), only the changed block is rewritten, the text

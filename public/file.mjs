@@ -50,6 +50,7 @@ function drawBar() {
     + (conflict ? '<button data-act="reload" title="Load the version on disk, dropping your edits">Reload</button><button data-act="overwrite" title="Save your version over it">Keep mine</button>' : '')
     + (isText() ? '<button data-act="smaller" title="Smaller text  ⌘−">A−</button><button data-act="bigger" title="Bigger text  ⌘+">A+</button>' : '')
     + (isMd() ? `<button data-act="mode" title="${mode === 'edit' ? 'Show it formatted (you can edit there too)' : 'Edit the markdown source'}">${mode === 'edit' ? 'Preview' : 'Source'}</button>` : '')
+    + (zoomable() ? `<span class="zoom"><button data-act="zoom-out" title="Zoom out  ⌘−">−</button><button data-act="zoom-fit" class="pct" title="${fitted() ? 'Actual size' : 'Fit'}  ⌘0">${Math.round(zoomNow() * 100)}%</button><button data-act="zoom-in" title="Zoom in  ⌘+">+</button></span>` : '')
     + (pdf.tools ? Object.keys(PDF_TOOLS).map((t) => `<button data-tool="${t}" aria-pressed="${pdf.tool === t}" title="${PDF_TOOLS[t].title}">${t}</button>`).join('') : '')
     + (f.error || embed ? '' : `<button data-act="reveal" title="Show it in ${FINDER}">${FINDER === 'Finder' ? 'Finder' : 'Folder'}</button><button data-act="open" title="Open in its own app">Open ↗</button>`)
     + (embed ? '' : `<button data-act="wide" title="${wide ? 'Back beside the terminal' : 'Fill the window'}">${wide ? '⇥' : '⇤'}</button>`
@@ -62,8 +63,8 @@ function draw() {
   document.title = f.name || target;
   if (f.error) main.innerHTML = `<p class="note">Synapse can't open this file: ${escapeHtml(f.error)}</p>`;
   else if (f.type === 'dir') main.innerHTML = `<div class="dir">${f.entries.map((e) => `<a class="file-link" href="${escapeHtml(here(`${f.path}/${e.name}`))}">${escapeHtml(e.name)}${e.dir ? '/' : ''}</a>`).join('') || '<p class="note">Empty folder.</p>'}</div>`;
-  else if (f.type === 'image') main.innerHTML = `<div class="media"><img src="${raw}" alt="${escapeHtml(f.name)}"></div>`;
-  else if (f.type === 'video' || f.type === 'audio') main.innerHTML = `<div class="media"><${f.type} src="${raw}" controls></${f.type}></div>`;
+  else if (f.type === 'image') mountImage(`${raw}&v=${mtime}`);
+  else if (f.type === 'video' || f.type === 'audio') { main.className = 'full'; main.innerHTML = `<div class="stage"><${f.type} src="${raw}" controls></${f.type}></div>`; }
   else if (f.type === 'pdf') mountPdf(raw);
   else if (f.type === 'binary') main.innerHTML = '<p class="note">Binary file. Open it in its own app instead.</p>';
   else if (mode === 'preview') mountPreview();
@@ -289,11 +290,13 @@ async function mountPdf(raw) {
     linkService.setViewer(pdf.viewer);
     pdf.doc = await lib.getDocument({ url: `${raw}&v=${mtime}`, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/', wasmUrl: '/pdfjs/wasm/', iccUrl: '/pdfjs/iccs/' }).promise;
     eventBus.on('pagesinit', () => { pdf.viewer.currentScaleValue = 'page-width'; });
+    eventBus.on('scalechanging', () => drawBar());
     pdf.viewer.setDocument(pdf.doc); linkService.setDocument(pdf.doc);
     pdf.doc.annotationStorage.onSetModified = () => { pdf.doc.annotationStorage.resetModified(); edited(); };
     eventBus.on('pagerendered', ({ pageNumber }) => drawEdits(pageNumber)); // a zoom clears the page's own layers
     $('pdf-scroll').addEventListener('click', (e) => { if (pdf.tool === 'Edit' && !e.target.closest('.pdf-edit')) editAt(e); });
     pdf.tools = true; pdf.tool = ''; pdf.zoomed = false;
+    state = `${pdf.doc.numPages} page${pdf.doc.numPages === 1 ? '' : 's'} · ${size(f.size)}`;
     drawBar();
   } catch (error) {
     main.className = '';
@@ -397,10 +400,52 @@ function pdfZoom(factor) {
   if (!pdf.viewer) return;
   pdf.zoomed = true;
   pdf.viewer.currentScale = Math.min(8, Math.max(0.25, pdf.viewer.currentScale * factor));
+  drawBar();
 }
+
+// images: centered in the pane, fit to it at first. Pinch, ⌘+ / ⌘- or the bar zoom (around the pointer when there is
+// one); drag to move a zoomed image; double click flips between fit and actual size
+const img = { el: null, scale: 1, fit: true };
+const zoomable = () => !!img.el || !!pdf.viewer;
+const fitted = () => (img.el ? img.fit : !pdf.zoomed);
+const zoomNow = () => (img.el ? img.scale : pdf.viewer?.currentScale || 1);
+const fitScale = () => { const st = $('img-stage'), e = img.el; return !e?.naturalWidth || !st ? 1 : Math.min(1, (st.clientWidth - 32) / e.naturalWidth, (st.clientHeight - 32) / e.naturalHeight); };
+function imgScale(scale, at) {
+  const st = $('img-stage'), e = img.el; if (!e?.naturalWidth) return;
+  const r = st.getBoundingClientRect(), px = at ? at.x - r.left : st.clientWidth / 2, py = at ? at.y - r.top : st.clientHeight / 2;
+  const fx = (st.scrollLeft + px) / Math.max(1, st.scrollWidth), fy = (st.scrollTop + py) / Math.max(1, st.scrollHeight);
+  img.scale = Math.min(16, Math.max(0.05, scale));
+  e.style.width = `${Math.round(e.naturalWidth * img.scale)}px`;
+  st.classList.toggle('zoomed', e.naturalWidth * img.scale > st.clientWidth || e.naturalHeight * img.scale > st.clientHeight);
+  st.scrollLeft = fx * st.scrollWidth - px; st.scrollTop = fy * st.scrollHeight - py;
+  drawBar();
+}
+function imgFit() { img.fit = true; imgScale(fitScale()); }
+function mountImage(src) {
+  const main = $('main');
+  main.className = 'full';
+  main.innerHTML = `<div class="stage img-stage" id="img-stage"><img id="img" src="${src}" alt="${escapeHtml(f.name)}" draggable="false"></div>`;
+  img.el = $('img'); img.fit = true;
+  img.el.onload = () => { state = `${img.el.naturalWidth} × ${img.el.naturalHeight} · ${size(f.size)}`; imgFit(); };
+  const st = $('img-stage');
+  let drag = null;
+  st.addEventListener('pointerdown', (e) => { if (!st.classList.contains('zoomed') || e.button) return; drag = { x: e.clientX, y: e.clientY, l: st.scrollLeft, t: st.scrollTop }; st.setPointerCapture(e.pointerId); st.classList.add('dragging'); });
+  st.addEventListener('pointermove', (e) => { if (drag) { st.scrollLeft = drag.l - (e.clientX - drag.x); st.scrollTop = drag.t - (e.clientY - drag.y); } });
+  const stop = () => { drag = null; st.classList.remove('dragging'); };
+  st.addEventListener('pointerup', stop); st.addEventListener('pointercancel', stop);
+  st.addEventListener('dblclick', (e) => { if (img.fit && fitScale() < 1) { img.fit = false; imgScale(1, e); } else imgFit(); });
+}
+function zoomBy(factor, at) {
+  if (img.el) { img.fit = false; imgScale(img.scale * factor, at); } else pdfZoom(factor);
+}
+function zoomReset() {
+  if (img.el) { if (img.fit && fitScale() < 1) { img.fit = false; imgScale(1); } else imgFit(); }
+  else if (pdf.viewer) { pdf.zoomed = false; pdf.viewer.currentScaleValue = 'page-width'; drawBar(); }
+}
+new ResizeObserver(() => { if (img.el && img.fit) imgFit(); }).observe(document.documentElement);
 // (a pane hidden behind another tab measures 0 wide: keep the pages as they were)
 new ResizeObserver(() => { if (pdf.viewer?.pagesCount && !pdf.zoomed && $('main').clientWidth) pdf.viewer.currentScaleValue = 'page-width'; }).observe($('main'));
-addEventListener('wheel', (e) => { if (pdf.viewer && e.ctrlKey) { e.preventDefault(); pdfZoom(Math.exp(-e.deltaY / 200)); } }, { passive: false });
+addEventListener('wheel', (e) => { if (zoomable() && e.ctrlKey) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY / 200), e); } }, { passive: false });
 
 // a textarea with a line gutter; the lines the path named are marked in the gutter and scrolled to, without taking
 // the keyboard away from the terminal
@@ -487,9 +532,9 @@ addEventListener('keydown', (ev) => {
     if (fmt) { ev.preventDefault(); if (view) document.execCommand(fmt[0]); else wrapSelection(ta, fmt[1], fmt[2]); return; }
     if (head && view) { ev.preventDefault(); document.execCommand('formatBlock', false, head); return; }
   }
-  if (pdf.viewer && (ev.metaKey || ev.ctrlKey) && ['=', '+', '-', '0'].includes(ev.key)) {
+  if (zoomable() && (ev.metaKey || ev.ctrlKey) && ['=', '+', '-', '0'].includes(ev.key)) {
     ev.preventDefault();
-    if (ev.key === '0') { pdf.zoomed = false; pdf.viewer.currentScaleValue = 'page-width'; } else pdfZoom(ev.key === '-' ? 1 / 1.15 : 1.15);
+    if (ev.key === '0') zoomReset(); else zoomBy(ev.key === '-' ? 1 / 1.15 : 1.15);
   }
 });
 document.addEventListener('click', async (ev) => {
@@ -503,6 +548,8 @@ document.addEventListener('click', async (ev) => {
   else if (act === 'back') { await save(); history.back(); }
   else if (act === 'copy') navigator.clipboard.writeText(f.path || target).then(() => { state = 'path copied'; drawBar(); });
   else if (act === 'mode') { mode = mode === 'edit' ? 'preview' : 'edit'; draw(); }
+  else if (act === 'zoom-in' || act === 'zoom-out') zoomBy(act === 'zoom-out' ? 1 / 1.25 : 1.25);
+  else if (act === 'zoom-fit') zoomReset();
   else if (act === 'smaller' || act === 'bigger') setZoom(zoom * (act === 'smaller' ? 1 / 1.1 : 1.1));
   else if (act === 'comment') openComment();
   else if (act === 'cancel-comment') ev.target.closest('.comment-pop')?.remove();
