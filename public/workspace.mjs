@@ -401,6 +401,11 @@ const ROOMS = false;
 // a folder for people: the home folder as ~
 const shortDir = (dir) => String(dir || '').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+// a tag (@agent, @person, @tab): a pill with what it points at in front, the agent's logo, the person's badge or a globe
+const tagIcon = (t) => (t.type === 'agent' ? `<span class="tag-ico" data-logo="${escapeHtml(t.kind || '')}" aria-hidden="true"></span>`
+  : t.type === 'person' ? `<span class="tag-ico person" style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})" aria-hidden="true">${escapeHtml(badgeText(t.name || t.handle))}</span>`
+  : `<span class="tag-ico web" aria-hidden="true">${icon('globe')}</span>`);
+const tagChip = (t) => `<span class="mention ${t.type === 'person' ? 'person' : t.type === 'agent' ? 'agent' : 'web'}"${t.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})"` : ''}>${tagIcon(t)}@${escapeHtml(t.handle)}</span>`;
 // a project without a GitHub picture gets its own soft gradient (two nearby hues and a light spot), never letters
 const gradientOf = (text) => {
   const h = hueOf(text), h2 = (h + 35 + (h % 50)) % 360, x = 20 + (h % 45), y = 15 + ((h >> 2) % 40);
@@ -2047,6 +2052,16 @@ function initialize() {
     if (frame) frame.style.height = `${Math.min(1400, Math.max(60, Number(event.data.height) || 0))}px`;
   });
 
+  // tags in the thread: the same pills as the composer's, for handles Synapse knows (resolveTag, set by the composer)
+  let resolveTag = () => null;
+  function dressTags(elements) {
+    for (const element of elements) for (const span of element.querySelectorAll('.message-body .mention:not([data-dressed])')) {
+      span.dataset.dressed = '1';
+      const t = resolveTag(span.textContent.slice(1));
+      if (!t) continue;
+      span.outerHTML = tagChip(t).replace('<span class="mention', '<span data-dressed="1" class="mention');
+    }
+  }
   async function linkFiles(elements, cwd) {
     const nodes = [];
     for (const element of elements) {
@@ -2942,7 +2957,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     desired.push(...folded);
     syncChildren(list, desired);
-    if (fresh.length) { linkFiles(fresh, agent.cwd); graphicsIn(fresh, agent.cwd); }
+    if (fresh.length) { linkFiles(fresh, agent.cwd); graphicsIn(fresh, agent.cwd); dressTags(fresh); }
     // older entries came in above: keep what you were reading where it was
     const anchorEl = olderAnchor && !reset && Date.now() - olderAnchor.at < 15_000 && records[0]?.key !== olderAnchor.firstKey && list.querySelector(`[data-message-key="${CSS.escape(olderAnchor.key)}"]`);
     if (anchorEl) { scroller.scrollTop = previousTop + anchorEl.getBoundingClientRect().top - olderAnchor.top; olderAnchor = null; }
@@ -4333,7 +4348,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (!pages.length) return text;
     return `${text}\n\n[Pages from Synapse Browser the user tagged]\n${pages.map((p) => `--- ${p.title} (${p.url})${p.group ? ` · ${p.group}` : ''}\n${p.text || '(the tab is asleep: open the address to read it)'}`).join('\n\n')}`;
   }
-  const webTagNote = (handle, v) => `<div class="mention-row"><span class="mention web">@${escapeHtml(handle)}</span><span class="mention-text">${v.type === 'tab' ? `Sending adds <strong>${escapeHtml(v.tab.title || v.tab.url)}</strong> from Synapse Browser: its address and the text on it.` : `Sending adds the ${v.tabs.length} page${v.tabs.length === 1 ? '' : 's'} of <strong>${escapeHtml(v.name)}</strong> from Synapse Browser.`}</span></div>`;
+  const webTagNote = (handle, v) => `<div class="mention-row">${tagChip({ type: 'web', handle })}<span class="mention-text">${v.type === 'tab' ? `Sending adds <strong>${escapeHtml(v.tab.title || v.tab.url)}</strong> from Synapse Browser: its address and the text on it.` : `Sending adds the ${v.tabs.length} page${v.tabs.length === 1 ? '' : 's'} of <strong>${escapeHtml(v.name)}</strong> from Synapse Browser.`}</span></div>`;
   // which of their agents already reach this one, and whether one of theirs works on this project
   function friendContext(p) {
     const agent = byId.get(selectedId), project = projectOf(agent);
@@ -4346,7 +4361,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     let html = escapeHtml(text);
     if (slash) { const at = text.indexOf(slash.command); html = escapeHtml(text.slice(0, at)) + `<mark class="slash">${escapeHtml(slash.command)}</mark>` + escapeHtml(text.slice(at + slash.command.length)); }
     const handles = new Set(knownFriends().map((p) => p.handle.toLowerCase())), mine = new Set([...myAgents().keys()].map((h) => h.toLowerCase())), webs = new Set([...webHandles().keys()].map((h) => h.toLowerCase()));
-    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : webs.has(h.toLowerCase()) ? `${pre}<mark class="mention web">@${h}</mark>` : all) + '\n';
+    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention person" style="--badge: oklch(70% 0.12 ${hueOf(knownFriends().find((p) => p.handle.toLowerCase() === h.toLowerCase())?.handle || h)})">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : webs.has(h.toLowerCase()) ? `${pre}<mark class="mention web">@${h}</mark>` : all) + '\n';
     const input = $('message-input'), style = getComputedStyle(input);
     Object.assign(mirror.style, { top: `${input.offsetTop}px`, left: `${input.offsetLeft}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px`, font: style.font, letterSpacing: style.letterSpacing, padding: style.padding });
     mirror.scrollTop = input.scrollTop;
@@ -4356,6 +4371,14 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     // without a command it says how the text reaches the agent (it used to always claim "Via Synapse")
     if (channel) channel.innerHTML = slash ? `<span class="slash-cmd">${escapeHtml(slash.command)}</span>${agent?.owned ? `Runs as a ${escapeHtml(kindName(agent))} command` : 'Sent as text: commands run in sessions opened in Synapse'}` : agent?.owned ? `${icon('monitor')}Live session` : `${icon('network')}Via Synapse`;
   }
+  resolveTag = (handle) => {
+    const h = handle.toLowerCase(), p = knownFriends().find((x) => x.handle.toLowerCase() === h);
+    if (p) return { type: 'person', handle: p.handle, name: p.name };
+    const all = agentHandles(state.agents.filter((a) => a.kind !== 'shell').sort((a, b) => String(a.id).localeCompare(String(b.id))), knownFriends().map((x) => x.handle));
+    const a = [...all].find(([k]) => k.toLowerCase() === h);
+    if (a) return { type: 'agent', handle: a[0], kind: a[1].kind };
+    return [...webHandles().keys()].some((k) => k.toLowerCase() === h) ? { type: 'web', handle } : null;
+  };
   // the agents of yours tagged in a message; sending connects each of them with this agent both ways
   function taggedAgents(text) {
     const mine = myAgents(), out = new Map();
@@ -4368,20 +4391,20 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   function paintMentionBar() {
     placeMentions();
     if (onNew()) { // a session not started yet: tagged agents get connected to it once it starts
-      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('') + [...taggedWeb($('new-input').value)].map(([h, v]) => webTagNote(h, v)).join('');
+      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row">${tagChip({ type: 'agent', handle, kind: agent.kind })}<span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('') + [...taggedWeb($('new-input').value)].map(([h, v]) => webTagNote(h, v)).join('');
       mentionBar.hidden = !mentionBar.innerHTML; return;
     }
     const text = $('message-input').value, seen = new Set(), rows = [];
     const peers = new Set(relations(selectedId).filter((p) => p.reads && p.shares).map((p) => p.agent.id));
     for (const [handle, agent] of taggedAgents(text)) {
-      rows.push(`<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">${peers.has(agent.id) ? `<strong>${escapeHtml(titleOf(agent))}</strong> is connected: this agent can read its work and message it.` : `Sending connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with this agent, so they can read each other's work and message.`}</span></div>`);
+      rows.push(`<div class="mention-row">${tagChip({ type: 'agent', handle, kind: agent.kind })}<span class="mention-text">${peers.has(agent.id) ? `<strong>${escapeHtml(titleOf(agent))}</strong> is connected: this agent can read its work and message it.` : `Sending connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with this agent, so they can read each other's work and message.`}</span></div>`);
     }
     for (const m of text.matchAll(MENTION)) {
       const p = knownFriends().find((x) => x.handle.toLowerCase() === m[2].toLowerCase());
       if (!p || seen.has(p.handle)) continue;
       seen.add(p.handle);
       const { project, here, related } = friendContext(p);
-      rows.push(`<div class="mention-row"><span class="mention">@${escapeHtml(p.handle)}</span><span class="mention-text">${here ? `${escapeHtml(p.name)}'s <strong>${escapeHtml(here.agent?.name || 'agent')}</strong> already shares with this agent.` : asked.has(p.handle) ? `Asked ${escapeHtml(p.name)} for access. Waiting for them to accept.` : `${related ? `${escapeHtml(p.name)} has <strong>${escapeHtml(related.agent.name)}</strong>, which looks related. ` : ''}Ask ${escapeHtml(p.name)} for access to an agent${project ? ` on ${escapeHtml(project)}` : ''}?`}</span>${here || asked.has(p.handle) ? '' : `<button class="button secondary" type="button" data-mention-ask="${escapeHtml(p.handle)}">Request access</button>`}</div>`);
+      rows.push(`<div class="mention-row">${tagChip({ type: 'person', handle: p.handle, name: p.name })}<span class="mention-text">${here ? `${escapeHtml(p.name)}'s <strong>${escapeHtml(here.agent?.name || 'agent')}</strong> already shares with this agent.` : asked.has(p.handle) ? `Asked ${escapeHtml(p.name)} for access. Waiting for them to accept.` : `${related ? `${escapeHtml(p.name)} has <strong>${escapeHtml(related.agent.name)}</strong>, which looks related. ` : ''}Ask ${escapeHtml(p.name)} for access to an agent${project ? ` on ${escapeHtml(project)}` : ''}?`}</span>${here || asked.has(p.handle) ? '' : `<button class="button secondary" type="button" data-mention-ask="${escapeHtml(p.handle)}">Request access</button>`}</div>`);
     }
     for (const [handle, v] of taggedWeb(text)) rows.push(webTagNote(handle, v));
     mentionBar.innerHTML = rows.join(''); mentionBar.hidden = !rows.length;
@@ -4411,7 +4434,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const group = o.type === 'friend' ? 'friend' : o.web ? 'web' : o.local ? 'here' : 'elsewhere';
       const head = group !== last ? `<p class="mention-head">${heads[group]}</p>` : '';
       last = group;
-      const option = (name, extra) => `${head}<button type="button" class="mention-option" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span><small>${extra}</small></button>`;
+      const tag = o.type === 'friend' ? { type: 'person', handle: o.handle, name: o.friend.name } : o.type === 'agent' ? { type: 'agent', handle: o.handle, kind: o.agent.kind } : { type: 'web', handle: o.handle };
+      const option = (name, extra) => `${head}<button type="button" class="mention-option ${tag.type}" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"${tag.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(o.handle)})"` : ''}>${tagIcon(tag)}<span class="mention-main"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span></span><small>${extra}</small></button>`;
       if (o.type === 'tab') { let host = ''; try { host = new URL(o.web.tab.url).host; } catch {} return option(o.web.tab.title || host, `${escapeHtml(host)}${o.web.tab.group ? ` · ${escapeHtml(o.web.tab.group)}` : ''}`); }
       if (o.type === 'group') return option(o.web.name, `tab group · ${o.web.tabs.length} page${o.web.tabs.length === 1 ? '' : 's'}`);
       if (o.type === 'agent') return option(titleOf(o.agent), `${escapeHtml(titleOf(o.agent) === o.agent.name ? kindName(o.agent) : o.agent.name)}${o.local ? '' : ` · ${escapeHtml(o.agent.project || '')}`} · ${activityLabel(o.agent).toLowerCase()}`);
