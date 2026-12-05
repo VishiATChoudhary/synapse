@@ -962,13 +962,13 @@ function initialize() {
     for (const el of keep.values()) leaveNotif(el);
     const more = notifs.length - shown.length;
     let foot = root.querySelector('.ntf-foot');
-    if (notifOpen && notifs.length > 1) {
-      if (!foot) { foot = document.createElement('div'); foot.className = 'ntf-foot'; foot.innerHTML = '<span></span><button type="button" class="text-button ntf-clear">Clear all</button>'; root.appendChild(foot); }
-      foot.querySelector('span').textContent = more > 0 ? `${more} more` : '';
-      foot.style.transform = `translateY(${shown.length * (62 + NOTIF_GAP)}px)`;
-    } else foot?.remove();
+    // "Clear all" sits under the stack whenever it is on screen (pinned, peeking or fanned out), even for one
+    const stackH = notifOpen ? shown.length * (62 + NOTIF_GAP) : 62 + (Math.min(shown.length, NOTIF_SHOWN) - 1) * NOTIF_PEEK + NOTIF_GAP;
+    if (!foot) { foot = document.createElement('div'); foot.className = 'ntf-foot'; foot.innerHTML = '<span></span><button type="button" class="text-button ntf-clear">Clear all</button>'; root.appendChild(foot); }
+    foot.querySelector('span').textContent = more > 0 ? `${more} more` : '';
+    foot.style.transform = `translateY(${stackH}px)`;
     notifMoved();
-    root.style.setProperty('--ntf-h', `${notifOpen ? shown.length * (62 + NOTIF_GAP) + (notifs.length > 1 ? 30 : 0) : 62 + (Math.min(shown.length, NOTIF_SHOWN) - 1) * NOTIF_PEEK}px`);
+    root.style.setProperty('--ntf-h', `${stackH + 30}px`);
   }
   // the stack floats over the page: a docked terminal (a native layer) leaves a hole for it and the agent browser
   // steps aside while they overlap, or they would hide it. Measured once the height has settled.
@@ -1005,6 +1005,8 @@ function initialize() {
       if (el && e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); }
       if (el && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); el.querySelector('.ntf-x').click(); }
     });
+    // right-click the bell: clear them all
+    $('notif-bell')?.addEventListener('contextmenu', (e) => { e.preventDefault(); notifs = []; notifsPinned = false; saveNotifs(); renderNotifs(); });
     $('notif-bell')?.addEventListener('click', () => {
       notifsPinned = !notifsPinned && notifs.length > 0;
       notifPeek = false; clearTimeout(notifPeekTimer);

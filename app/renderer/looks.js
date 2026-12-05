@@ -68,6 +68,9 @@ export function paint() {
   const t = themeOf(), root = document.documentElement;
   root.dataset.theme = t.dark ? 'night' : 'signal';
   for (const [k, v] of [['--paper', t.paper], ['--ink', t.ink], ['--sig', t.sig], ['--on-ink', t.paper], ['--term-bg', t.paper]]) root.style.setProperty(k, v);
+  // themes other than Signal and Night recolour the app's own surfaces too (tokens.css :root[data-look])
+  if (['signal', 'night'].includes(t.id)) { root.removeAttribute('data-look'); for (const k of ['--look-paper', '--look-ink', '--look-sig']) root.style.removeProperty(k); }
+  else { root.dataset.look = `${t.paper}|${t.ink}|${t.sig}`; for (const [k, v] of [['--look-paper', t.paper], ['--look-ink', t.ink], ['--look-sig', t.sig]]) root.style.setProperty(k, v); }
   localStorage.setItem('synapse-mode', root.dataset.theme);
   return t;
 }

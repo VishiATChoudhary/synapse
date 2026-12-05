@@ -1442,9 +1442,10 @@ body.sorting .session-row .row-actions { display: none; }
 .ntf-toast:hover time, .ntf-toast:focus-within time { display: none; }
 .ntf-x { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--color-muted); opacity: 0; transition: opacity .15s ease, background-color .15s ease; }
 .ntf-toast:hover .ntf-x, .ntf-toast:focus-within .ntf-x, .ntf-x:focus-visible { opacity: 1; }
+.ntf-toast[data-front] .ntf-x, .ntf[data-open] .ntf-x { opacity: .75; } /* always there to dismiss, not only on hover */
 .ntf-x:hover { background: var(--color-hover); color: var(--color-ink); }
 .ntf-x .icon { width: 14px; height: 14px; }
-.ntf-foot { position: absolute; left: 0; right: 0; top: 0; height: 26px; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: var(--text-xs); color: var(--color-muted); transition: transform .42s cubic-bezier(.32, 1.18, .44, 1); }
+.ntf-foot { position: absolute; z-index: 101; pointer-events: auto; left: 0; right: 0; top: 0; height: 26px; display: flex; align-items: center; justify-content: space-between; padding: 0 6px; font-size: var(--text-xs); color: var(--color-muted); transition: transform .42s cubic-bezier(.32, 1.18, .44, 1); }
 /* the bell: right end of the top bar, the stack drops down under it */
 #notif-bell { position: relative; flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; color: var(--color-muted); }
 #notif-bell:hover { color: var(--color-ink); background: var(--color-hover); }
@@ -1606,27 +1607,6 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .chat-foot { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; font-size: 11.5px; color: var(--color-muted); }
 .chat-foot .icon { width: 12px; height: 12px; }
 
-/* a theme from Settings > Appearance other than Signal and Night: the GUI takes its paper, ink and accent */
-:root[data-look] {
-  --color-paper: var(--look-paper);
-  --color-sidebar: color-mix(in srgb, var(--look-paper) 96%, var(--look-ink));
-  --color-panel: color-mix(in srgb, var(--look-paper) 94%, var(--look-ink));
-  --color-raised: color-mix(in srgb, var(--look-paper) 95%, var(--look-ink));
-  --color-bubble: color-mix(in srgb, var(--look-paper) 91%, var(--look-ink));
-  --color-hover: color-mix(in srgb, var(--look-ink) 6%, transparent);
-  --color-selected: color-mix(in srgb, var(--look-ink) 10%, transparent);
-  --color-ink: var(--look-ink);
-  --color-secondary: color-mix(in srgb, var(--look-ink) 80%, var(--look-paper));
-  --color-muted: color-mix(in srgb, var(--look-ink) 58%, var(--look-paper));
-  --color-faint: color-mix(in srgb, var(--look-ink) 38%, var(--look-paper));
-  --color-border: color-mix(in srgb, var(--look-ink) 10%, transparent);
-  --color-border-strong: color-mix(in srgb, var(--look-ink) 18%, transparent);
-  --color-accent: var(--look-sig);
-  --color-accent-text: var(--look-sig);
-  --color-accent-soft: color-mix(in srgb, var(--look-sig) 16%, var(--look-paper));
-  --color-button: var(--look-ink);
-  --color-button-ink: var(--look-paper);
-}
 
 /* a session starting: the agent's logo in a tile with a gradient ring sweeping round it */
 .boot { display: flex; flex-direction: column; align-items: center; margin: 16vh auto 0; padding: 0 12px; text-align: center; animation: boot-in .5s cubic-bezier(.2, .9, .3, 1) both; }

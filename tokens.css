@@ -109,3 +109,25 @@
   --color-scrim: oklch(8% 0.003 85 / 0.6);
   --color-shadow: oklch(8% 0.003 85 / 0.3);
 }
+
+/* a theme from Settings > Appearance other than Signal and Night: the GUI and the desktop window (Settings, dialogs) take its paper, ink and accent */
+:root[data-look] {
+  --color-paper: var(--look-paper);
+  --color-sidebar: color-mix(in srgb, var(--look-paper) 96%, var(--look-ink));
+  --color-panel: color-mix(in srgb, var(--look-paper) 94%, var(--look-ink));
+  --color-raised: color-mix(in srgb, var(--look-paper) 95%, var(--look-ink));
+  --color-bubble: color-mix(in srgb, var(--look-paper) 91%, var(--look-ink));
+  --color-hover: color-mix(in srgb, var(--look-ink) 6%, transparent);
+  --color-selected: color-mix(in srgb, var(--look-ink) 10%, transparent);
+  --color-ink: var(--look-ink);
+  --color-secondary: color-mix(in srgb, var(--look-ink) 80%, var(--look-paper));
+  --color-muted: color-mix(in srgb, var(--look-ink) 58%, var(--look-paper));
+  --color-faint: color-mix(in srgb, var(--look-ink) 38%, var(--look-paper));
+  --color-border: color-mix(in srgb, var(--look-ink) 10%, transparent);
+  --color-border-strong: color-mix(in srgb, var(--look-ink) 18%, transparent);
+  --color-accent: var(--look-sig);
+  --color-accent-text: var(--look-sig);
+  --color-accent-soft: color-mix(in srgb, var(--look-sig) 16%, var(--look-paper));
+  --color-button: var(--look-ink);
+  --color-button-ink: var(--look-paper);
+}
