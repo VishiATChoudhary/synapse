@@ -95,6 +95,9 @@
     .comment-chip svg { color: var(--color-accent); }
     .comment-chip:hover { border-color: var(--color-accent); }
     .comment-chip kbd, .comment-pop kbd { font: 10px var(--font-mono); color: var(--color-muted); padding: 1px 4px; border-radius: 4px; background: var(--color-hover); }
+    /* popped into its own window: on a Mac the bar is the title bar, past the traffic lights */
+    .mac-inset .bar { padding-left: 80px; -webkit-app-region: drag; }
+    .mac-inset .bar button { -webkit-app-region: no-drag; }
     .comment-chip[hidden] { display: none; }
     .comment-pop { position: fixed; z-index: 51; width: min(400px, calc(100vw - 16px)); box-sizing: border-box; display: grid; gap: 8px; padding: 10px; border-radius: 12px; border: 1px solid var(--color-border); background: var(--color-raised, var(--color-panel)); box-shadow: var(--shadow-pop); }
     .comment-pop .cp-head { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--color-ink); }

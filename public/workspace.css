@@ -1760,3 +1760,12 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 
 /* a tagged Synapse Browser tab or tab group in the composer (the brand orange, like the browser's mark) */
 .mention.web, mark.mention.web { color: #ff5a1f; background: color-mix(in srgb, #ff4400 14%, transparent); }
+
+/* an agent or model taking over a thread: a loading screen over the chat while the old one ends and the new starts */
+.handover { position: fixed; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--color-paper, var(--color-panel)) 86%, transparent); backdrop-filter: blur(6px); opacity: 0; transition: opacity .25s ease; pointer-events: none; }
+.handover.on { opacity: 1; pointer-events: auto; }
+.handover-card { display: grid; justify-items: center; gap: 10px; text-align: center; transform: translateY(6px) scale(.98); transition: transform .35s cubic-bezier(.22, 1, .36, 1); }
+.handover.on .handover-card { transform: none; }
+.handover-card .spinner { width: 22px; height: 22px; border-width: 2px; }
+.handover-card p { margin: 0; font-size: var(--text-md, 15px); font-weight: 600; color: var(--color-ink); }
+.handover-card small { color: var(--color-muted); font-size: var(--text-xs, 12px); }

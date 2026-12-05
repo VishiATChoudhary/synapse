@@ -475,6 +475,7 @@ async function fork(question, { requestId = null, parentPty = null } = {}) {
     });
     child.injected = false;
     child.named = false; // the agent takes the tab's name once it registers with synapse
+    if (parent.orchestrator) { child.orchestrator = true; child.brainModel = parent.brainModel || null; child.titled = true; } // a Brain chat's fork stays with the Brain
     selectSession(s, child.id);
     toast(M.autoSendFork ? `⑂ forked: ${child.title}` : `⑂ forked: ${child.title} · press ↵ in the child to send`);
   } catch (e) { toast(e.message, true); }
@@ -557,17 +558,32 @@ const orchSessions = () => M.slots.flatMap((s) => s.sessions.filter((x) => x.orc
 const orchSession = () => orchSessions()[0] || null;
 // each chat runs on its own agent and model (like picking a model for a new ChatGPT chat); a new one is "New chat"
 // until its first message names it
-async function startBrain({ kind = M.orchestrator?.kind, model = null, resume = null, title = null, titled = false, key = null, at = null } = {}) {
+async function startBrain({ kind = M.orchestrator?.kind, model = null, resume = null, title = null, titled = false, key = null, at = null, prompt = null, tune = null } = {}) {
   const dir = await synapse.orchestrator.folder();
   const name = title || 'New chat';
-  let s = resume ? await newSlot(dir, kind, null, null, { resume, title: name, quiet: true, model }) : null;
-  s ||= await newSlot(dir, kind, null, null, { title: name, quiet: true, model });
+  let s = resume ? await newSlot(dir, kind, null, null, { resume, title: name, quiet: true, model, tune }) : null;
+  s ||= await newSlot(dir, kind, null, null, { title: name, quiet: true, model, prompt, tune });
   const x = s?.sessions[0];
   if (!x) return null;
   x.orchestrator = true; x.title = name; x.brainModel = model || null; x.titled = !!titled;
+  trustBrainFolder(x, dir);
   if (key) x.key = key; // the GUI keeps its draft and place for it
   if (at != null) { M.slots = M.slots.filter((y) => y !== s); M.slots.splice(Math.min(at, M.slots.length), 0, s); }
   return { s, x };
+}
+// the Brain's folder is Synapse's own: an agent that asks whether to trust it (Antigravity, on its first start there)
+// gets yes, so a new Brain chat or an agent switch never stops on that question
+function trustBrainFolder(x, dir) {
+  const until = Date.now() + 30_000;
+  const look = () => {
+    if (x.exited || Date.now() > until || !x.term) return;
+    const b = x.term.buffer.active, lines = [];
+    for (let i = b.viewportY; i < b.viewportY + x.term.rows; i++) lines.push(b.getLine(i)?.translateToString(true) || '');
+    const screen = lines.join('\n');
+    if (/Do you trust (the contents of )?this (project|folder)/i.test(screen) && screen.includes(dir) && /^\s*>\s*Yes, I trust/m.test(screen)) { synapse.pty.write(x.pty, '\r').catch(() => {}); return; }
+    setTimeout(look, 400);
+  };
+  setTimeout(look, 400);
 }
 function syncOrchestrator({ restart = false } = {}) {
   if (!orchReady) return Promise.resolve();
@@ -825,7 +841,7 @@ let persist = false, lastSaved = '', saveTimer = null;
 function snapshot() {
   const slots = [];
   const orchestrator = [];
-  for (const s of M.slots) { const o = s.sessions.find((x) => x.orchestrator); if (o && !o.exited) orchestrator.push({ kind: o.kind, model: o.brainModel || null, key: o.key, title: o.title, titled: !!o.titled, resume: o.resume || null }); }
+  for (const s of M.slots) for (const o of s.sessions.filter((x) => x.orchestrator)) { if (!o.exited) orchestrator.push({ kind: o.kind, model: o.brainModel || null, key: o.key, title: o.title, titled: !!o.titled, resume: o.resume || null }); }
   for (const s of orderedSlots()) {
     if (s.sessions.some((x) => x.orchestrator)) continue;
     const index = new Map(), sessions = [];
@@ -2883,6 +2899,7 @@ async function openSettings(start) {
         row('Open Synapse Browser', 'Tabs in a sidebar, ads blocked, tabs you leave alone go to sleep. No history is kept. ⇧⌘B from anywhere.', button('Open', () => { close(); synapse.web.open(); }, 'primary')),
         row('Default browser', 'Links you click in other apps open in Synapse Browser.', defBtn),
         row('Open links in', 'Where a link you click in a chat or terminal opens: Synapse Browser, your default browser, or a browser and profile you pick.', linkSel),
+        row('Tabs', 'Where the browser’s tabs sit: down the side, or across the top like most browsers.', seg([['side', 'Side'], ['top', 'Top']], W.tabsAt || 'side', (v) => saveWeb({ tabsAt: v }))),
         row('Theme', 'The browser’s sidebar and bars.', seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], W.theme || 'system', (v) => saveWeb({ theme: v }))),
         row('Search engine', 'What the address field searches when you type words.', engine),
         row('Block ads and trackers', 'Blocked before they load: pages are faster and lighter.', toggle(W.adblock !== false, async (on) => { await saveWeb({ adblock: on }); })),
@@ -4992,6 +5009,7 @@ async function friendsSnapshot() {
 async function desktopAction(action, args) {
   switch (action) {
     case 'state': return workspaceState();
+    case 'file-pop': return synapse.filePop({ path: String(args.path || ''), cwd: String(args.cwd || ''), mode: args.mode, theme: args.theme });
     case 'view': if (['session', 'overview', 'connections', 'activity', 'canvas'].includes(args.view)) workspaceView = args.view; return;
     case 'reorder': {
       if (!['before', 'after'].includes(args.side)) throw new Error('Choose a valid position.');
@@ -5069,9 +5087,21 @@ async function desktopAction(action, args) {
       if (!/^[\w.:@/#+\[\]-]{1,160}$/.test(model)) throw new Error('Choose a model.');
       // another agent altogether (Claude to Codex...): it starts in the same place with the conversation so far
       // (the GUI wrote it to a handoff file, the prompt says where), and the chat shows both as one thread
+      // a Brain chat stays the same Brain chat (its place, name and key), whichever agent or model runs it
+      const rebrain = async (opts) => {
+        const at = M.slots.indexOf(s), keep = { title: x.title, titled: !!x.titled, key: x.key }, wasFocused = M.focused === s.id;
+        closeSession(s, x.id);
+        if (opts.resume) await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
+        const made = await startBrain({ ...opts, ...keep, model, tune: effort ? { effort } : null, at });
+        if (!made) throw new Error('The Brain chat could not start on that agent.');
+        if (wasFocused) M.focused = made.s.id;
+        render(); scheduleSave();
+        return { id: `desktop-${made.x.key}`, restarted: true };
+      };
       if (args.kind && args.kind !== x.kind) {
         if (!['claude', 'codex', 'opencode', 'antigravity'].includes(args.kind)) throw new Error('That agent cannot take over a thread.');
         if (statusOf(x) === 'working') throw new Error('It is working. Switch when this turn is done (or stop it first).');
+        if (x.orchestrator) return rebrain({ kind: args.kind, prompt: typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null });
         const wt = s.worktree, title = x.title, wasFocused = M.focused === s.id;
         closeSession(s, x.id);
         const made = await newSlot(wt, args.kind, null, null, { title: title && title !== x.kind ? title : args.kind, prompt: typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null, model, tune: effort ? { effort } : null, quiet: !wasFocused });
@@ -5081,12 +5111,14 @@ async function desktopAction(action, args) {
       }
       if (x.kind === 'claude') {
         await synapse.pty.submit(x.pty, `/model ${model}`);
+        if (x.orchestrator) { x.brainModel = model; scheduleSave(); } // it comes back on this model
         return { id: args.id };
       }
       if (!['codex', 'opencode', 'antigravity'].includes(x.kind)) throw new Error('This agent cannot change model in a thread.');
       if (statusOf(x) === 'working') throw new Error('It is working. Switch the model when this turn is done (or stop it first).');
       const resume = x.resume;
       if (!resume?.transcript && x.kind !== 'opencode') throw new Error('Synapse has not found this conversation yet; send a first message, then switch.');
+      if (x.orchestrator) return rebrain({ kind: x.kind, resume });
       const wt = s.worktree, kind = x.kind, title = x.title, wasFocused = M.focused === s.id;
       closeSession(s, x.id);
       await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation

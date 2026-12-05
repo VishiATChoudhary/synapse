@@ -12,6 +12,7 @@
   "files": [
     "lib.mjs",
     "folders.mjs",
+    "shortname.mjs",
     "ops.mjs",
     "plan.mjs",
     "remote.mjs",
@@ -47,6 +48,7 @@
     "app/site-icons.mjs",
     "app/browser-preload.cjs",
     "app/web.mjs",
+    "app/cookie-sync.mjs",
     "app/web-preload.cjs",
     "app/web-tab-preload.cjs",
     "app/chrome-import.mjs",

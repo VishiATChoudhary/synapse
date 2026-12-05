@@ -12,6 +12,9 @@ setTheme(q.get('theme'));
 let wide = q.get('wide') === '1';
 const embed = q.get('embed') === '1'; // inside the GUI's side panel: it has its own name, Finder and close buttons
 document.documentElement.classList.toggle('embed', embed);
+const popped = q.get('popped') === '1'; // its own window (Pop out in the panel): no terminal to sit beside, ✕ closes the window
+document.documentElement.classList.toggle('popped', popped);
+document.documentElement.classList.toggle('mac-inset', popped && q.get('mac') === '1');
 addEventListener('message', (ev) => {
   if (ev.source !== parent) return;
   if (ev.data?.type === 'synapse:theme') setTheme(ev.data.theme);
@@ -21,7 +24,7 @@ addEventListener('message', (ev) => {
 const FINDER = /Windows/.test(navigator.userAgent) ? 'Explorer' : /Mac/.test(navigator.userAgent) ? 'Finder' : 'the file manager';
 const size = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`; };
-const here = (path) => `/file?${new URLSearchParams({ path, cwd, theme: document.documentElement.dataset.theme, ...(wide ? { wide: '1' } : {}) })}`;
+const here = (path) => `/file?${new URLSearchParams({ path, cwd, theme: document.documentElement.dataset.theme, ...(wide ? { wide: '1' } : {}), ...(popped ? { popped: '1', ...(q.get('mac') === '1' ? { mac: '1' } : {}) } : {}) })}`;
 const api = (url, init) => fetch(url, init).then(async (r) => { const v = await r.json().catch(() => ({})); if (!r.ok) throw new Error(v.error || r.statusText); return v; });
 const load = (path, base = cwd) => api(`/api/file?${new URLSearchParams({ path, cwd: base })}`).catch((error) => ({ error: error.message }));
 
@@ -53,8 +56,9 @@ function drawBar() {
     + (zoomable() ? `<span class="zoom"><button data-act="zoom-out" title="Zoom out  ⌘−">−</button><button data-act="zoom-fit" class="pct" title="${fitted() ? 'Actual size' : 'Fit'}  ⌘0">${Math.round(zoomNow() * 100)}%</button><button data-act="zoom-in" title="Zoom in  ⌘+">+</button></span>` : '')
     + (pdf.tools ? Object.keys(PDF_TOOLS).map((t) => `<button data-tool="${t}" aria-pressed="${pdf.tool === t}" title="${PDF_TOOLS[t].title}">${t}</button>`).join('') : '')
     + (f.error || embed ? '' : `<button data-act="reveal" title="Show it in ${FINDER}">${FINDER === 'Finder' ? 'Finder' : 'Folder'}</button><button data-act="open" title="Open in its own app">Open ↗</button>`)
-    + (embed ? '' : `<button data-act="wide" title="${wide ? 'Back beside the terminal' : 'Fill the window'}">${wide ? '⇥' : '⇤'}</button>`
-    + '<button data-act="close" title="Close  esc">✕</button>');
+    + (embed || popped ? '' : `<button data-act="wide" title="${wide ? 'Back beside the terminal' : 'Fill the window'}">${wide ? '⇥' : '⇤'}</button>`
+    + '<button data-act="close" title="Close  esc">✕</button>')
+    + (popped ? '<button data-act="close" title="Close the window  ⌘W">✕</button>' : '');
 }
 
 function draw() {
@@ -572,10 +576,11 @@ addEventListener('pagehide', () => {
   fetch('/api/file/save', { method: 'POST', keepalive: true, body: JSON.stringify({ path: f.path, text, mtime }) }).catch(() => {});
 });
 
-const close = async () => { await save(); parent.postMessage({ type: 'synapse:file-close' }, '*'); };
+const close = async () => { await save(); if (popped) window.close(); else parent.postMessage({ type: 'synapse:file-close' }, '*'); };
 addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && document.querySelector('.comment-pop')) return;
-  if (ev.key === 'Escape' && !embed) close();
+  if (ev.key === 'Escape' && !embed && !popped) close();
+  if (popped && (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'w') { ev.preventDefault(); close(); return; }
   const mod = ev.metaKey || ev.ctrlKey, k = ev.key.toLowerCase();
   if (mod && !ev.shiftKey && !ev.altKey && k === 's') { ev.preventDefault(); save(); }
   if (mod && ev.altKey && (k === 'm' || ev.code === 'KeyM') && isText()) { ev.preventDefault(); openComment(); return; }

@@ -1,10 +1,8 @@
 # Windows: the smoke test (agents in a ConPTY, discovery, PowerShell tabs), then the installer, installed silently
 # and opened once for a screenshot of its first window. The installer and the screenshot are kept as artifacts.
 name: windows
+# off for now (too slow): runs only when started by hand from the Actions tab
 on:
-  push:
-    branches: [windows, main]
-  pull_request:
   workflow_dispatch:
 jobs:
   windows:

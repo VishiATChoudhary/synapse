@@ -444,7 +444,7 @@ async function handleRequest(req, res) {
     const { to, model } = await body(req);
     const messages = expandHandoffs(readAgentMessages(a, null, { tailBytes: 4_000_000, minMessages: 2000 }).messages).filter((m) => !m.handoff);
     if (!messages.some((m) => !m.tool && m.text?.trim())) return json(res, 200, { prompt: '' }); // nothing said yet: the new agent just starts here
-    return json(res, 200, writeHandoff({ kind: a.kind, name: a.name, model: a.modelName || '', title: a.title || a.name, messages }, String(to || '')));
+    return json(res, 200, writeHandoff({ kind: a.kind, name: a.name, model: a.modelName || '', title: a.fullTitle || a.title || a.name, messages }, String(to || '')));
   }
   const recent = p.match(/^\/api\/agents\/([\w-]+)\/recent$/);
   if (recent && req.method === 'GET') {

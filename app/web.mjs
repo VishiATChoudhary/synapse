@@ -23,7 +23,8 @@ export const SEARCH_ENGINES = Object.keys(SEARCH);
 const ASK = new Set(['media', 'geolocation', 'notifications', 'clipboard-read', 'display-capture', 'midi', 'idle-detection']);
 const ALLOW = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'window-management', 'speaker-selection']);
 
-export function createWeb({ root, dataDir, signIns, cards, settings, openSettings, toAgent = null }) {
+// agentBusy(id): whether that agent is working its browser now (its pages here show it)
+export function createWeb({ root, dataDir, signIns, cards, settings, openSettings, toAgent = null, agentBusy = () => false }) {
   const TABS_FILE = path.join(dataDir, 'web-tabs.json');
   const PERMS_FILE = path.join(dataDir, 'web-permissions.json');
   const NEVER_FILE = path.join(dataDir, 'web-never-save.json');
@@ -153,9 +154,11 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       });
       return wc;
     }
-    function newTab(url, { background = false, after = null, title = '', icon = null, sleeping = false } = {}) {
-      const t = { id: crypto.randomBytes(4).toString('hex'), view: null, url: url || '', title, icon, used: Date.now() };
-      const at = after ? tabs.indexOf(after) + 1 : tabs.length;
+    // group: the tab group it opens in (a page opened from a grouped tab joins its group), at the group's end
+    function newTab(url, { background = false, after = null, title = '', icon = null, sleeping = false, group = after?.group || null } = {}) {
+      const t = { id: crypto.randomBytes(4).toString('hex'), view: null, url: url || '', title, icon, used: Date.now(), group: group || null };
+      const end = group && !after ? tabs.findLastIndex((x) => x.group === group) : -1;
+      const at = after ? tabs.indexOf(after) + 1 : end >= 0 ? end + 1 : tabs.length;
       tabs.splice(at > 0 ? at : tabs.length, 0, t);
       if (!sleeping) { const wc = makeView(t); if (url) wc.loadURL(url).catch(() => {}); }
       if (!background) select(t.id);
@@ -164,7 +167,8 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
     }
     // a page from somewhere else (an agent's browser, Pop out) moves in as a tab, as it is: same page, same sign-ins
     // owner: the agent it came from ({ id, name }), so the tab can go back to it (Back to the agent)
-    async function adopt(view, owner = null) {
+    // focus: bring the window forward (you popped it); a page the agent opens meanwhile joins without taking focus
+    async function adopt(view, owner = null, { show = true, focus = true } = {}) {
       await setupSession();
       if (!win || win.isDestroyed()) createWindow();
       const wc = view.webContents;
@@ -175,7 +179,8 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       // next to the other pages of its project (its tab group), else at the end
       const last = t.group ? tabs.findLastIndex((x) => x.group === t.group) : -1;
       tabs.splice(last >= 0 ? last + 1 : tabs.length, 0, t);
-      select(t.id);
+      if (show) select(t.id); else { place(); saveSoon(); }
+      if (!focus) { if (!win.isVisible()) win.showInactive(); return; }
       if (win.isMinimized()) win.restore();
       win.show(); win.focus();
     }
@@ -231,10 +236,16 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       if (!tabs.length) { saveNow(); win?.close(); return; }
       place(); saveSoon();
     }
-    function moveTab(id, to) {
+    // group: the group it lands in (a string), out of any group (null), or as it was (undefined). A group's tabs stay
+    // side by side: a tab dropped among them joins, one dragged out leaves
+    function moveTab(id, to, group) {
       const i = tabs.findIndex((t) => t.id === id); if (i < 0) return;
       const [t] = tabs.splice(i, 1);
       tabs.splice(Math.max(0, Math.min(tabs.length, Number(to) || 0)), 0, t);
+      if (group !== undefined) t.group = typeof group === 'string' && group ? group.slice(0, 80) : null;
+      const blocks = [];
+      for (const x of tabs) { const b = x.group && blocks.find((y) => y.group === x.group); if (b) b.tabs.push(x); else blocks.push({ group: x.group, tabs: [x] }); }
+      tabs = blocks.flatMap((b) => b.tabs);
       push(); saveSoon();
     }
 
@@ -298,19 +309,20 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       win.on('enter-full-screen', push); win.on('leave-full-screen', push);
       const remember = () => { if (win && !win.isDestroyed() && !win.isFullScreen()) lastBounds = win.getBounds(); saveSoon(); };
       win.on('moved', remember); win.on('resized', remember);
-      // an agent's page (Pop out) is not closed with the window: it goes back into that agent's panel
-      const owned = () => tabs.filter((t) => t.owner && alive(t));
-      win.on('close', () => { saveNow(); for (const t of owned()) try { win.contentView.removeChildView(t.view); } catch {} });
+      // closing the window closes its tabs, popped-out agent pages too (Back to the agent is the way to keep one):
+      // next time it opens on a new tab. Quitting Synapse with it open keeps them for next time, like any browser
+      win.on('close', () => { if (quitting) return saveNow(); const all = tabs; tabs = []; saveNow(); tabs = all; }); // 'closed' closes every page
       win.on('closed', () => {
-        for (const t of owned()) { t.unwire?.(); t.view = null; toAgent?.(t.owner.id, { quiet: true }); }
-        for (const t of tabs) sleep(t); tabs = []; active = null; pageRect = null; win = null; offer = null; find = null;
+        const owners = new Set(tabs.filter((t) => t.owner).map((t) => t.owner.id));
+        for (const t of tabs) sleep(t); tabs = [];
+        for (const id of owners) toAgent?.(id, { quiet: true, closed: true }); active = null; pageRect = null; win = null; offer = null; find = null;
         if (!primary) { clearInterval(sleeper); browsers.delete(self); } });
       win.once('ready-to-show', () => win?.show());
       sidebar = saved?.sidebar !== false;
       // last time's tabs come back asleep, except the one you were on
       const list = Array.isArray(saved?.tabs) ? saved.tabs.filter((t) => originOf(t.url)).slice(0, 200) : [];
       const was = Math.min(Math.max(0, saved?.active || 0), list.length - 1);
-      list.forEach((s, i) => newTab(s.url, { background: true, title: s.title, icon: s.icon, sleeping: i !== was }));
+      list.forEach((s, i) => newTab(s.url, { background: true, title: s.title, icon: s.icon, sleeping: i !== was, group: typeof s.group === 'string' ? s.group.slice(0, 80) : null }));
       if (tabs[was]) select(tabs[was].id);
     }
     let lastBounds = null;
@@ -323,15 +335,15 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       if (!primary || (!win && !tabs.length)) return; // only the main window's tabs come back next time
       // an agent's popped-out page is not yours to keep: it goes back to the agent, so it never comes back as a tab here
       const keep = tabs.filter((t) => originOf(t.url) && !t.owner);
-      writeJson(TABS_FILE, { tabs: keep.map((t) => ({ url: t.url, title: t.title, icon: t.icon && t.icon.length < 2000 ? t.icon : null })), active: Math.max(0, keep.indexOf(activeTab())), sidebar, bounds: lastBounds || (win && !win.isDestroyed() ? win.getBounds() : null) });
+      writeJson(TABS_FILE, { tabs: keep.map((t) => ({ url: t.url, title: t.title, icon: t.icon && t.icon.length < 2000 ? t.icon : null, group: t.group || null })), active: Math.max(0, keep.indexOf(activeTab())), sidebar, bounds: lastBounds || (win && !win.isDestroyed() ? win.getBounds() : null) });
     }
 
     // ------------------------------------------------------------ what web.html sees
     function snapshot() {
       const t = activeTab(), wc = wcOf(t);
       return {
-        tabs: tabs.map((x) => ({ id: x.id, title: x.title || hostOf(x.url) || 'New tab', url: x.url, icon: x.icon || null, asleep: !x.view, owner: x.owner?.name || null, group: x.group || null, loading: !!wcOf(x)?.isLoading(), audible: !!wcOf(x)?.isCurrentlyAudible(), muted: !!wcOf(x)?.isAudioMuted() })),
-        active, sidebar, dark: isDark(), fullscreen: !!win?.isFullScreen(), mac: process.platform === 'darwin',
+        tabs: tabs.map((x) => ({ id: x.id, title: x.title || hostOf(x.url) || 'New tab', url: x.url, icon: x.icon || null, asleep: !x.view, owner: x.owner?.name || null, working: !!x.owner && agentBusy(x.owner.id), group: x.group || null, loading: !!wcOf(x)?.isLoading(), audible: !!wcOf(x)?.isCurrentlyAudible(), muted: !!wcOf(x)?.isAudioMuted() })),
+        active, sidebar, tabsAt: opt().tabsAt === 'top' ? 'top' : 'side', dark: isDark(), fullscreen: !!win?.isFullScreen(), mac: process.platform === 'darwin',
         owner: t?.owner?.name || null,
         url: t?.url || '', canBack: !!wc?.navigationHistory.canGoBack(), canForward: !!wc?.navigationHistory.canGoForward(), loading: !!wc?.isLoading(),
         secure: /^https:/.test(t?.url || ''), zoom: wc ? Math.round(wc.getZoomFactor() * 100) : 100,
@@ -418,7 +430,7 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       const mod = process.platform === 'darwin' ? i.meta : i.control;
       const k = i.key.toLowerCase(), t = activeTab(), wc = wcOf(t);
       let hit = true;
-      if (mod && !i.alt && !i.shift && k === 't') { newTab(''); }
+      if (mod && !i.alt && !i.shift && k === 't') { newTab('', { group: activeTab()?.group || null }); }
       else if (mod && !i.alt && i.shift && k === 't') { const c = closed.pop(); if (c) newTab(c.url, { title: c.title, icon: c.icon }); }
       else if (mod && !i.alt && !i.shift && k === 'w') { if (t) closeTab(t.id); else win?.close(); }
       else if (mod && !i.alt && !i.shift && k === 'l') { win?.webContents.focus(); win?.webContents.send('web:focus-url'); }
@@ -476,10 +488,10 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
         // a page an agent's browser popped out goes back into that agent's panel
         case 'to-agent': if (t?.owner && toAgent) toAgent(t.owner.id); return;
         case 'reload': if (wc?.isLoading()) wc.stop(); else wc?.reload(); break;
-        case 'new-tab': newTab(a.url ? toUrl(a.url) : ''); break;
+        case 'new-tab': newTab(a.url ? toUrl(a.url) : '', { group: typeof a.group === 'string' ? a.group.slice(0, 80) : a.group === false ? null : activeTab()?.group || null }); break;
         case 'close-tab': closeTab(a.tab); return;
         case 'select-tab': select(a.tab); return;
-        case 'move-tab': moveTab(a.tab, a.to); return;
+        case 'move-tab': moveTab(a.tab, a.to, Object.hasOwn(a, 'group') ? a.group : undefined); return;
         case 'mute-tab': { const x = wcOf(tabById(a.tab)); if (x) x.setAudioMuted(!x.isAudioMuted()); break; }
         case 'sleep-tab': { const x = tabById(a.tab); if (x && x.id !== active) sleep(x); break; }
         case 'sidebar': sidebar = !sidebar; saveSoon(); break;
@@ -581,6 +593,13 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
     if (opt().popOut === 'window') return newWindow().adopt(view, owner);
     return main.adopt(view, owner);
   }
+  // an agent's pages popped out together: one window (or this one), side by side in the agent's group, `shown` in front
+  // an agent's pages already out stay together: its new ones go to the window its others are in
+  async function adoptAll(views, owner = null, shown = views.length - 1, { focus = true } = {}) {
+    const home = owner && [...browsers].find((b) => b.isOpen() && b.tabs().some((t) => t.owner?.id === owner.id));
+    const b = home || (opt().popOut === 'window' ? newWindow() : main);
+    for (const [i, view] of views.entries()) await b.adopt(view, owner, { show: i === shown || (shown < 0 && i === views.length - 1), focus });
+  }
   const release = (view) => [...browsers].some((b) => b.release(view));
   // every tab in every window, for an agent's @ menu (what you can tag in a chat)
   function list() {
@@ -599,5 +618,8 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
   }
 
   app.whenReady().then(() => { for (const u of pending.splice(0)) main.open(u); });
-  return { open: (url) => main.open(url), adopt, release, list, read, importCookies, clear: clearData, applySettings, stats, isOpen: () => [...browsers].some((b) => b.isOpen()), flush: () => main.saveNow() };
+  let quitting = false; app.on('before-quit', () => { quitting = true; });
+  // bring forward the window an agent's pages are in
+  const showAgent = (id) => { const b = [...browsers].find((x) => x.isOpen() && x.tabs().some((t) => t.owner?.id === id)); if (b) b.focus(); return !!b; };
+  return { refresh: pushAll, showAgent, open: (url) => main.open(url), adopt, adoptAll, release, list, read, importCookies, clear: clearData, applySettings, stats, isOpen: () => [...browsers].some((b) => b.isOpen()), flush: () => main.saveNow() };
 }

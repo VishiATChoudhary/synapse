@@ -11,11 +11,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-const PARTITION = 'persist:synapse-browser';
+export const PARTITION = 'persist:synapse-browser';
 const TOOLBAR = 78; // the popped window's own bar (44) and its tab strip (34) above the page
 const ASK_FOR = 120_000; // how long an agent waits for you to allow a site
 
-export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true, popOut = null, takeBack = () => {} }) {
+export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = null, packaged = true, onAgentOpened = () => {}, askSites = () => true, popOut = null, takeBack = () => {}, onChange = () => {}, showOut = () => false }) {
   const FILE = path.join(dataDir, 'agent-browser.json');
   const SITES = path.join(dataDir, 'agent-browser-sites.json');
   const LOGINS = path.join(dataDir, 'agent-browser-logins.json');
@@ -84,6 +84,9 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   };
   // a tab whose page is gone (it closed itself, like a sign-in popup calling window.close()) is never used again
   const alive = (t) => { const wc = t?.view?.webContents; return !!wc && !wc.isDestroyed(); };
+  // popped out: the agent's pages show in Synapse Browser (its tab group there) and stay its own: it keeps driving them
+  // and you watch its cursor there. Pages it opens meanwhile join that group
+  const awayOf = (a) => (a?.out ? a.tabs.filter(alive) : []);
   const tabOf = (a) => { const live = a.tabs.filter(alive); return live.find((t) => t.id === a.active) || live.at(-1) || null; };
 
   // ------------------------------------------------------------ what the GUI sees
@@ -92,7 +95,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     for (const [id, a] of agents) {
       out[id] = {
         tabs: a.tabs.filter(alive).map((t) => ({ id: t.id, title: t.view.webContents.getTitle() || t.view.webContents.getURL() || 'New tab', url: t.view.webContents.getURL(), loading: t.view.webContents.isLoading() })),
-        active: tabOf(a)?.id || null, popped: !!a.popped || alive(a.away), away: alive(a.away) ? a.away.view.webContents.getTitle() || a.away.view.webContents.getURL() : null, paused: a.paused, driving: !!a.driving && Date.now() - a.driving < 4000,
+        active: tabOf(a)?.id || null, out: !!a.out, popped: !!a.popped || awayOf(a).length > 0, away: awayOf(a).length ? `${awayOf(a)[0].view.webContents.getTitle() || awayOf(a)[0].view.webContents.getURL()}${awayOf(a).length > 1 ? ` and ${awayOf(a).length - 1} more` : ''}` : null, paused: a.paused, driving: !!a.driving && Date.now() - a.driving < 4000,
         logins: tabOf(a) ? loginsHere(tabOf(a).view.webContents.getURL()).map((l) => l.user) : [],
         canBack: !!tabOf(a)?.view.webContents.navigationHistory.canGoBack(), canForward: !!tabOf(a)?.view.webContents.navigationHistory.canGoForward(),
       };
@@ -108,6 +111,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     {
       const s = snapshot();
       getWin()?.webContents.send('agent-browser:state', s);
+      try { onChange(); } catch {}
       // which pages each agent has open, so its next prompt can say so (hook.mjs)
       const open = Object.fromEntries(Object.entries(s.agents).map(([id, b]) => [id, b.tabs.filter((t) => originOf(t.url)).map((t) => ({ title: t.title, url: t.url, active: t.id === b.active }))]).filter(([, tabs]) => tabs.length));
       const text = JSON.stringify(open);
@@ -136,12 +140,19 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     // a link that opens a new window opens a new tab of the same agent
     ownLinks(id, wc);
     // the page closed itself: the tab goes; a crashed page loads again. A popped-out page closed in Synapse Browser: it is gone
-    wc.once('destroyed', () => { if (a.tabs.includes(tab)) dropTab(a, tab); else if (a.away === tab) { a.away = null; push(); } });
+    wc.once('destroyed', () => { if (a.tabs.includes(tab)) dropTab(a, tab); });
     wc.on('render-process-gone', () => { setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 500); });
     a.tabs.push(tab); a.active = tab.id;
     if (url !== 'about:blank') wc.loadURL(url).catch(() => {});
+    if (a.out && popOut) sendOut(id, [tab], 0, false);
     place();
     return tab;
+  }
+  // hand pages to Synapse Browser; its own link handling is set back to the agent's, so a link the page opens is the
+  // agent's next tab (and joins the group) rather than a page only you have
+  function sendOut(id, list, shown, focus) {
+    Promise.resolve(popOut(list.map((p) => p.view), { id, name: agentName(id) }, shown, { focus }))
+      .then(() => { for (const p of list) if (alive(p)) ownLinks(id, p.view.webContents); }).catch(() => {});
   }
   const ownLinks = (id, wc) => wc.setWindowOpenHandler(({ url: u }) => { if (originOf(u)) newTab(id, u); return { action: 'deny' }; });
   function closeTab(id, tabId) {
@@ -166,6 +177,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   function place() {
     const win = getWin();
     for (const [id, a] of agents) {
+      if (a.out) continue; // in Synapse Browser
       const active = tabOf(a);
       for (const t of a.tabs) {
         let host = null, bounds = null;
@@ -213,19 +225,14 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     w.on('closed', () => { place(); getWin()?.webContents.send('agent-browser:docked', { agent: id }); });
     place();
   }
-  function dock(id, { quiet = false } = {}) {
+  function dock(id, { quiet = false, closed = false } = {}) {
     const a = agents.get(id);
     if (a?.popped && !a.popped.isDestroyed()) a.popped.close();
-    // the page popped out into Synapse Browser comes back as the agent's tab, as it is
-    const t = a?.away;
-    if (t) {
-      a.away = null;
-      if (alive(t)) {
-        takeBack(t.view);
-        ownLinks(id, t.view.webContents);
-        a.tabs.push(t); a.active = t.id;
-        place();
-      }
+    // back from Synapse Browser: the agent's pages come back into its panel, as they are
+    if (a?.out) {
+      a.out = false;
+      if (!closed) for (const t of a.tabs.filter(alive)) { takeBack(t.view); ownLinks(id, t.view.webContents); }
+      place();
       getWin()?.webContents.send('agent-browser:show', { agent: id });
     }
     if (!quiet) { getWin()?.show(); getWin()?.focus(); }
@@ -254,23 +261,25 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
       case 'select-tab': if (a.tabs.some((x) => x.id === args.tab)) { a.active = args.tab; place(); } break;
       case 'pause': a.paused = true; break;
       case 'resume': a.paused = false; break;
-      // Pop out: the page opens in Synapse Browser, your own full browser (the agent keeps its tab here)
-      case 'pop':
-        // with Synapse Browser around, the page itself moves there (out of the panel); the agent opens a new tab next time
-        if (popOut && t && alive(t) && originOf(wc.getURL())) {
-          const view = t.view; dropTab(a, t);
-          // only one page out at a time: one that is already out comes back first
-          if (alive(a.away)) dock(id, { quiet: true });
-          a.away = t;
-          // it is yours now: no agent cursor, no agent debugger on it
-          wc.__synCur = null; wc.executeJavaScript('window.__synapseCursor?.host?.remove()').catch(() => {});
-          try { if (wc.debugger.isAttached()) wc.debugger.detach(); } catch {}
-          popOut(view, { id, name: agentName(id) });
+      // Pop out: the agent's pages open in Synapse Browser, your own full browser
+      case 'pop': {
+        // with Synapse Browser around, every open page moves there at once, as one tab group, and stays the agent's
+        if (popOut && a.out && showOut(id)) break; // already out: just bring the browser forward
+        for (const x of a.tabs.filter((x) => alive(x) && !originOf(x.view.webContents.getURL()))) closeTab(id, x.id); // blank ones
+        const pages = a.tabs.filter((x) => alive(x));
+        if (popOut && pages.length) {
+          const shown = pages.includes(t) ? t : pages.at(-1);
+          for (const p of pages) detach(p.view);
+          a.out = true;
+          sendOut(id, pages, pages.indexOf(shown), true);
+          getWin()?.webContents.send('agent-browser:show', { agent: id });
         }
-        // no page to move (no tabs, or a blank one): open Synapse Browser itself, never the old per-agent window
+        // no page to move: open Synapse Browser itself, never the old per-agent window
         else if (popOut) popOut(null);
         else pop(id);
+        push();
         break;
+      }
       case 'dock': dock(id); break;
       case 'external': if (wc && originOf(wc.getURL())) shell.openExternal(wc.getURL()); break;
       // a sign-in that went wrong: this site's data, or everything; the open pages load again afterwards
@@ -922,5 +931,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
   }
   function stop() { try { server?.close(); } catch {} try { fs.unlinkSync(TABS); } catch {} try { const f = JSON.parse(fs.readFileSync(FILE, 'utf8')); if (f.pid === process.pid) fs.unlinkSync(FILE); } catch {} }
 
-  return { start, stop, setBounds, user, answer, snapshot, pop, dock, agentAct };
+  // working its browser right now (an action in the last few seconds)
+  const busy = (id) => { const a = agents.get(id); return !!a?.driving && Date.now() - a.driving < 4000 && !a.paused; };
+  return { start, stop, setBounds, user, answer, snapshot, pop, dock, agentAct, busy };
 }
