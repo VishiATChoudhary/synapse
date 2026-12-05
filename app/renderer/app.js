@@ -2570,7 +2570,7 @@ synapse.project.onWorktreeOpened(({ path: dir, branch }) => { refresh(); toast(`
 
 // ---------------------------------------------------------------- settings
 const SHORTCUTS = [
-  ['layout', [['⌘B', 'toggle sidebar'], ['⌘D', 'split side by side'], ['⇧⌘D', 'split top and bottom']]],
+  ['layout', [['⌘B', 'toggle sidebar'], ['⌘L', 'toggle right panel'], ['⌘D', 'split side by side'], ['⇧⌘D', 'split top and bottom']]],
   ['app', [['right-click', 'menu: agents, worktrees, remove, kill'], ['⌘T', 'shell'], ['⌃1 ⌃2 …', 'claude, codex, …'], ['⌘N', 'agent picker'], ['⇧⌘N', 'worktree'], ['⇧⌘F', 'fork'], ['⌘E', 'fork tree'], ['⌘W', 'close session'], ['⇧⌘⌫', 'pop fork'], ['⌘[ ⌘]', 'switch session'], ['⌘1-9', 'nth session'], ['⌃Tab ⌘G', 'node view'], ['⌘,', 'settings']]],
   ['terminal', [['⌘F', 'find'], ['⌘S', 'archive the chat and clear'], ['⌘⌫', 'clear line'], ['⌘← ⌘→', 'line start / end'], ['⌥⌫', 'delete word']]],
   ['node view', [['⌘F /', 'search'], ['drag ring', 'link'], ['drag', 'move agent or project'], ['dbl-click', 'rename'], ['⌘-click', 'open its session'], ['scroll', 'zoom'], ['F', 'fit'], ['A', 'arrange'], ['⌫', 'unlink'], ['esc', 'back to terminals']]],
@@ -3501,7 +3501,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (!$('#modal').hidden || !$('#login').hidden) return;
   // a terminal docked in the GUI has the focus: the GUI's own shortcuts still reach the page
-  if (workspaceOpen && appMod(e) && !e.altKey && (['j', 'k', 'n', 't'].includes(e.key.toLowerCase()) || (e.shiftKey && ['w', 's'].includes(e.key.toLowerCase()))) && e.target.closest?.('.gui-dock')) {
+  if (workspaceOpen && appMod(e) && !e.altKey && (['j', 'k', 'l', 'n', 't'].includes(e.key.toLowerCase()) || (e.shiftKey && ['w', 's'].includes(e.key.toLowerCase()))) && e.target.closest?.('.gui-dock')) {
     e.preventDefault(); workspacePost({ type: 'synapse:desktop-key', key: e.key.toLowerCase(), shift: e.shiftKey }); return;
   }
   const mine = !workspaceOpen && matchShortcut(e);
