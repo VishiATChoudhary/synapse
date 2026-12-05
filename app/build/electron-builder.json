@@ -11,6 +11,7 @@
   "npmRebuild": false,
   "files": [
     "lib.mjs",
+    "folders.mjs",
     "ops.mjs",
     "plan.mjs",
     "remote.mjs",

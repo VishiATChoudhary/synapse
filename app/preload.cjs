@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('synapse', {
   linkTargets: () => call('links:targets', {}),
   web: {
     open: (url) => call('web:open', { url }),
+    tabs: () => call('web:tabs'),
+    read: (ids) => call('web:read', { ids }),
     sources: () => call('web:sources'),
     import: (browser, profile, what) => call('web:import', { browser, profile, what }),
     cards: () => call('web:cards'),
@@ -32,6 +34,7 @@ contextBridge.exposeInMainWorld('synapse', {
     onAsk: (fn) => on('agent-browser:ask', fn),
     onShow: (fn) => on('agent-browser:show', fn),
   },
+  synapseCli: { status: () => call('cli:status'), install: () => call('cli:install') },
   notify: { done: (a) => call('notify:done', a), onOpen: (fn) => on('notify:open', fn) },
   orchestrator: { folder: () => call('orchestrator:folder'), agent: (id) => call('orchestrator:agent', { id }), reply: (a) => call('orchestrator:reply', a), onCall: (fn) => on('orchestrator:call', fn) },
   history: {
@@ -78,6 +81,7 @@ contextBridge.exposeInMainWorld('synapse', {
   },
   project: {
     add: (p) => call('project:add', { path: p }),
+    find: (query) => call('project:find', { query }),
     protect: (p, on) => call('workspace:protect', { path: p, on }),
     onWorktreeOpened: (fn) => on('worktree:opened', fn),
     create: (name) => call('project:create', { name }),

@@ -53,6 +53,9 @@ How to work:
 - Never work on the user's code in this folder; start or prompt a session to do the work.
 `;
 
+// who the synapse CLI is when it calls the endpoint (cli.mjs, synapse new / project / sessions)
+export const CLI = 'synapse-cli';
+
 export function createOrchestrator({ dataDir, getWin }) {
   const FILE = path.join(dataDir, 'orchestrator.json');
   const DIR = path.join(dataDir, 'orchestrator');
@@ -102,8 +105,9 @@ export function createOrchestrator({ dataDir, getWin }) {
       let raw = ''; for await (const c of req) { raw += c; if (raw.length > 1e6) return send(413, { error: 'Too big.' }); }
       try {
         const { agent: from, action, args } = JSON.parse(raw || '{}');
-        if (!agents.length) return send(200, { error: 'The Brain is off. The user turns it on in Synapse (Settings > Agents > Brain).' });
-        if (!agents.includes(from)) return send(200, { error: 'Only the Synapse Brain can use this tool.' });
+        // the synapse CLI (the user's own shell, it has the token) works with the Brain off too, on fewer actions
+        if (from !== CLI && !agents.length) return send(200, { error: 'The Brain is off. The user turns it on in Synapse (Settings > Agents > Brain).' });
+        if (from !== CLI && !agents.includes(from)) return send(200, { error: 'Only the Synapse Brain can use this tool.' });
         send(200, { value: await ask(from, String(action || ''), args || {}) });
       } catch (e) { send(200, { error: e.message }); }
     });

@@ -376,8 +376,11 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
-  'pop-out': '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M10 3h11v11M21 3l-9 9"/>',
-  'dock-in': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M14 3v18M9 9l-3 3 3 3"/>',
+  // the Synapse mark (two squares and the link between them): the filled one is where the page ends up
+  'pop-out': '<g class="brand-mark"><rect x="3.5" y="13.5" width="7" height="7"/><rect class="fill-accent" x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></g>',
+  'dock-in': '<g class="brand-mark"><rect class="fill-accent" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></g>',
+  // Synapse Browser: a window with the mark inside
+  'synapse-browser': '<g class="brand-mark"><rect x="2.5" y="3.5" width="19" height="17"/><path d="M2.5 7.5h19"/><g stroke-width="1.4"><rect x="6" y="15" width="3.5" height="3.5"/><rect class="fill-accent" x="14.5" y="10" width="3.5" height="3.5"/><path d="M9.5 15l5-1.5"/></g></g>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2"/>',
   hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12m0-1.5v-6a1.5 1.5 0 0 1 3 0V12m0-5.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-.6a6 6 0 0 1-4.6-2.2L3.5 16a1.6 1.6 0 0 1 2.4-2l2.1 1.8"/>',
@@ -1183,12 +1186,18 @@ function initialize() {
   // the panel's Chats tab: New chat, then every Brain chat, newest first, with its agent and model; delete on hover
   function renderBrainChats(agent) {
     const brains = state.agents.filter((a) => a.orchestrator);
-    const signature = `chats:${JSON.stringify(brains.map((a) => [a.id, titleOf(a), a.kind, a.brainModel, stateOf(a)]))}:${agent.id}`;
+    const day = (ms) => { if (!ms) return ''; const d = new Date(ms).setHours(0, 0, 0, 0), today = new Date().setHours(0, 0, 0, 0); return d === today ? 'Today' : d === today - 86_400_000 ? 'Yesterday' : 'Earlier'; };
+    const signature = `chats:${JSON.stringify(brains.map((a) => [a.id, titleOf(a), a.kind, a.brainModel, stateOf(a), day(a.lastActivity)]))}:${agent.id}`;
     if (signature === inspectorSignature) return;
     inspectorSignature = signature;
-    inspectorBody(agent).innerHTML = `<div class="brain-chats"><button type="button" class="brain-new-chat">${icon('compose')}<span>New chat</span></button><div class="brain-list">${[...brains].reverse().map((a) => {
-      const who = [desktop?.profiles?.[a.kind]?.label || a.kind, a.brainModel].filter(Boolean).join(' · ');
-      return `<div class="brain-chat${a.id === agent.id ? ' on' : ''}" data-brain-chat="${escapeHtml(a.id)}" role="button" tabindex="0" title="${escapeHtml(`${titleOf(a)} · ${who}`)}"><span class="bc-text"><span class="bc-name">${escapeHtml(titleOf(a))}</span><span class="bc-who">${escapeHtml(who)}</span></span>${stateOf(a) === 'working' ? '<span class="bc-busy"></span>' : ''}<span class="bc-del" data-brain-del="${escapeHtml(a.id)}" role="button" title="Delete chat" aria-label="Delete chat">${icon('trash')}</span></div>`;
+    inspectorBody(agent).innerHTML = `<div class="brain-chats"><button type="button" class="brain-new-chat">${icon('compose')}<span>New chat</span></button><div class="brain-list">${[...brains].reverse().map((a, i, list) => {
+      // newest first, in place (a cleared chat keeps its spot); under Today, Yesterday, Earlier when that order allows
+      const rank = { Today: 0, Yesterday: 1, Earlier: 2 }, days = list.map((x) => day(x.lastActivity));
+      const grouped = days.every(Boolean) && days.every((d, j) => !j || rank[d] >= rank[days[j - 1]]);
+      const head = grouped ? days[i] : '', prev = i ? days[i - 1] : null;
+      const label = head && head !== prev ? `<div class="brain-day">${head}</div>` : '';
+      const who = [desktop?.profiles?.[a.kind]?.label || a.kind, a.brainModel, stateOf(a) === 'working' ? 'thinking' : ''].filter(Boolean).join(' · ');
+      return `${label}<div class="brain-chat${a.id === agent.id ? ' on' : ''}" data-brain-chat="${escapeHtml(a.id)}" role="button" tabindex="0" title="${escapeHtml(`${titleOf(a)} · ${who}`)}"><span class="bc-text"><span class="bc-name">${escapeHtml(titleOf(a))}</span><span class="bc-who">${escapeHtml(who)}</span></span>${stateOf(a) === 'working' ? '<span class="bc-busy"></span>' : ''}<span class="bc-del" data-brain-del="${escapeHtml(a.id)}" role="button" title="Delete chat" aria-label="Delete chat">${icon('trash')}</span></div>`;
     }).join('')}</div></div>`;
   }
   // New chat: the agent and model picker, then the chat starts on what was picked
@@ -1432,7 +1441,7 @@ function initialize() {
     if (brains.length || desktop?.orchestrator?.on) {
       if (!orchestratorPin) {
         orchestratorPin = document.createElement('section'); orchestratorPin.className = 'orchestrator-pin';
-        orchestratorPin.innerHTML = `<button type="button" class="brain-card"><span class="brain-mark">${icon('brain')}</span><span class="brain-text"><span class="brain-title">Brain</span><span class="brain-status"></span></span></button>`;
+        orchestratorPin.innerHTML = `<button type="button" class="brain-card"><span class="brain-mark"><canvas class="brain-orb" width="17" height="17" aria-hidden="true"></canvas></span><span class="brain-text"><span class="brain-title">brain<em>.</em></span><span class="brain-status"></span></span></button>`;
         orchestratorPin.querySelector('.brain-card').onclick = () => openBrain();
       }
       const inBrain = view === 'session' && byId.get(selectedId)?.orchestrator;
@@ -1444,6 +1453,8 @@ function initialize() {
         : `Idle · ${brains.length} chat${brains.length === 1 ? '' : 's'}`;
       const card = orchestratorPin.querySelector('.brain-card');
       card.classList.toggle('busy', busy.length > 0);
+      const orb = card.querySelector('.brain-orb');
+      if (orb.dataset.live !== (busy.length ? '1' : '0') || !orb.dataset.drawn) { orb.dataset.live = busy.length ? '1' : '0'; requestAnimationFrame(paintOrbs); }
       const line = card.querySelector('.brain-status');
       if (line.textContent !== status) line.textContent = status;
       card.title = status;
@@ -1766,6 +1777,50 @@ function initialize() {
     if (narrow.matches) setSidebar(false, false);
     renderSidebar(); renderMain(true); resizeComposer();
     if (nextView === 'session' && byId.get(id)?.owned) desktopCall('select', { id }).catch((e) => toast(e.message));
+  }
+
+  // the Brain's mark: a dithered disc (Bayer 4x4) that thins toward its edge, an orange core; it breathes while the
+  // Brain works. One loop draws every live orb and stops when none is left
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  let orbLoop = 0;
+  function drawOrb(cv, t = 0) {
+    const n = cv.width, c = cv.getContext('2d'), r = n / 2, live = cv.dataset.live === '1';
+    const ink = getComputedStyle(document.documentElement).getPropertyValue('--color-ink').trim() || '#888';
+    const pulse = live ? 0.86 + 0.14 * Math.sin(t / 700) : 0.94;
+    c.clearRect(0, 0, n, n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const d = Math.hypot(x + 0.5 - r, y + 0.5 - r) / (r * pulse);
+      if (d > 1) continue;
+      const shade = 1 - d * d + (live ? 0.25 * Math.sin((x + y) / 3 + t / 400) * (1 - d) : 0);
+      if (shade <= (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16) continue;
+      c.fillStyle = d < 0.28 + (live ? 0.06 * Math.sin(t / 500) : 0) ? '#ff4400' : ink;
+      c.fillRect(x, y, 1, 1);
+    }
+  }
+  function paintOrbs() {
+    const all = [...document.querySelectorAll('canvas.brain-orb')];
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const cv of all) if (cv.dataset.drawn !== cv.dataset.live || cv.dataset.live !== '1' || still) { drawOrb(cv); cv.dataset.drawn = cv.dataset.live || ''; }
+    if (orbLoop || still || !all.some((cv) => cv.dataset.live === '1')) return;
+    const tick = (t) => {
+      const live = [...document.querySelectorAll('canvas.brain-orb[data-live="1"]')];
+      if (!live.length) { orbLoop = 0; return; }
+      for (const cv of live) drawOrb(cv, t);
+      orbLoop = requestAnimationFrame(tick);
+    };
+    orbLoop = requestAnimationFrame(tick);
+  }
+  // a Brain chat with nothing in it yet: the orb, what is moving, and the latest from each session (all from state)
+  function brainHome() {
+    const sessions = state.agents.filter((a) => !a.orchestrator);
+    const moving = sessions.filter((a) => a.status === 'busy').length;
+    const hour = new Date().getHours();
+    const hello = hour < 5 ? 'Late night.' : hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.';
+    const line = moving ? `${hello} <em>${moving}</em> session${moving === 1 ? ' is' : 's are'} moving.` : `${hello} All quiet.`;
+    const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const feed = sessions.filter((a) => a.lastActivity).sort((a, b) => b.lastActivity - a.lastActivity).slice(0, 4)
+      .map((a) => `<div class="brain-feed-row"><time>${clock(a.lastActivity)}</time><span>${escapeHtml(titleOf(a))}</span><small>${escapeHtml(stateOf(a) === 'needs' ? 'needs you' : stateOf(a))}</small></div>`).join('');
+    return `<div class="brain-home"><canvas class="brain-orb big" width="72" height="72" data-live="${moving ? 1 : 0}" aria-hidden="true"></canvas><h2 class="brain-hello">${line}</h2>${feed ? `<div class="brain-feed">${feed}</div>` : ''}<p class="brain-hint">Ask about any session, or say “catch me up”.</p></div>`;
   }
 
   // a session with nothing to show yet: the agent's logo in a tile, a ring running round it while it starts or works
@@ -2360,8 +2415,8 @@ function initialize() {
     const askLabels = { login: ['Allow a sign-in', 'Always on this site', 'Sign in', ''], mic: ['Allow the microphone', 'Always allow this site', 'Allow', ''], site: ['Allow a site', 'Always allow this site', 'Allow in this browser', 'Any site in this browser, until you close its tabs'] };
     const ask = asks.map((q) => { const [label, always, once, tip] = askLabels[q.kind] || askLabels.site; return `<div class="browser-ask${q.kind === 'login' ? ' login' : ''}" role="alertdialog" aria-label="${label}">${askText(q)}<div class="browser-ask-actions"><button class="button secondary" data-browser-answer="deny" data-ask="${escapeHtml(q.id)}">Deny</button><button class="button secondary" data-browser-answer="always" data-ask="${escapeHtml(q.id)}">${always}</button><button class="button" data-browser-answer="once" data-ask="${escapeHtml(q.id)}" title="${tip}">${once}</button></div></div>`; }).join('');
     const body = !embedded ? `<div class="browser-empty">${icon('globe')}<p>The browser runs in the Synapse app.</p></div>`
-      : b?.popped ? `<div class="browser-empty">${icon('pop-out')}<p>${name}'s browser is open in its own window.</p><button class="button secondary" data-browser="dock">${icon('dock-in')}Back to the panel</button></div>`
-      : `<div class="browser-slot" id="browser-slot">${b?.tabs.length ? '' : `<div class="browser-empty">${icon('globe')}<p>${name} opens pages here when it uses the browser (the synapse_browser tool). You can watch, or open a page yourself.</p><p class="browser-hint">Sign in to sites here once: agents use your sessions without seeing your passwords.</p></div>`}</div>`;
+      : b?.popped && !(b.away && b.tabs.length) ? `<div class="browser-empty">${icon('synapse-browser')}<p>${b.away ? `<b>${escapeHtml(b.away)}</b> is open in Synapse Browser.` : `${name}'s browser is open in its own window.`}</p><button class="button secondary" data-browser="dock">${icon('dock-in')}Back to the panel</button></div>`
+      : `<div class="browser-slot" id="browser-slot">${b?.tabs.length ? '' : `<div class="browser-empty">${icon('synapse-browser')}<p>${name} opens pages here when it uses the browser (the synapse_browser tool). You can watch, or open a page yourself.</p><p class="browser-hint">Sign in to sites here once: agents use your sessions without seeing your passwords.</p></div>`}</div>`;
     const driving = b?.paused ? `<div class="browser-status paused">${icon('hand')}<span>You have the browser. ${name} waits.</span><button class="button" data-browser="resume">Hand back</button></div>`
       : b?.driving ? `<div class="browser-status live"><span class="live-dot"></span><span>${name} is using the browser</span><button class="button secondary" data-browser="pause">Take over</button></div>`
       : b?.tabs.length ? `<div class="browser-status"><span>${name} can use this browser.</span><button class="text-button" data-browser="pause">Take over</button></div>` : '';
@@ -2370,7 +2425,7 @@ function initialize() {
       <div class="browser-bar"><button class="icon-button" data-browser="back" aria-label="Back" title="Back"${b?.canBack ? '' : ' disabled'}>${icon('arrow-left')}</button><button class="icon-button" data-browser="forward" aria-label="Forward" title="Forward"${b?.canForward ? '' : ' disabled'}>${icon('arrow-right')}</button><button class="icon-button" data-browser="reload" aria-label="Reload" title="Reload"${tab ? '' : ' disabled'}>${icon('refresh')}</button>
         <form id="browser-go" class="browser-go"><input id="browser-url" class="field" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address" value="${escapeHtml(keep ?? url)}"></form>
         ${b?.logins?.length ? `<button class="icon-button" id="browser-vault" aria-label="Sign in with your vault" title="Sign in with your vault (${escapeHtml(b.logins.join(', '))})">${icon('key')}</button>` : ''}
-        <button class="icon-button" data-browser="${b?.popped ? 'dock' : 'pop'}" aria-label="${b?.popped ? 'Back to the panel' : 'Pop out'}" title="${b?.popped ? 'Back to the panel' : 'Pop out into its own window'}">${icon(b?.popped ? 'dock-in' : 'pop-out')}</button>
+        <button class="icon-button" data-browser="${b?.popped ? 'dock' : 'pop'}" aria-label="${b?.popped ? 'Back to the panel' : 'Pop out'}" title="${b?.popped ? 'Back to the panel' : 'Open in Synapse Browser'}">${icon(b?.popped ? 'dock-in' : 'pop-out')}</button>
         <button class="icon-button" id="browser-more" aria-haspopup="menu" aria-label="Browser data" title="Clear site data or the browser's cache">${icon('more')}</button></div>
       ${ask}${body}${driving}</div>`;
     if (keep !== null) { $('browser-url').focus(); $('browser-url').setSelectionRange(keep.length, keep.length); }
@@ -2774,6 +2829,10 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     list.dataset.signature = signature;
     renderedMessages = new Map(records.map((record) => [record.key, record]));
     const sentNow = (outgoing.get(agent.id) || []).some((o) => Date.now() - o.at < 60_000);
+    if (!records.length && !sentNow && agent.orchestrator && tab !== 'messages') {
+      list.innerHTML = brainHome(); paintOrbs();
+      $('jump-latest').hidden = true; return;
+    }
     if (!records.length && pendingTerminal && !sentNow) {
       const started = !!data.terminal.trim(), working = agent.status === 'busy';
       list.innerHTML = agent.exited ? emptyState(`${kindName(agent)} has ended`, 'This session ended before it wrote a conversation Synapse can read.', 'show-terminal', 'Show terminal', 'terminal')
@@ -3110,9 +3169,10 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
         for (const other of tagged.filter((a) => !linked.has(a.id))) { await createEdge(other.id, id); await createEdge(id, other.id); }
         if (tagged.some((a) => !linked.has(a.id))) await reloadState();
       }
-      if (holding) { queued[id] = [...(queued[id] || []), { id: `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text, at: Date.now() }]; saveQueue(); renderQueue(); }
-      else if (agent.owned) await desktopCall('submit', { id, text });
-      else await api(`/api/agents/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+      const full = await withWebPages(text); // tagged Synapse Browser pages go along
+      if (holding) { queued[id] = [...(queued[id] || []), { id: `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text: full, at: Date.now() }]; saveQueue(); renderQueue(); }
+      else if (agent.owned) await desktopCall('submit', { id, text: full });
+      else await api(`/api/agents/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text: full }) });
       if (!now) { // (a prompt shown at once emptied the box when it was sent)
         attachments.delete(id); if (selectedId === id) renderAttachments();
         if (selectedId === id && $('message-input').value === original) { $('message-input').value = ''; drafts[id] = ''; persistDraft(); resizeComposer(); }
@@ -3349,18 +3409,32 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   // ---- Add a workspace: one you had before, a clone, a folder, or a new repo. Once it is in, the new session screen
   // opens on it, so you can start an agent there right away.
   const WS_TABS = [
-    ['library', 'Your workspaces', 'Search by name or path', 'Open'],
+    ['library', 'Your workspaces', 'Search workspaces and folders', 'Open'],
     ['clone', 'Clone', 'https://github.com/owner/repo', 'Clone'],
     ['open', 'Folder', '~/code/repo', 'Add'],
     ['new', 'New', 'my-project', 'Create'],
   ];
   const WS_HINTS = {
-    library: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.',
+    library: 'Your workspaces and any folder on this Mac. ↑↓ and Enter.',
     clone: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.',
     open: 'Any repo, worktree or folder on this Mac.',
     new: 'Makes ~/.synapse/workspaces/<name> as a new git repo.',
   };
   let wsMode = null, wsLibrary = [], wsHome = '', wsPick = 0, cloning = false;
+  // folders anywhere in your home folder matching what you type (folders.mjs), listed under your own workspaces
+  let wsFound = [], wsFindTimer = null, wsFindSeq = 0;
+  function findWsFolders() {
+    clearTimeout(wsFindTimer);
+    const q = ($('ws-value')?.value || '').trim(), seq = ++wsFindSeq;
+    if (!q) { wsFound = []; return; }
+    wsFindTimer = setTimeout(async () => {
+      let found = []; try { found = (await desktopCall('project-find', { query: q }))?.found || []; } catch {}
+      if (seq !== wsFindSeq || wsMode !== 'library') return;
+      const known = new Set(wsLibrary.map((w) => w.path));
+      wsFound = found.filter((f) => !known.has(f.path)).map((f) => ({ ...f, label: f.name, found: true }));
+      renderWsList();
+    }, 120);
+  }
   async function addProject(mode) {
     if (!embedded) return toast('Add workspaces in the Synapse app.');
     try { const r = await desktopCall('project-library'); wsLibrary = r?.library || []; wsHome = r?.home || ''; } catch { wsLibrary = []; }
@@ -3375,7 +3449,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     $('action-dialog').addEventListener('close', () => $('action-dialog').classList.remove('ws-dialog'), { once: true });
     $('dialog-content').querySelector('.ws-tabs').addEventListener('click', (event) => { const b = event.target.closest('[data-ws-tab]'); if (b && !cloning) setWsMode(b.dataset.wsTab); });
     $('ws-browse').onclick = async () => { try { const r = await desktopCall('project-add', { mode: 'pick' }); if (r?.dir) { $('action-dialog').close(); openWorkspace(r.dir); } } catch (e) { $('dialog-error').textContent = e.message; $('dialog-error').hidden = false; } };
-    $('ws-value').addEventListener('input', () => { if (wsMode === 'library') { wsPick = 0; renderWsList(); } });
+    $('ws-value').addEventListener('input', () => { if (wsMode === 'library') { wsPick = 0; findWsFolders(); renderWsList(); } });
     $('ws-value').addEventListener('keydown', (event) => {
       if (wsMode !== 'library') return;
       const rows = [...$('ws-list').querySelectorAll('.ws-row')];
@@ -3397,15 +3471,18 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (mode === 'library') { wsPick = 0; renderWsList(); }
     input.focus();
   }
-  const wsMatches = () => { const q = ($('ws-value')?.value || '').trim().toLowerCase(); return wsLibrary.filter((w) => [w.label, w.name, w.path].some((v) => v?.toLowerCase().includes(q))); };
+  const wsMatches = () => { const q = ($('ws-value')?.value || '').trim().toLowerCase(); return [...wsLibrary.filter((w) => [w.label, w.name, w.path].some((v) => v?.toLowerCase().includes(q))), ...(q ? wsFound : [])]; };
   function renderWsList() {
     const list = wsMatches();
     if (wsPick >= list.length) wsPick = 0;
     const short = (p) => wsHome && p.startsWith(wsHome) ? `~${p.slice(wsHome.length)}` : p;
     $('ws-list').innerHTML = list.length ? list.map((w, i) => {
       const name = w.label || w.name;
-      return `<button type="button" class="ws-row${i === wsPick ? ' on' : ''}" role="option" aria-selected="${i === wsPick}" data-i="${i}"><span class="ws-badge" style="--badge:oklch(70% 0.13 ${hueOf(w.path)})">${escapeHtml(name.slice(0, 1).toUpperCase())}</span><span class="ws-name">${escapeHtml(name)}</span><span class="ws-path">${escapeHtml(short(w.path))}</span>${w.added ? '<span class="ws-tag">In sidebar</span>' : ''}</button>`;
-    }).join('') : `<p class="ws-empty">${wsLibrary.length ? 'No workspace matches.' : 'Nothing here yet. Clone a repo, add a folder or start a new one.'}</p>`;
+      return `<button type="button" class="ws-row${i === wsPick ? ' on' : ''}${w.found ? ' found' : ''}" role="option" aria-selected="${i === wsPick}" data-i="${i}"><span class="ws-badge" style="--badge:oklch(70% 0.13 ${hueOf(w.path)})">${escapeHtml(name.slice(0, 1).toUpperCase())}</span><span class="ws-name">${escapeHtml(name)}</span><span class="ws-path">${escapeHtml(short(w.path))}</span>${w.added ? '<span class="ws-tag">In sidebar</span>' : ''}</button>`;
+    }).join('') : `<p class="ws-empty">${$('ws-value')?.value.trim() ? 'No workspace or folder matches.' : wsLibrary.length ? 'No workspace matches.' : 'Nothing here yet. Clone a repo, add a folder or start a new one.'}</p>`;
+    // the folders found on this Mac get a heading of their own
+    const firstFound = $('ws-list').querySelector('.ws-row.found');
+    if (firstFound) firstFound.insertAdjacentHTML('beforebegin', '<p class="ws-head">On this Mac</p>');
     // the project's picture over its letter, as in the sidebar
     $('ws-list').querySelectorAll('.ws-row').forEach((row) => { const img = avatarImg(list[Number(row.dataset.i)]?.path, 'ws-logo'); if (img) row.querySelector('.ws-badge').append(img); });
     $('ws-list').querySelector('.ws-row.on')?.scrollIntoView({ block: 'nearest' });
@@ -3631,7 +3708,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     starting = true; $('new-start').disabled = true; $('new-start').innerHTML = '<span class="spinner" aria-hidden="true"></span>';
     try {
       const shell = newDraft.kind === 'shell';
-      const first = prompt;
+      const first = shell ? prompt : await withWebPages(prompt);
       const result = await desktopCall('new-session', { cwd: newDraft.cwd, kind: newDraft.kind, prompt: shell ? '' : first, model: shell ? '' : pickedModel(newDraft.kind), effort: shell ? '' : effortFor(newDraft.kind), mode: shell ? '' : pickedMode(newDraft.kind) });
       desktop = await desktopCall('state'); applyState(rawState);
       $('new-input').value = ''; attachments.delete(NEW); renderAttachments(); paintMentionBar();
@@ -4226,6 +4303,37 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   }
   const myAgents = () => agentHandles(state.agents.filter((a) => (onNew() || a.id !== selectedId) && a.status !== 'exited' && a.kind !== 'shell').sort((a, b) => String(a.id).localeCompare(String(b.id))), knownFriends().map((p) => p.handle));
   const projectOf = (agent) => agent?.project || (agent?.cwd || '').split('/').filter(Boolean).pop() || '';
+  // Synapse Browser's tabs and tab groups you can tag: @tab-<title> one page, @tabs-<group> every page of a project
+  let webTabs = [], webTabsAt = 0;
+  async function freshWebTabs() {
+    if (!embedded || Date.now() - webTabsAt < 4000) return;
+    webTabsAt = Date.now();
+    try { webTabs = (await desktopCall('browser-tabs'))?.tabs || []; } catch { webTabsAt = 0; }
+  }
+  function webHandles() {
+    const out = new Map(), used = new Set([...myAgents().keys()].map((h) => h.toLowerCase()));
+    const add = (base, v) => { let h = base, n = 2; while (used.has(h.toLowerCase())) h = `${base}-${n++}`; used.add(h.toLowerCase()); out.set(h, v); };
+    const groups = new Map();
+    for (const t of webTabs) if (t.group) groups.set(t.group, [...(groups.get(t.group) || []), t]);
+    for (const [name, tabs] of groups) add(`tabs-${mentionSlug(name, 24) || 'group'}`, { type: 'group', name, tabs });
+    for (const t of webTabs) add(`tab-${mentionSlug(t.title || t.url, 24) || 'page'}`, { type: 'tab', tab: t });
+    return out;
+  }
+  function taggedWeb(text) {
+    const all = webHandles(), out = new Map();
+    for (const m of String(text).matchAll(MENTION)) { const hit = [...all].find(([h]) => h.toLowerCase() === m[2].toLowerCase()); if (hit) out.set(hit[0], hit[1]); }
+    return out;
+  }
+  // a tagged page goes along with the message: its title, address and the text on it
+  async function withWebPages(text) {
+    const tagged = [...taggedWeb(text).values()];
+    if (!tagged.length) return text;
+    const ids = [...new Set(tagged.flatMap((v) => (v.type === 'tab' ? [v.tab.id] : v.tabs.map((t) => t.id))))];
+    let pages = []; try { pages = (await desktopCall('browser-read', { ids }))?.pages || []; } catch {}
+    if (!pages.length) return text;
+    return `${text}\n\n[Pages from Synapse Browser the user tagged]\n${pages.map((p) => `--- ${p.title} (${p.url})${p.group ? ` · ${p.group}` : ''}\n${p.text || '(the tab is asleep: open the address to read it)'}`).join('\n\n')}`;
+  }
+  const webTagNote = (handle, v) => `<div class="mention-row"><span class="mention web">@${escapeHtml(handle)}</span><span class="mention-text">${v.type === 'tab' ? `Sending adds <strong>${escapeHtml(v.tab.title || v.tab.url)}</strong> from Synapse Browser: its address and the text on it.` : `Sending adds the ${v.tabs.length} page${v.tabs.length === 1 ? '' : 's'} of <strong>${escapeHtml(v.name)}</strong> from Synapse Browser.`}</span></div>`;
   // which of their agents already reach this one, and whether one of theirs works on this project
   function friendContext(p) {
     const agent = byId.get(selectedId), project = projectOf(agent);
@@ -4237,8 +4345,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const text = $('message-input').value, slash = slashCommand(text);
     let html = escapeHtml(text);
     if (slash) { const at = text.indexOf(slash.command); html = escapeHtml(text.slice(0, at)) + `<mark class="slash">${escapeHtml(slash.command)}</mark>` + escapeHtml(text.slice(at + slash.command.length)); }
-    const handles = new Set(knownFriends().map((p) => p.handle.toLowerCase())), mine = new Set([...myAgents().keys()].map((h) => h.toLowerCase()));
-    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : all) + '\n';
+    const handles = new Set(knownFriends().map((p) => p.handle.toLowerCase())), mine = new Set([...myAgents().keys()].map((h) => h.toLowerCase())), webs = new Set([...webHandles().keys()].map((h) => h.toLowerCase()));
+    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : webs.has(h.toLowerCase()) ? `${pre}<mark class="mention web">@${h}</mark>` : all) + '\n';
     const input = $('message-input'), style = getComputedStyle(input);
     Object.assign(mirror.style, { top: `${input.offsetTop}px`, left: `${input.offsetLeft}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px`, font: style.font, letterSpacing: style.letterSpacing, padding: style.padding });
     mirror.scrollTop = input.scrollTop;
@@ -4260,7 +4368,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   function paintMentionBar() {
     placeMentions();
     if (onNew()) { // a session not started yet: tagged agents get connected to it once it starts
-      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('');
+      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('') + [...taggedWeb($('new-input').value)].map(([h, v]) => webTagNote(h, v)).join('');
       mentionBar.hidden = !mentionBar.innerHTML; return;
     }
     const text = $('message-input').value, seen = new Set(), rows = [];
@@ -4275,6 +4383,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const { project, here, related } = friendContext(p);
       rows.push(`<div class="mention-row"><span class="mention">@${escapeHtml(p.handle)}</span><span class="mention-text">${here ? `${escapeHtml(p.name)}'s <strong>${escapeHtml(here.agent?.name || 'agent')}</strong> already shares with this agent.` : asked.has(p.handle) ? `Asked ${escapeHtml(p.name)} for access. Waiting for them to accept.` : `${related ? `${escapeHtml(p.name)} has <strong>${escapeHtml(related.agent.name)}</strong>, which looks related. ` : ''}Ask ${escapeHtml(p.name)} for access to an agent${project ? ` on ${escapeHtml(project)}` : ''}?`}</span>${here || asked.has(p.handle) ? '' : `<button class="button secondary" type="button" data-mention-ask="${escapeHtml(p.handle)}">Request access</button>`}</div>`);
     }
+    for (const [handle, v] of taggedWeb(text)) rows.push(webTagNote(handle, v));
     mentionBar.innerHTML = rows.join(''); mentionBar.hidden = !rows.length;
   }
   function mentionQuery() {
@@ -4291,15 +4400,20 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const self = onNew() ? worktreeList().find((w) => w.path === newDraft.cwd) : byId.get(selectedId);
     // friends are asked to share with an agent that exists, so the New session screen offers your own agents only
     mentionHits = mentionOptions({ friends: onNew() ? [] : [...knownFriends()].sort((a, b) => rank(a) - rank(b)), agents: myAgents(), project: self?.projectKey, query: hit.q });
+    // Synapse Browser's groups and tabs, after the agents
+    const wq = hit.q, low = (v) => String(v || '').toLowerCase();
+    mentionHits = [...mentionHits, ...[...webHandles()].filter(([h, v]) => !wq || low(h).includes(wq) || (v.type === 'tab' ? low(v.tab.title).includes(wq) || low(v.tab.url).includes(wq) : low(v.name).includes(wq))).slice(0, 6).map(([handle, v]) => ({ type: v.type, handle, web: v }))];
     if (!mentionHits.length) { mentionBox.hidden = true; return; }
     mentionIndex = Math.min(mentionIndex, mentionHits.length - 1);
-    const heads = { friend: 'Friends', here: 'Agents in this project', elsewhere: 'Other agents' };
+    const heads = { friend: 'Friends', here: 'Agents in this project', elsewhere: 'Other agents', web: 'Synapse Browser' };
     let last = '';
     mentionBox.innerHTML = mentionHits.map((o, i) => {
-      const group = o.type === 'friend' ? 'friend' : o.local ? 'here' : 'elsewhere';
+      const group = o.type === 'friend' ? 'friend' : o.web ? 'web' : o.local ? 'here' : 'elsewhere';
       const head = group !== last ? `<p class="mention-head">${heads[group]}</p>` : '';
       last = group;
       const option = (name, extra) => `${head}<button type="button" class="mention-option" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span><small>${extra}</small></button>`;
+      if (o.type === 'tab') { let host = ''; try { host = new URL(o.web.tab.url).host; } catch {} return option(o.web.tab.title || host, `${escapeHtml(host)}${o.web.tab.group ? ` · ${escapeHtml(o.web.tab.group)}` : ''}`); }
+      if (o.type === 'group') return option(o.web.name, `tab group · ${o.web.tabs.length} page${o.web.tabs.length === 1 ? '' : 's'}`);
       if (o.type === 'agent') return option(titleOf(o.agent), `${escapeHtml(titleOf(o.agent) === o.agent.name ? kindName(o.agent) : o.agent.name)}${o.local ? '' : ` · ${escapeHtml(o.agent.project || '')}`} · ${activityLabel(o.agent).toLowerCase()}`);
       const c = friendContext(o.friend);
       return option(o.friend.name, c.here ? `shares ${escapeHtml(c.here.agent?.name || 'an agent')} here` : c.related ? `has ${escapeHtml(c.related.agent.name)}` : c.project ? `ask for an agent on ${escapeHtml(c.project)}` : 'ask for an agent');
@@ -4327,12 +4441,12 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   composerPaint = () => { paintMirror(); paintMentionBar(); };
   let composerFrame = 0;
   $('message-input').addEventListener('input', () => {
-    if ($('message-input').value.includes('@')) freshFriends().then(paintComposer);
+    if ($('message-input').value.includes('@')) { freshFriends().then(paintComposer); freshWebTabs().then(paintComposer); }
     if (!composerFrame) composerFrame = requestAnimationFrame(() => { composerFrame = 0; paintComposer(); });
   });
   $('message-input').addEventListener('scroll', () => { mirror.scrollTop = $('message-input').scrollTop; });
   $('message-input').addEventListener('click', paintMentionPop);
-  $('new-input').addEventListener('input', () => { paintMentionBar(); paintMentionPop(); });
+  $('new-input').addEventListener('input', () => { paintMentionBar(); paintMentionPop(); if ($('new-input').value.includes('@')) freshWebTabs().then(() => { paintMentionBar(); paintMentionPop(); }); });
   $('new-input').addEventListener('click', paintMentionPop);
   for (const id of ['message-input', 'new-input']) $(id).addEventListener('blur', () => setTimeout(() => { if (!mentionBox.contains(document.activeElement)) mentionBox.hidden = true; }, 120));
   mentionBox.addEventListener('mousedown', (event) => event.preventDefault()); // keep the caret in the textarea

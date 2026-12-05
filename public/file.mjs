@@ -204,23 +204,40 @@ let sending = null;
 function sendComments(list) {
   if (!list.length || sending) return;
   if (parent === window) { state = 'open this file from an agent to send comments'; warn = true; drawBar(); return; }
-  sending = list.map((c) => c.id);
+  sending = list.map((c) => c.id); drawComments();
   parent.postMessage({ type: 'synapse:file-comments', text: commentText(list) }, '*');
   setTimeout(() => { if (sending) { sending = null; state = 'no agent took the comments'; warn = true; drawBar(); } }, 8000);
 }
 addEventListener('message', (ev) => {
   if (ev.source !== parent || ev.data?.type !== 'synapse:file-comments-result' || !sending) return;
-  if (ev.data.ok) { comments = comments.filter((c) => !sending.includes(c.id)); saveComments(); state = 'sent to the agent'; warn = false; }
-  else { state = `not sent: ${ev.data.error || 'the agent did not take it'}`; warn = true; }
+  if (ev.data.ok) { const gone = sending; state = 'sent to the agent'; warn = false; sending = null; drawBar(); dropComments(gone, () => { comments = comments.filter((c) => !gone.includes(c.id)); saveComments(); drawComments(); }); return; }
+  state = `not sent: ${ev.data.error || 'the agent did not take it'}`; warn = true;
   sending = null; drawBar(); drawComments();
 });
+const agoShort = (t) => { const m = Math.round((Date.now() - (t || 0)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const ICON_SEND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+const ICON_X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const ICON_NOTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H10l-5 4z"/></svg>';
+let justAdded = null;
+// the list at the bottom: a card per comment (where, the words it is on, what you said), new ones pop in, sent or
+// deleted ones fold away
 function drawComments() {
   let box = $('comments');
   if (!box) { box = document.createElement('section'); box.id = 'comments'; box.className = 'comments'; document.body.append(box); }
+  const was = box.hidden;
   box.hidden = !comments.length;
   if (!comments.length) return;
-  box.innerHTML = `<header><button data-act="fold" class="fold" aria-expanded="${commentsOpen}">${commentsOpen ? '▾' : '▸'} Comments <span>${comments.length}</span></button><button data-act="send-all" class="send-all" title="Send every comment to the agent in one message">Send all ↑</button></header>`
-    + (commentsOpen ? `<ol>${comments.map((c) => `<li data-c="${c.id}"><div class="c-body">${c.line || c.quote ? `<p class="c-where">${escapeHtml(where(c))}${c.quote ? ` <q>${escapeHtml(c.quote.length > 90 ? `${c.quote.slice(0, 90)}…` : c.quote)}</q>` : ''}</p>` : ''}<p class="c-text">${escapeHtml(c.text)}</p></div><button data-act="send-one" title="Send this comment to the agent">↑</button><button data-act="drop" title="Delete">✕</button></li>`).join('')}</ol>` : '');
+  if (was) { box.classList.add('enter'); requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('enter'))); }
+  box.innerHTML = `<header><button data-act="fold" class="fold" aria-expanded="${commentsOpen}"><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>${ICON_NOTE}<b>Comments</b><span class="count">${comments.length}</span></button><span class="hint">${sending ? 'sending…' : comments.length > 1 ? 'goes as one message' : 'for the agent'}</span><button data-act="send-all" class="send-all" title="Send every comment to the agent in one message">${comments.length > 1 ? 'Send all' : 'Send'} ${ICON_SEND}</button></header>`
+    + `<ol${commentsOpen ? '' : ' hidden'}>${comments.map((c, n) => `<li data-c="${c.id}" class="${c.id === justAdded ? 'enter' : ''}" style="--i:${n}"><span class="num">${n + 1}</span><div class="c-body"><p class="c-where">${c.line ? `<span class="loc">${escapeHtml(where(c))}</span>` : '<span class="loc">whole file</span>'}<span class="when">${agoShort(c.at)}</span></p>${c.quote ? `<q>${escapeHtml(c.quote.length > 140 ? `${c.quote.slice(0, 140)}…` : c.quote)}</q>` : ''}<p class="c-text">${escapeHtml(c.text)}</p></div><div class="c-acts"><button data-act="send-one" title="Send this comment to the agent now">${ICON_SEND}</button><button data-act="drop" title="Delete">${ICON_X}</button></div></li>`).join('')}</ol>`;
+  if (justAdded) { const li = box.querySelector(`[data-c="${justAdded}"]`); justAdded = null; if (li) { li.scrollIntoView({ block: 'nearest' }); requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove('enter'))); } }
+}
+// a comment leaves with a fold (sent or deleted), then the list redraws
+function dropComments(ids, after) {
+  const lis = ids.map((id) => document.querySelector(`#comments [data-c="${id}"]`)).filter(Boolean);
+  if (!lis.length) { after(); return; }
+  for (const li of lis) { li.style.height = `${li.offsetHeight}px`; li.offsetHeight; li.classList.add('leave'); }
+  setTimeout(after, 260);
 }
 // where the selection is: its text, and its lines in the file
 function selection() {
@@ -235,35 +252,75 @@ function selection() {
   const a = blocks[+boxOf(sel.anchorNode)?.dataset.b], b = blocks[+boxOf(sel.focusNode)?.dataset.b];
   const first = quote.split('\n')[0].trim(), at = text.indexOf(first);
   const line = a ? a.a + 1 + Math.max(0, a.text.split('\n').findIndex((l) => first && l.includes(first.slice(0, 40)))) : at >= 0 ? text.slice(0, at).split('\n').length : 0;
-  return { quote, line, end: b && b !== a ? Math.max(line, b.b + 1) : line };
+  return { quote, line, end: b && b !== a ? Math.max(line, b.b + 1) : line, range: sel.getRangeAt(0).cloneRange() };
 }
-const chip = Object.assign(document.createElement('button'), { className: 'comment-chip', textContent: '💬 Comment', hidden: true, title: 'Comment on this for the agent  ⌘⌥M' });
-chip.dataset.act = 'comment';
+// the box the selection sits in on screen: the range's own rects, or (in the editor, where a textarea hides them)
+// the span the mouse dragged over
+let down = null, up = null;
+addEventListener('mousedown', (e) => { down = { x: e.clientX, y: e.clientY }; }, true);
+function anchorOf(s) {
+  const rects = s?.range ? [...s.range.getClientRects()].filter((r) => r.width || r.height) : [];
+  if (rects.length) { const first = rects[0], all = s.range.getBoundingClientRect(); return { top: first.top, bottom: all.bottom, x: first.left + (rects.length === 1 ? first.width / 2 : Math.min(first.width / 2, 60)) }; }
+  const p = up || down || { x: innerWidth / 2, y: innerHeight / 2 }, q = down || p, lh = 20;
+  return { top: Math.min(p.y, q.y) - lh / 2, bottom: Math.max(p.y, q.y) + lh / 2, x: (p.y <= q.y ? p.x : q.x) };
+}
+// place a floating box above the anchor (below only when there is no room above), its arrow pointing at the words
+function place(el, a) {
+  const w = el.offsetWidth, h = el.offsetHeight, gap = 12;
+  // above the words whenever it fits (over the file's own toolbar is fine), below only when it can't, never on them
+  const above = a.top - h - 9 >= 4 || a.bottom + gap + h > innerHeight - 8; // squeezed below too: above, as high as it goes
+  const top = above ? Math.max(4, a.top - h - gap) : Math.min(innerHeight - h - 8, a.bottom + gap);
+  const left = Math.max(8, Math.min(innerWidth - w - 8, a.x - w / 2));
+  Object.assign(el.style, { top: `${top}px`, left: `${left}px`, '--arrow': `${Math.max(14, Math.min(w - 14, a.x - left))}px` });
+  el.dataset.side = above ? 'above' : 'below';
+}
+// the words being commented on stay marked while you write (a textarea keeps its own selection)
+const mark = (range) => { try { if (range) CSS.highlights.set('comment-pick', new Highlight(range)); else CSS.highlights.delete('comment-pick'); } catch {} };
+const chip = document.createElement('button');
+chip.className = 'comment-chip'; chip.hidden = true; chip.title = 'Comment on this for the agent  ⌘⌥M'; chip.dataset.act = 'comment';
+chip.innerHTML = `${ICON_NOTE}<span>Comment</span><kbd>⌘⌥M</kbd>`;
 document.body.append(chip);
-addEventListener('mouseup', (e) => setTimeout(() => {
+const popIn = (el) => { el.classList.remove('in'); el.offsetWidth; el.classList.add('in'); };
+addEventListener('mouseup', (e) => { up = { x: e.clientX, y: e.clientY }; setTimeout(() => {
   if (e.target.closest('.comments, .comment-pop, .comment-chip, .bar')) return;
   const s = selection();
-  chip.hidden = !s || !isText();
-  if (s) Object.assign(chip.style, { left: `${Math.min(innerWidth - 120, e.clientX + 8)}px`, top: `${Math.min(innerHeight - 40, e.clientY + 12)}px` });
-}));
+  const show = !!s && isText();
+  if (!show) { chip.hidden = true; return; }
+  const wasHidden = chip.hidden; chip.hidden = false;
+  place(chip, anchorOf(s));
+  if (wasHidden) popIn(chip);
+}); });
 addEventListener('mousedown', (e) => { if (!e.target.closest('.comment-chip')) chip.hidden = true; });
+document.addEventListener('scroll', () => { chip.hidden = true; }, true);
+function closeComment(pop = document.querySelector('.comment-pop')) {
+  if (!pop) return;
+  mark(null); pop.classList.add('out'); setTimeout(() => pop.remove(), 140);
+}
 function openComment(s = selection()) {
   pick = s || { quote: '', line: 0 };
+  const anchor = s ? anchorOf(s) : null;
   chip.hidden = true;
   document.querySelector('.comment-pop')?.remove();
   const pop = document.createElement('form'); pop.className = 'comment-pop';
-  pop.innerHTML = `${pick.quote ? `<q>${escapeHtml(pick.quote.length > 120 ? `${pick.quote.slice(0, 120)}…` : pick.quote)}</q>` : '<q>The whole file</q>'}<textarea rows="3" placeholder="Comment for the agent…" aria-label="Comment"></textarea><div><button type="button" data-act="cancel-comment">Cancel</button><button type="submit" value="add" title="Collect it, send later  Enter">Add</button><button type="submit" value="send" class="primary" title="Send it to the agent now  ⌘Enter">Send ↑</button></div>`;
+  const quote = pick.quote ? escapeHtml(pick.quote.length > 160 ? `${pick.quote.slice(0, 160)}…` : pick.quote) : '';
+  pop.innerHTML = `<div class="cp-head">${ICON_NOTE}<b>Comment</b><span>${pick.line ? escapeHtml(where(pick)) : 'whole file'}</span></div>${quote && !pick.range ? `<q>${quote}</q>` : ''}<textarea rows="2" placeholder="What should the agent change here?" aria-label="Comment"></textarea><div class="cp-foot"><span class="keys"><kbd>↵</kbd> add · <kbd>⌘↵</kbd> send now</span><button type="button" data-act="cancel-comment">Cancel</button><button type="submit" value="add" title="Collect it, send later  Enter">Add</button><button type="submit" value="send" class="primary" title="Send it to the agent now  ⌘Enter">Send ${ICON_SEND}</button></div>`;
   document.body.append(pop);
+  if (anchor) place(pop, anchor); else { pop.dataset.side = 'center'; Object.assign(pop.style, { left: `${Math.max(8, (innerWidth - pop.offsetWidth) / 2)}px`, top: `${Math.max(48, innerHeight / 3 - pop.offsetHeight / 2)}px` }); }
+  if (pick.range) mark(pick.range);
+  popIn(pop);
   const ta = pop.querySelector('textarea'); ta.focus();
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(180, ta.scrollHeight)}px`; };
+  ta.addEventListener('input', grow);
   const finish = (now) => {
-    const body = ta.value.trim(); if (!body) return;
-    const c = { id: Math.random().toString(36).slice(2, 10), ...pick, text: body, at: Date.now() };
-    comments.push(c); saveComments(); pop.remove(); commentsOpen = true; drawComments();
+    const body = ta.value.trim(); if (!body) { ta.classList.remove('shake'); ta.offsetWidth; ta.classList.add('shake'); return; }
+    const { range, ...where_ } = pick;
+    const c = { id: Math.random().toString(36).slice(2, 10), ...where_, text: body, at: Date.now() };
+    comments.push(c); saveComments(); closeComment(pop); commentsOpen = true; justAdded = c.id; drawComments();
     if (now) sendComments([c]);
   };
   pop.addEventListener('submit', (e) => { e.preventDefault(); finish(e.submitter?.value === 'send'); });
   ta.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); pop.remove(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComment(pop); }
     else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(e.metaKey || e.ctrlKey); }
   });
 }
@@ -552,11 +609,11 @@ document.addEventListener('click', async (ev) => {
   else if (act === 'zoom-fit') zoomReset();
   else if (act === 'smaller' || act === 'bigger') setZoom(zoom * (act === 'smaller' ? 1 / 1.1 : 1.1));
   else if (act === 'comment') openComment();
-  else if (act === 'cancel-comment') ev.target.closest('.comment-pop')?.remove();
+  else if (act === 'cancel-comment') closeComment(ev.target.closest('.comment-pop'));
   else if (act === 'fold') { commentsOpen = !commentsOpen; drawComments(); }
   else if (act === 'send-all') sendComments(comments);
   else if (act === 'send-one') sendComments(comments.filter((c) => c.id === ev.target.closest('[data-c]').dataset.c));
-  else if (act === 'drop') { comments = comments.filter((c) => c.id !== ev.target.closest('[data-c]').dataset.c); saveComments(); drawComments(); }
+  else if (act === 'drop') { const id = ev.target.closest('[data-c]').dataset.c; dropComments([id], () => { comments = comments.filter((c) => c.id !== id); saveComments(); drawComments(); }); }
   else if (act === 'wide') { wide = !wide; parent.postMessage({ type: 'synapse:file-wide', wide }, '*'); drawBar(); }
   else if (act === 'reload') reload();
   else if (act === 'overwrite') save(true);

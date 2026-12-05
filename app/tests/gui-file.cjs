@@ -170,6 +170,10 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
     assert.ok(await selectWord(word));
     await press('KeyM', { alt: true });
     await until(() => inPane(`!!document.querySelector('.comment-pop textarea')`), 'the comment form');
+    // the form sits above the marked words (or below only when there is no room), never over the lines after them
+    const pos = await inPane(`(() => { const p = document.querySelector('.comment-pop').getBoundingClientRect(), h = CSS.highlights.get('comment-pick'), r = h ? [...h][0].getBoundingClientRect() : null; return { p: [p.top, p.bottom], r: r && [r.top, r.bottom], side: document.querySelector('.comment-pop').dataset.side, above: r ? p.bottom <= r.top + 1 : null, below: r ? p.top >= r.bottom - 1 : null }; })()`);
+    assert.ok(pos.side === 'above' ? pos.above !== false : pos.below !== false, `comment form placed ${JSON.stringify(pos)}`);
+    if (process.env.SHOT_DIR && word === 'two') { await sleep(300); fs.writeFileSync(path.join(process.env.SHOT_DIR, 'file-comment-pop.png'), (await win.webContents.capturePage()).toPNG()); }
     await inPane(`(() => { const p = document.querySelector('.comment-pop'); p.querySelector('textarea').value = ${JSON.stringify(body)}; p.requestSubmit(p.querySelector('button[value="${how}"]')); })()`);
   };
   await comment('Some', 'Say more here', 'add');
