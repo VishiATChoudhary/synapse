@@ -11,6 +11,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import pty from 'node-pty';
 import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
 import * as saved from '../saved.mjs';
+import { findFolders } from '../folders.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY, FINISHED_IDLE } from './worktree-gc.mjs';
@@ -487,6 +488,25 @@ const shellPathReady = WIN ? Promise.resolve(null) : new Promise((resolve) => {
   child.stdin?.end(); // an interactive shell would otherwise wait on its input until the timeout
 });
 function userPath() { return shellPath ?? null; }
+
+// the synapse command in your own terminal: ~/.synapse/bin on PATH, added once to your shell's start file
+const CLI_BIN = path.join(DATA, 'bin');
+const cliDir = () => (CLI_BIN.startsWith(os.homedir() + path.sep) ? `$HOME${CLI_BIN.slice(os.homedir().length)}` : CLI_BIN);
+const rcFile = () => { const sh = path.basename(SHELL || ''); return sh === 'zsh' ? path.join(os.homedir(), '.zshrc') : sh === 'bash' ? path.join(os.homedir(), process.platform === 'darwin' ? '.bash_profile' : '.bashrc') : null; };
+function cliStatus() {
+  const rc = rcFile();
+  let inRc = false; try { const t = fs.readFileSync(rc, 'utf8'); inRc = t.includes(CLI_BIN) || t.includes(cliDir()); } catch {}
+  const launcher = path.join(CLI_BIN, WIN ? 'synapse.cmd' : 'synapse');
+  return { launcher: fs.existsSync(launcher) ? launcher : null, rc, installed: inRc || String(userPath() || '').split(path.delimiter).includes(CLI_BIN), windows: WIN };
+}
+function cliInstall() {
+  const st = cliStatus();
+  if (st.installed) return st;
+  if (WIN) throw new Error('On Windows, add %USERPROFILE%\\.synapse\\bin to your Path in System settings.');
+  if (!st.rc) throw new Error(`Add ${CLI_BIN} to your PATH in your shell's start file (Synapse knows zsh and bash).`);
+  fs.appendFileSync(st.rc, `\n# the synapse command (added by the Synapse app)\nexport PATH="${cliDir()}:$PATH"\n`);
+  return { ...cliStatus(), installed: true, added: st.rc };
+}
 function cleanEnv() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !INHERITED.test(k)));
   const seen = new Set();
@@ -514,6 +534,8 @@ async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = 
     ...cleanEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'synapse', LANG: process.env.LANG || 'en_US.UTF-8',
     SYNAPSE_APP: '1', SYNAPSE_SESSION: id, ...browserEnvFor(cwd), ...keyed.env, ...extraEnv,
   };
+  // the synapse CLI (~/.synapse/bin, written by install.mjs) works in every terminal and agent the app starts
+  { const k = WIN ? Object.keys(env).find((x) => x.toUpperCase() === 'PATH') || 'Path' : 'PATH'; if (!String(env[k] || '').split(path.delimiter).includes(CLI_BIN)) env[k] = [CLI_BIN, env[k]].filter(Boolean).join(path.delimiter); }
   // exec so the pty's pid is the agent's own pid, which is how Synapse identifies it. Windows has no exec:
   // the agent is a child of cmd.exe there, matched back to this terminal through ptys.json (lib.mjs hostPid)
   const p = WIN
@@ -1232,14 +1254,19 @@ handle('logins:list', () => signIns.logins());
 const cards = createCards({ file: path.join(DATA, 'cards.json'), safeStorage: testCrypto || safeStorage });
 const webOpts = (c = config()) => {
   const w = c.web || {};
-  return { search: SEARCH_ENGINES.includes(w.search) ? w.search : 'duckduckgo', adblock: w.adblock !== false, sleepMinutes: [0, 5, 15, 30, 60].includes(w.sleepMinutes) ? w.sleepMinutes : 15, theme: ['system', 'light', 'dark'].includes(w.theme) ? w.theme : 'system' };
+  return { search: SEARCH_ENGINES.includes(w.search) ? w.search : 'duckduckgo', adblock: w.adblock !== false, sleepMinutes: [0, 5, 15, 30, 60].includes(w.sleepMinutes) ? w.sleepMinutes : 15, theme: ['system', 'light', 'dark'].includes(w.theme) ? w.theme : 'system', popOut: w.popOut === 'window' ? 'window' : 'group' };
 };
 const web = createWeb({ root: ROOT, dataDir: DATA, cards, settings: () => webOpts(),
   signIns: { loginsFor: (url) => signIns.loginsFor(url), secret: (base) => signIns.secret(base), add: (l) => logins.add(l) },
-  openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); } });
+  openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); },
+  // Back to the agent: a popped-out page goes back into its agent's panel (agentBrowser is made below, used later)
+  toAgent: (id, o) => agentBrowser.dock(id, o) });
 const openChatLink = (url) => openLink(url, config().linkOpen || 'default', { openSynapse: (u) => web.open(u), openDefault: (u) => shell.openExternal(u) });
 handle('links:targets', () => ({ targets: linkTargets(), current: config().linkOpen || 'default' }));
 const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http'); } catch { return false; } };
+// Synapse Browser's tabs for a chat's @ menu (@tab-…, @tabs-<group>), and the text of the ones you tag
+handle('web:tabs', () => web.list());
+handle('web:read', ({ ids } = {}) => web.read(Array.isArray(ids) ? ids.slice(0, 20).map(String) : []));
 handle('web:open', ({ url } = {}) => { web.open(typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''); });
 handle('web:sources', () => chromeImport.sources());
 handle('web:import', async ({ browser, profile, what = {} }) => {
@@ -1273,13 +1300,17 @@ const media = createMedia({ dataDir: DATA, keyFor: (p) => apiKeys.secret(p), cwd
   fetch: !app.isPackaged && process.env.SYNAPSE_MEDIA_FETCH ? (...a) => import(process.env.SYNAPSE_MEDIA_FETCH).then((m) => m.default(...a)) : globalThis.fetch });
 handle('logins:add', ({ site, username, password }) => logins.add({ site, username, password }));
 handle('logins:remove', ({ base }) => logins.remove(String(base || '')));
-const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true, popOut: (view) => web.adopt(view),
+const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true, popOut: (view, owner) => (view ? web.adopt(view, { ...owner, project: projectLabel(owner?.id) }) : web.open('')), takeBack: (view) => web.release(view),
   onAgentOpened: (id) => { if (config().showBrowser !== false) win?.webContents.send('agent-browser:show', { agent: id }); }, agentName: (id) => listAgents().find((a) => a.id === id)?.name || 'Agent' });
+// the project an agent works in, by name (Synapse Browser groups popped-out pages under it)
+function projectLabel(id) { const a = listAgents().find((x) => x.id === id); try { return a?.cwd ? projectOf(a.cwd).label : null; } catch { return null; } }
 const agentId = (v) => { const id = String(v || ''); if (!id || id.length > 200) throw new Error('Pick an agent.'); return id; };
 // the orchestrator (orchestrator.mjs): its folder, which agent it is, and the renderer's answers to its tools
 const orchestrator = createOrchestrator({ dataDir: DATA, getWin: () => win });
 const orchestratorOut = (c) => ({ on: !!c.orchestrator?.on, kind: Object.hasOwn(c.profiles || {}, c.orchestrator?.kind) && c.orchestrator.kind !== 'shell' ? c.orchestrator.kind : Object.hasOwn(c.profiles || {}, 'claude') ? 'claude' : Object.keys(c.profiles || {}).find((k) => k !== 'shell') || 'claude' });
 handle('orchestrator:folder', () => orchestrator.folder());
+handle('cli:status', () => cliStatus());
+handle('cli:install', () => cliInstall());
 handle('orchestrator:agent', ({ id }) => orchestrator.setAgent(id));
 handle('orchestrator:reply', (a) => orchestrator.reply(a));
 handle('agent-browser:state', () => agentBrowser.snapshot());
@@ -1490,6 +1521,11 @@ handle('project:create', ({ name }) => createWorkspace(name));
 handle('project:clone', ({ url, name }) => cloneWorkspace(url, name));
 handle('project:pick', () => pickFolder());
 handle('project:library', () => library());
+// folders anywhere in your home folder by name (Add workspace > Library search)
+handle('project:find', ({ query } = {}) => {
+  const open = new Set(config().workspaces);
+  return findFolders(String(query || '').slice(0, 200), { limit: 20 }).map((f) => ({ ...f, added: open.has(f.path) }));
+});
 // chats from before Synapse (Claude Code, Codex): import links their session folders in, past lists them
 handle('history:sources', () => chats.sources());
 handle('history:import', ({ kind }) => { const out = chats.importChats(kind); chats.pastChats().catch(() => {}); return out; }); // index it now, so the list opens quick

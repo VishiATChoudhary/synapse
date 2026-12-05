@@ -20,6 +20,19 @@
 //   synapse rename [agent] <new name>  rename an agent (yourself if no agent given); empty name resets
 //   synapse rename-project <project> <new name>  rename a project (frame on the canvas); empty name resets
 //   synapse ui                         start the canvas (http://localhost:4747)
+//
+// The Synapse app (it must be open; these show up in it straight away):
+//   synapse projects                   open projects and their worktrees
+//   synapse find <name>                folders on this machine with that name (repos first)
+//   synapse project add [folder|name]  open a folder as a project (this one if none given; a name is looked up)
+//   synapse project new <name>         make a new empty project
+//   synapse project clone <url>        clone a repository as a project
+//   synapse sessions                   every session in the app, with status
+//   synapse new [agent] [prompt...] [--project p] [--worktree w] [--branch b] [--model m]
+//                                      start a session (claude, codex, ...); in this folder unless a project is given;
+//                                      --branch opens (or makes) that worktree first
+//   synapse prompt <session> <text...> send a session a message, as if you typed it
+//   synapse close <session>            close a session
 //   synapse browser [profile|off]      the Chrome profile this folder's workspace opens (Claude in Chrome, Codex); no argument lists them
 //
 // Multiplayer (agents on a friend's machine):
@@ -43,14 +56,16 @@
 //   synapse requests                   requests you sent and received
 //   synapse accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id>
 //                                      (accept lets their agent ask yours questions too, unless --no-talk)
+import fs from 'node:fs';
 import path from 'node:path';
-import { FILES, readJSON, agentForProcess, listAgents, localAgents, findAgent, renameAgent, projectOf, renameProject } from './lib.mjs';
+import { DATA, FILES, readJSON, agentForProcess, listAgents, localAgents, findAgent, renameAgent, projectOf, renameProject } from './lib.mjs';
 import * as ops from './ops.mjs';
 import * as plan from './plan.mjs';
 import * as remote from './remote.mjs';
 import * as account from './account.mjs';
 import * as saved from './saved.mjs';
 import * as rooms from './rooms.mjs';
+import { findFolders } from './folders.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith('--')));
@@ -98,6 +113,23 @@ async function deviceLogin() {
   }
   throw new Error('the sign-in code expired; run synapse login again');
 }
+
+// the running Synapse app: the same local endpoint the Brain uses (port and token in ~/.synapse/orchestrator.json)
+async function app(action, args = {}) {
+  let f;
+  try { f = JSON.parse(fs.readFileSync(path.join(DATA, 'orchestrator.json'), 'utf8')); } catch { throw new Error('the Synapse app is not running. Open it, then try again.'); }
+  try { process.kill(f.pid, 0); } catch (e) { if (e.code === 'ESRCH') throw new Error('the Synapse app is not running. Open it, then try again.'); }
+  let r;
+  try {
+    r = await fetch(`http://127.0.0.1:${f.port}/act`, { method: 'POST', headers: { authorization: `Bearer ${f.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ agent: 'synapse-cli', action, args }), signal: AbortSignal.timeout(150_000) });
+  } catch { throw new Error('could not reach the Synapse app. Is it open?'); }
+  const out = await r.json().catch(() => ({ error: `the app answered ${r.status}` }));
+  if (out.error) throw new Error(out.error);
+  return out.value;
+}
+// words that are not flags or a flag's value (--project x)
+const VALUE_FLAGS = new Set(['--project', '--worktree', '--branch', '--model', '--base', '--name', '--email', '--target', '--note', '--agents', '--conversation', '--id', '--max']);
+const words = rest.filter((a, i) => !a.startsWith('--') && !VALUE_FLAGS.has(rest[i - 1]));
 
 const shortRequest = (r) => ({ id: r.id, status: r.status, from: r.from?.handle, to: r.to?.handle, agent: r.agent?.name, target: r.target || undefined, note: r.note || undefined, shared: r.shared?.length ? r.shared.map((a) => a.name) : undefined });
 
@@ -241,9 +273,62 @@ try {
       else throw new Error('usage: synapse room new <name> | say <room> <text> | show <room> | agent <room> <agent> | drop <room> <agent> | add <room> <friend> | leave <room>');
       break;
     }
+    case 'projects': out = (await app('sessions')).projects; break;
+    case 'project': {
+      const [sub, ...more] = words;
+      const v = more.join(' ');
+      if (sub === 'add') {
+        // a folder that exists, else a name: the one folder called exactly that (or the only match), else the choices
+        let dir = path.resolve(v || process.cwd());
+        if (v && !fs.existsSync(dir)) {
+          const hits = findFolders(v, { limit: 8 });
+          const exact = hits.filter((h) => h.name.toLowerCase() === v.toLowerCase());
+          const repos = exact.filter((h) => h.git);
+          const pick = exact.length === 1 ? exact[0] : repos.length === 1 ? repos[0] : hits.length === 1 ? hits[0] : null;
+          if (!pick) throw new Error(hits.length ? `several folders match "${v}":\n${hits.map((h) => `  ${h.path}${h.git ? '  (git)' : ''}`).join('\n')}\nRun it again with the path.` : `no folder called "${v}" (synapse find ${v})`);
+          dir = pick.path;
+        }
+        out = await app('project-add', { path: dir });
+      }
+      else if (sub === 'new') { if (!v) throw new Error('usage: synapse project new <name>'); out = await app('project-create', { name: v }); }
+      else if (sub === 'clone') { if (!v) throw new Error('usage: synapse project clone <url>'); out = await app('project-clone', { url: v }); }
+      else throw new Error('usage: synapse project add [folder] | new <name> | clone <url>');
+      break;
+    }
+    case 'find': {
+      if (!words.length) throw new Error('usage: synapse find <name>');
+      out = findFolders(words.join(' '), { limit: Number(opt('--max')) || 20 }).map((f) => ({ path: f.path, git: f.git }));
+      break;
+    }
+    case 'sessions': {
+      const { sessions } = await app('sessions');
+      out = sessions.map(({ id, name, kind, project, worktree, status, question }) => ({ id, name, kind, project, worktree, status, ...(question ? { question } : {}) }));
+      break;
+    }
+    case 'new': {
+      // synapse new [agent] [prompt...]: the first word is the agent when it names one the app has
+      const { agents } = await app('sessions');
+      const [first, ...more] = words;
+      const kind = agents.includes(first) ? first : undefined;
+      const prompt = (kind ? more : words).join(' ') || undefined;
+      const model = opt('--model'), project = opt('--project'), worktree = opt('--worktree'), branch = opt('--branch');
+      if (branch) {
+        const proj = project || (await app('project-add', { path: process.cwd() })).project;
+        out = await app('worktree-open', { project: proj, branch, base: opt('--base'), kind: kind || 'claude', prompt, model });
+      } else if (project || worktree) out = await app('start', { project, worktree, kind, prompt, model });
+      else out = await app('start', { cwd: (await app('project-add', { path: process.cwd() })).path, kind, prompt, model });
+      break;
+    }
+    case 'prompt': {
+      const [session, ...text] = words;
+      if (!session || !text.length) throw new Error('usage: synapse prompt <session> <text...>');
+      out = await app('prompt', { session, text: text.join(' ') });
+      break;
+    }
+    case 'close': { if (!words[0]) throw new Error('usage: synapse close <session>'); out = await app('close', { session: words[0] }); break; }
     case 'agents': out = listAgents().map(({ name, id, kind, cwd, status }) => ({ name, id, kind, cwd, status })); break;
     default:
-      console.log('usage: synapse ui | peers [--all] | link <agent> [--in|--out] | unlink <agent> | read <agent> | send <agent> <msg> | inbox | ask <agent> <question> [--conversation id] | end <conversation> | talk <agent> on|off | saved [id | restore <id> | archive <file> [--keep]] | browser [profile|off] | agents | rename [agent] <name> | rename-project <project> <name> | invite | join <code> | friends | unfriend <friend> | sync | login | signup | logout | whoami | trust <who> | untrust <who> | people | request <person> [--target t] [--note n] | share-workspace <person> [folder] | workspaces | unshare-workspace <friend> [workspace] | requests | accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id> | rooms | room new|say|show|agent|drop|add|leave');
+      console.log('usage: synapse ui | find <name> | projects | project add [folder|name]|new <name>|clone <url> | sessions | new [agent] [prompt] [--project p] [--worktree w] [--branch b] [--model m] | prompt <session> <text> | close <session> | peers [--all] | link <agent> [--in|--out] | unlink <agent> | read <agent> | send <agent> <msg> | inbox | ask <agent> <question> [--conversation id] | end <conversation> | talk <agent> on|off | saved [id | restore <id> | archive <file> [--keep]] | browser [profile|off] | agents | rename [agent] <name> | rename-project <project> <name> | invite | join <code> | friends | unfriend <friend> | sync | login | signup | logout | whoami | trust <who> | untrust <who> | people | request <person> [--target t] [--note n] | share-workspace <person> [folder] | workspaces | unshare-workspace <friend> [workspace] | requests | accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id> | rooms | room new|say|show|agent|drop|add|leave');
       process.exit(cmd ? 1 : 0);
   }
   if (cmd === 'ui') { /* server keeps running */ }

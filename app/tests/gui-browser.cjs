@@ -60,6 +60,7 @@ const pidOf = (slot) => fs.readFileSync(path.join(ctl, `slot-${slot}`), 'utf8').
 const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), status);
 
 const typed = () => { try { return fs.readFileSync(path.join(ctl, 'typed-0'), 'utf8'); } catch { return ''; } };
+const typedText = typed;
 const send = (text) => ui(`(() => { const i = document.querySelector('#message-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#composer').requestSubmit(); })()`);
 const queue = () => ui(`[...document.querySelectorAll('#prompt-queue .queued-text')].map((e) => e.textContent)`);
 const key = (k) => ui(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', metaKey: true, bubbles: true }))`);
@@ -359,10 +360,93 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   const popped = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('web.html'));
   await until(() => popped.webContents.executeJavaScript(`window.web.state().then((s) => s.url)`).then((u) => /^http:\/\/shop\.example/.test(u || '')), 'it shows the agent\'s page');
   await until(() => views(popped) === 1 && views(win) === 0, 'page moved: in Synapse Browser, gone from the panel');
-  await shot(popped, 'popped-window');
   console.log('PASS Pop out moves the page into Synapse Browser');
-  popped.close();
-  await until(() => BrowserWindow.getAllWindows().length === 1, 'Synapse Browser closed');
+  // the panel says where the page went, with a way back
+  await until(() => ui(`!!document.querySelector('.browser-empty [data-browser="dock"]') && /Synapse Browser/.test(document.querySelector('.browser-empty').textContent)`), 'panel shows the page is popped out');
+  await shot(win, 'panel-popped');
+  console.log('PASS the panel shows the popped-out page and Back to the panel');
+  // you browse it in Synapse Browser: address bar, back, forward
+  const web = (code) => popped.webContents.executeJavaScript(code);
+  const webUrl = () => web(`window.web.state().then((s) => s.url)`);
+  const start = await webUrl();
+  await web(`window.web.act('go', { text: ${JSON.stringify(url + 'pick')} })`);
+  await until(async () => /\/pick$/.test(await webUrl()), 'navigates from the address bar');
+  await until(() => web(`window.web.state().then((s) => s.canBack)`), 'can go back');
+  await web(`window.web.act('back')`);
+  await until(async () => (await webUrl()) === start, 'back');
+  await until(() => web(`window.web.state().then((s) => s.canForward)`), 'can go forward');
+  await web(`window.web.act('forward')`);
+  await until(async () => /\/pick$/.test(await webUrl()), 'forward');
+  console.log('PASS navigation in Synapse Browser: address, back, forward');
+  // Back to the agent from Synapse Browser: the page goes back into the panel, the window (its only tab) closes
+  await until(() => web(`!!document.querySelector('.to-agent.on') && /Back to/.test(document.querySelector('.to-agent.on').textContent)`), 'Back to the agent button');
+  await shot(popped, 'popped-window');
+  await web(`document.querySelector('.to-agent.on').click()`);
+  await until(() => BrowserWindow.getAllWindows().length === 1 && views(win) === 1, 'page back in the panel');
+  let back = await act('read');
+  assert.ok(!back.error, back.error); assert.match(back.value.url, /\/pick$/);
+  console.log('PASS Back to the agent: the page returns to the panel, the agent uses it again');
+  // Pop out again; closing Synapse Browser also hands the page back
+  await tap('[data-browser="pop"]');
+  await until(() => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('web.html')) && views(win) === 0, 'popped again');
+  BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('web.html')).close();
+  await until(() => BrowserWindow.getAllWindows().length === 1 && views(win) === 1, 'closing Synapse Browser returns the page');
+  back = await act('read');
+  assert.ok(!back.error, back.error);
+  console.log('PASS closing Synapse Browser returns the page to the panel');
+  // the Back to the panel button in the panel does the same
+  await tap('[data-browser="pop"]');
+  await until(() => views(win) === 0 && BrowserWindow.getAllWindows().length === 2, 'popped a third time');
+  await tap('.browser-empty [data-browser="dock"]');
+  await until(() => BrowserWindow.getAllWindows().length === 1 && views(win) === 1, 'Back to the panel from the panel');
+  console.log('PASS Back to the panel from the panel');
+  // Settings > Browser > Pop out opens in: a tab group named for the project (default) ...
+  const webWins = () => BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().endsWith('web.html'));
+  await tap('[data-browser="pop"]');
+  await until(() => webWins().length === 1 && views(win) === 0, 'popped into Synapse Browser');
+  const grouped = await webWins()[0].webContents.executeJavaScript(`window.web.state().then((s) => s.tabs.map((t) => t.group))`);
+  assert.equal(grouped[0], path.basename(fixture), 'grouped under the project');
+  await until(() => webWins()[0].webContents.executeJavaScript(`!!document.querySelector('.grp') && document.querySelector('.grp span').textContent`).then((t) => t === path.basename(fixture)), 'group heading');
+  await shot(webWins()[0], 'tab-group');
+  // tag the page (and its group) in the agent's chat: @ lists Synapse Browser, sending gives the agent the page
+  await ui(`(() => { const i = document.querySelector('#message-input'); i.focus(); i.value = '@tab'; i.setSelectionRange(4, 4); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(() => ui(`[...document.querySelectorAll('#mention-pop [data-mention-pick]')].some((b) => b.dataset.mentionPick.startsWith('tab-'))`), '@ lists the Synapse Browser tab');
+  const groupHandle = await ui(`(() => { const i = document.querySelector('#message-input'); i.value = '@tabs'; i.setSelectionRange(5, 5); i.dispatchEvent(new Event('input', { bubbles: true })); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('#mention-pop [data-mention-pick]')].map((b) => b.dataset.mentionPick).find((h) => h.startsWith('tabs-'))), 400)); })()`);
+  assert.ok(groupHandle, 'the tab group is listed');
+  await shot(win, 'tag-tab');
+  const sentAt = typedText().length;
+  await send(`what is on @${groupHandle} ?`);
+  await until(() => typedText().slice(sentAt).includes('[Pages from Synapse Browser the user tagged]') && /Pick \(http:\/\/shop\.example/.test(typedText().slice(sentAt)), 'the agent got the tagged pages');
+  console.log('PASS tag a Synapse Browser tab group in the chat: the agent gets its pages');
+  await tap('.browser-empty [data-browser="dock"]');
+  await until(() => webWins().length === 0 && views(win) === 1, 'back');
+  console.log('PASS Pop out into a tab group named for the project');
+  // ... or a window of its own, next to Synapse Browser
+  await native(`synapse.settings.set({ web: { popOut: 'window' } })`);
+  await native(`synapse.web.open()`);
+  await until(() => webWins().length === 1, 'Synapse Browser open');
+  await tap('[data-browser="pop"]');
+  await until(() => webWins().length === 2 && views(win) === 0, 'its own window');
+  const urls = await Promise.all(webWins().map((w) => w.webContents.executeJavaScript(`window.web.state().then((s) => s.tabs.length === 1 ? s.url : '')`)));
+  const own = webWins()[urls.findIndex((u) => /^http:\/\/shop\.example/.test(u))];
+  assert.ok(own && urls.filter(Boolean).length === 1, 'the page is in the new window only');
+  own.close();
+  await until(() => webWins().length === 1 && views(win) === 1, 'closing it brings the page back');
+  webWins()[0].close();
+  await until(() => webWins().length === 0, 'Synapse Browser closed');
+  await native(`synapse.settings.set({ web: { popOut: 'group' } })`);
+  console.log('PASS Pop out into its own window (setting)');
+  await act('close_tab', { tab: back.value.tab });
+  await until(() => views(win) === 0, 'no tabs');
+  // Pop out with no page (the agent has no tabs now): Synapse Browser too, never the old per-agent window
+  await until(() => ui(`!!document.querySelector('[data-browser="pop"]')`), 'pop button with no tabs');
+  await shot(win, 'panel-empty');
+  await tap('[data-browser="pop"]');
+  await until(() => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('web.html')), 'Synapse Browser opened with no page');
+  assert.ok(!BrowserWindow.getAllWindows().some((w) => /browser\.html/.test(w.webContents.getURL())), 'no old browser window');
+  console.log('PASS Pop out with no tabs opens Synapse Browser');
+  BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('web.html')).close();
+  await until(() => BrowserWindow.getAllWindows().length === 1, 'Synapse Browser closed again');
   await act('open', { url });
   await until(() => views(win) === 1, 'the agent opens a page again');
 

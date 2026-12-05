@@ -679,6 +679,15 @@ async function orchAct(action, args) {
     }
     case 'find': { const { x, a } = orchFind(args.session); return { id: `desktop-${x.key}`, synapseId: a?.synapseId || null, name: a?.name || x.title, kind: x.kind, exited: !!x.exited }; }
     case 'start': { const { w } = orchPlace(args); return orchStart(w.path, args); }
+    // a project: an existing folder (add), a new empty one (create) or a git clone; it opens in the sidebar
+    case 'project-add': case 'project-create': case 'project-clone': {
+      const v = String(args.path || args.name || args.url || '').trim();
+      if (!v) throw new Error(action === 'project-add' ? 'Give the folder.' : action === 'project-create' ? 'Give the project name.' : 'Give the repository URL.');
+      const dir = await (action === 'project-add' ? synapse.project.add(v) : action === 'project-create' ? synapse.project.create(v) : synapse.project.clone(v));
+      await refresh();
+      const wt = worktreeOf(dir); if (wt) { M.open.add(wt.project.key); render(); }
+      return { project: wt?.project.label || dir.split('/').pop(), path: dir };
+    }
     case 'prompt': {
       const { x, a } = orchFind(args.session);
       if (x.exited) throw new Error('That session has ended.');
@@ -795,9 +804,12 @@ async function orchAct(action, args) {
     default: throw new Error(`Unknown orchestrator action "${action}".`);
   }
 }
+const CLI_ACTIONS = new Set(['sessions', 'start', 'prompt', 'close', 'worktree-open', 'worktrees', 'project-add', 'project-create', 'project-clone']);
 synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
   try {
-    if (!orchSessions().some(({ x }) => !x.exited && M.agents[x.pty]?.synapseId === agent)) throw new Error('Only the Synapse Brain can use this tool.');
+    // the synapse CLI: projects and sessions only (no closing worktrees, connectors or settings from a shell)
+    if (agent === 'synapse-cli') { if (!CLI_ACTIONS.has(String(action))) throw new Error(`The synapse CLI cannot do "${action}".`); }
+    else if (!orchSessions().some(({ x }) => !x.exited && M.agents[x.pty]?.synapseId === agent)) throw new Error('Only the Synapse Brain can use this tool.');
     const value = await orchAct(String(action), args || {});
     await synapse.orchestrator.reply({ id, value: value ?? null });
   } catch (e) { synapse.orchestrator.reply({ id, error: e.message }).catch(() => {}); }
@@ -2217,7 +2229,7 @@ const WS_MODES = {
   clone: { label: 'Clone', hint: 'Clones into ~/.synapse/workspaces. GitHub, GitLab or any git URL.', placeholder: 'https://github.com/owner/repo' },
   open: { label: 'Open folder', hint: 'Any repo, worktree or folder on this Mac. Enter adds a typed path.', placeholder: '~/code/repo' },
   new: { label: 'New', hint: 'Makes ~/.synapse/workspaces/<name> as a new git repo.', placeholder: 'my-project' },
-  library: { label: 'Library', hint: 'Workspaces in ~/.synapse/workspaces. ↑↓ and Enter to open.', placeholder: 'Search by name or path' },
+  library: { label: 'Library', hint: 'Your workspaces and any folder on this Mac. ↑↓ and Enter.', placeholder: 'Search your workspaces and folders' },
 };
 let onCloneLine = null;
 synapse.project.onCloneProgress((line) => onCloneLine?.(line));
@@ -2236,6 +2248,20 @@ async function promptProject(mode) {
     const browse = el('button', 'btn', 'Choose folder…');
     const go = el('button', 'btn sig');
     let busy = false, sel = 0, matches = lib;
+    // folders anywhere in your home folder that match (asked as you type), under your library's own matches
+    let found = [], findTimer = null, findSeq = 0;
+    const findFolders = (query) => {
+      clearTimeout(findTimer);
+      const seq = ++findSeq;
+      if (!query) { found = []; return; }
+      findTimer = setTimeout(async () => {
+        let res = []; try { res = await synapse.project.find(query); } catch {}
+        if (seq !== findSeq || mode !== 'library') return;
+        const known = new Set(lib.map((w) => w.path));
+        found = res.filter((f) => !known.has(f.path)).map((f) => ({ path: f.path, name: f.name, label: f.name, added: f.added, git: f.git, found: true }));
+        renderLib();
+      }, 120);
+    };
     const done = async (dir) => {
       onCloneLine = null; close(); await refresh();
       const wt = worktreeOf(dir); if (wt) M.open.add(wt.project.key);
@@ -2257,9 +2283,10 @@ async function promptProject(mode) {
     const renderLib = () => {
       list.replaceChildren();
       const query = inp.value.trim().toLowerCase();
-      matches = lib.filter((w) => [w.label, w.name, w.path].some((v) => v?.toLowerCase().includes(query)));
-      if (!matches.length) return list.appendChild(el('div', 'hint', lib.length ? 'No matching workspaces.' : 'nothing here yet. clone or create a repo, or add a folder: it gets linked here'));
+      matches = [...lib.filter((w) => [w.label, w.name, w.path].some((v) => v?.toLowerCase().includes(query))), ...(query ? found : [])];
+      if (!matches.length) return list.appendChild(el('div', 'hint', query ? 'No matching workspaces or folders.' : lib.length ? 'No matching workspaces.' : 'nothing here yet. clone or create a repo, or add a folder: it gets linked here'));
       matches.forEach((w, i) => {
+        if (w.found && !matches[i - 1]?.found) list.appendChild(el('div', 'lib-head', 'On this Mac'));
         const o = el('div', 'opt' + (i === sel ? ' sel' : ''));
         const shown = home && w.path.startsWith(home) ? `~${w.path.slice(home.length)}` : w.path;
         o.append(projectBadge(w.path, w.label || w.name), el('span', 'k', w.label || w.name), el('span', 'c', shown));
@@ -2301,7 +2328,7 @@ async function promptProject(mode) {
       try { const dir = await synapse.project.pick(); if (dir) await done(dir); } catch (e) { hint.textContent = e.message; hint.classList.add('err'); }
     };
     go.onclick = submit;
-    inp.oninput = () => { if (mode === 'library') { sel = 0; renderLib(); list.scrollTop = 0; } };
+    inp.oninput = () => { if (mode === 'library') { sel = 0; findFolders(inp.value.trim()); renderLib(); list.scrollTop = 0; } };
     list.tabIndex = 0;
     inp.onkeydown = list.onkeydown = (e) => {
       if (mode === 'library') {
@@ -2713,6 +2740,15 @@ async function openSettings(start) {
     synapse.update.get().then(showUpd, () => { updVal.textContent = 'Version unknown'; });
     updBtn.onclick = async () => { updBtn.disabled = true; updVal.textContent = 'Checking…'; try { showUpd(await synapse.update.check()); } catch (e) { toast(e.message, true); } updBtn.disabled = false; };
     const updRow = row('Updates', '', updBtn); updRow.querySelector('.set-text').append(updVal);
+    // the synapse command in your own terminal (terminals Synapse opens have it already)
+    const cliBtn = button('Add to terminal', async () => {
+      cliBtn.disabled = true;
+      try { const r = await synapse.synapseCli.install(); paintCli(r); toast(r.added ? `Added to ${r.added.split('/').pop()}: open a new terminal and type synapse` : 'synapse is already in your terminal'); }
+      catch (e) { toast(e.message, true); cliBtn.disabled = false; }
+    });
+    const cliRow = row('Command line', 'Type synapse in a terminal: synapse new, synapse sessions, synapse project add. Terminals and agents in Synapse have it already.', cliBtn);
+    const paintCli = (st) => { if (st?.installed) { cliBtn.textContent = 'In your terminal'; cliBtn.disabled = true; } else if (st && !st.launcher) { cliBtn.textContent = 'Set up agents first'; cliBtn.disabled = true; } };
+    synapse.synapseCli.status().then(paintCli, () => {});
     const tools = el('div', 'set-tools');
     for (const [label, title, run] of [
       ['Activity', 'Your year in code and prompts', () => showActivity(true)],
@@ -2724,7 +2760,7 @@ async function openSettings(start) {
     pane('general', null,
       group('Window',
         row('Open Synapse at login', 'So friends’ questions get answered while you work.', toggle(!!s.openAtLogin, async (on, cb) => { cb.checked = (await synapse.settings.set({ openAtLogin: on })).openAtLogin; toast(cb.checked ? 'Synapse opens at login' : 'Synapse no longer opens at login'); }))),
-      group('Synapse', updRow, row('Tour', 'The six steps a new install starts with.', button('Replay', () => { close(); showOnboarding(false); }))),
+      group('Synapse', updRow, cliRow, row('Tour', 'The six steps a new install starts with.', button('Replay', () => { close(); showOnboarding(false); }))),
       group('Quick open', row('Tools', 'Activity, friends, forks and splits.', tools)));
 
     // ---- Notifications
@@ -2850,7 +2886,8 @@ async function openSettings(start) {
         row('Theme', 'The browser’s sidebar and bars.', seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], W.theme || 'system', (v) => saveWeb({ theme: v }))),
         row('Search engine', 'What the address field searches when you type words.', engine),
         row('Block ads and trackers', 'Blocked before they load: pages are faster and lighter.', toggle(W.adblock !== false, async (on) => { await saveWeb({ adblock: on }); })),
-        row('Sleep unused tabs', 'A sleeping tab frees its memory and wakes when you open it.', seg([[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [0, 'Never']], W.sleepMinutes ?? 15, (v) => saveWeb({ sleepMinutes: Number(v) })))),
+        row('Sleep unused tabs', 'A sleeping tab frees its memory and wakes when you open it.', seg([[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [0, 'Never']], W.sleepMinutes ?? 15, (v) => saveWeb({ sleepMinutes: Number(v) }))),
+        row('Pop out opens in', 'A page you pop out of an agent’s browser: in Synapse Browser, in a tab group named for its project, or in a window of its own.', seg([['group', 'Project tab group'], ['window', 'Own window']], W.popOut || 'group', (v) => saveWeb({ popOut: v })))),
       group('Import from Chrome', card(
         row('Bring your browser over', 'Passwords go to Logins, cards stay encrypted in your Keychain, sign-ins keep you logged in. Everything stays on this Mac.', srcSel),
         checks, (() => { const d = el('div', 'set-actions'); d.append(importBtn); return d; })(), importOut)),
@@ -5106,6 +5143,9 @@ async function desktopAction(action, args) {
     // the GUI's own add-workspace dialog (public/workspace.mjs) asks for these; the terminal view keeps promptProject
     case 'add-project': if (workspaceOpen && workspaceLive) { workspacePost({ type: 'synapse:add-project' }); return; } return promptProject();
     case 'project-library': { let library = []; try { library = await synapse.project.library(); } catch {} return { home: M.home || '', library }; }
+    case 'project-find': return { found: await synapse.project.find(String(args.query || '')) };
+    case 'browser-tabs': return { tabs: await synapse.web.tabs() };
+    case 'browser-read': return { pages: await synapse.web.read(Array.isArray(args.ids) ? args.ids : []) };
     case 'project-add': {
       const mode = String(args.mode || ''), value = String(args.value || '').trim();
       if (mode !== 'pick' && !value) throw new Error(mode === 'clone' ? 'Paste a repository URL.' : mode === 'new' ? 'Name the workspace.' : 'Enter a folder.');

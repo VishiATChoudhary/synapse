@@ -53,6 +53,17 @@
   .newtab span { text-align: left; }
   .label { margin: 14px 10px 6px; font: 10.5px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--faint); display: flex; justify-content: space-between; }
   #tabs { flex: 1; overflow-y: auto; scrollbar-width: none; padding-bottom: 8px; }
+  /* a tab group: the pages popped out of one project's agents, under the project's name */
+  .grp { display: flex; align-items: center; gap: 8px; height: 26px; margin: 8px 0 2px; padding: 0 8px; border-radius: 8px; color: var(--dim); font-size: 12px; font-weight: 500; cursor: default; user-select: none; }
+  .grp:hover { background: var(--raise); color: var(--text); }
+  .grp i { width: 8px; height: 8px; flex: none; background: var(--hue); }
+  .grp span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grp b { font: 10.5px var(--mono); color: var(--faint); font-weight: 400; }
+  .grp svg { width: 12px; height: 12px; transition: transform .15s; }
+  .grp.shut svg { transform: rotate(-90deg); }
+  .tab.in-group { margin-left: 10px; }
+  .tab.in-group::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--hue); opacity: .7; }
+  .tab.folded { display: none; }
   .tab { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 4px 0 10px; margin-bottom: 1px; border-radius: 10px; border: 1px solid transparent; color: var(--dim); cursor: default; user-select: none; position: relative; transition: background .12s; }
   .tab:hover { background: var(--surface); color: var(--text); }
   .tab.on { background: var(--surface); border-color: var(--line); color: var(--text); }
@@ -91,6 +102,15 @@
   #strip button { -webkit-app-region: no-drag; width: 28px; height: 28px; }
   #strip .addr { flex: 1; margin: 0 6px; -webkit-app-region: no-drag; max-width: 640px; }
   #strip .addr input { height: 32px; }
+  /* a page an agent popped out: one click sends it back into the agent's panel (the Synapse mark, filled where it lands) */
+  .to-agent { display: none; height: 30px; gap: 8px; padding: 0 11px 0 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+  .to-agent.on { display: inline-flex; animation: rise .18s cubic-bezier(.2,.9,.3,1); }
+  .to-agent:hover:not(:disabled) { border-color: var(--line-2); background: var(--raise); }
+  .to-agent span { overflow: hidden; text-overflow: ellipsis; }
+  .to-agent svg.mark { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+  .to-agent svg.mark .fill { fill: #ff4400; stroke: #ff4400; }
+  #side .to-agent { width: 100%; margin: 0 0 6px; justify-content: flex-start; box-sizing: border-box; }
+  #strip .to-agent { max-width: 200px; margin-right: 4px; }
   /* what needs you: a card over the page, in the page's width */
   .card { display: none; flex: none; align-items: center; gap: 12px; min-height: 52px; box-sizing: border-box; padding: 8px 8px 8px 14px; margin-bottom: var(--gap); border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
   .card.open { display: flex; animation: rise .18s cubic-bezier(.2,.9,.3,1); }
@@ -195,6 +215,7 @@
       <button id="reload" title="Reload  ⌘R" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg></button>
     </div>
     <form class="addr" id="addr-form"><span class="lock" id="lock"></span><input id="addr" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address"></form>
+    <button class="to-agent" id="to-agent" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect class="fill" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></svg><span></span></button>
     <button class="newtab" id="newtab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New tab</span><kbd>⌘T</kbd></button>
     <div class="label"><span>Tabs</span><span id="tab-count"></span></div>
     <div id="tabs" role="tablist" aria-label="Tabs"></div>
@@ -214,6 +235,7 @@
       <button id="forward2" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <button id="reload2" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg></button>
       <form class="addr" id="addr-form2"><span class="lock" id="lock2"></span><input id="addr2" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address"></form>
+      <button class="to-agent" id="to-agent2" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect class="fill" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></svg><span></span></button>
       <button id="newtab2" title="New tab  ⌘T" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
     <div id="progress"></div>
@@ -309,6 +331,7 @@
   $('start-import').onclick = (e) => { e.preventDefault(); act('settings'); };
   $('zoom').onclick = () => act('zoom-reset');
   $('shield').onclick = () => act('settings');
+  for (const s of ['', '2']) $('to-agent' + s).onclick = () => act('to-agent');
   $('dl').onclick = (e) => { e.stopPropagation(); $('dl-pop').classList.toggle('open'); };
   addEventListener('click', (e) => { if (!$('dl-pop').contains(e.target)) $('dl-pop').classList.remove('open'); });
 
@@ -408,8 +431,35 @@
     // the order you see is the order the tabs are in (only touch the list when it differs)
     const live = [...list.children].filter((r) => r.classList.contains('tab') && !r.classList.contains('leave'));
     if (live.map((r) => r.dataset.id).join() !== S.tabs.map((t) => t.id).join()) for (const t of S.tabs) list.append(rows.get(t.id));
+    paintGroups(list);
     firstTabs = false;
     movePill();
+  }
+  // tab groups: a heading over each project's pages (click folds it), the pages indented under it in its colour
+  const shut = new Set(JSON.parse(localStorage.getItem('web-groups-shut') || '[]'));
+  const hueOf = (name) => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  function paintGroups(list) {
+    list.querySelectorAll('.grp').forEach((g) => g.remove());
+    const activeGroup = S.tabs.find((t) => t.id === S.active)?.group;
+    if (activeGroup && shut.has(activeGroup)) shut.delete(activeGroup); // the tab you are on is never folded away
+    let prev = null;
+    for (const t of S.tabs) {
+      const row = rows.get(t.id); if (!row) continue;
+      row.classList.toggle('in-group', !!t.group);
+      row.classList.toggle('folded', !!t.group && shut.has(t.group));
+      if (t.group) row.style.setProperty('--hue', `oklch(70% 0.15 ${hueOf(t.group)})`); else row.style.removeProperty('--hue');
+      if (t.group && t.group !== prev) {
+        const n = S.tabs.filter((x) => x.group === t.group).length;
+        const g = el('div', 'grp' + (shut.has(t.group) ? ' shut' : ''));
+        g.style.setProperty('--hue', `oklch(70% 0.15 ${hueOf(t.group)})`);
+        g.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><i></i><span></span><b></b>';
+        g.querySelector('span').textContent = t.group; g.querySelector('b').textContent = String(n);
+        g.title = `${t.group}: pages from its agents. Click to fold.`;
+        g.onclick = () => { shut.has(t.group) ? shut.delete(t.group) : shut.add(t.group); localStorage.setItem('web-groups-shut', JSON.stringify([...shut])); paintTabs(); };
+        list.insertBefore(g, row);
+      }
+      prev = t.group || null;
+    }
   }
   function movePill() {
     const row = rows.get(S?.active);
@@ -451,6 +501,7 @@
     document.body.classList.toggle('full', !!s.fullscreen);
     for (const sfx of ['', '2']) { $('back' + sfx).disabled = !s.canBack; $('forward' + sfx).disabled = !s.canForward; }
     $('reload').title = s.loading ? 'Stop' : 'Reload  ⌘R';
+    for (const sfx of ['', '2']) { const b = $('to-agent' + sfx); b.classList.toggle('on', !!s.owner); if (s.owner) { b.querySelector('span').textContent = `Back to ${s.owner}`; b.title = `Back to ${s.owner}'s panel in Synapse`; } }
     paintTabs(); paintAddr(); paintDownloads();
     if (s.adblock) { if (!$('blocked').querySelector('.roll')) $('blocked').innerHTML = '<b></b>&nbsp;blocked'; roll($('blocked').querySelector('b'), s.blocked); }
     else $('blocked').textContent = 'blocking off';

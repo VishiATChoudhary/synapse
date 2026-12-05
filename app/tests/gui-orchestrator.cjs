@@ -132,11 +132,15 @@ function mcpTools(cwd) {
   // the Brain: one card saying Brain; it opens the latest chat, whose list shows under it like ChatGPT's. New chat
   // picks agent and model; the first message names a chat; clearing starts it over in place; deleting removes it
   const chats = () => ui(`[...document.querySelectorAll('.brain-chat')].map((r) => [r.dataset.brainChat, r.querySelector('.bc-name').textContent, r.querySelector('.bc-who').textContent])`);
-  assert.equal(await ui(`document.querySelector('.orchestrator-pin .brain-title').textContent`), 'Brain');
-  assert.ok(await ui(`!!document.querySelector('.orchestrator-pin .brain-mark svg')`), 'the card has the brain icon');
+  assert.equal(await ui(`document.querySelector('.orchestrator-pin .brain-title').textContent`), 'brain.');
+  assert.ok(await ui(`!!document.querySelector('.orchestrator-pin .brain-mark canvas.brain-orb')`), 'the card has the dithered orb');
+  assert.ok(await ui(`(() => { const c = document.querySelector('.orchestrator-pin .brain-orb'); return [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data].some((v, i) => i % 4 === 3 && v); })()`), 'the orb is drawn');
   assert.match(await ui(`document.querySelector('.orchestrator-pin .brain-status').textContent`), /^(Idle · \d+ chats?|Working .+)$/);
   await ui(`document.querySelector('.brain-card').click()`);
   await until(() => ui(`document.querySelector('#inspector [data-inspector-tab="chats"]')?.getAttribute('aria-selected') === 'true' && !!document.querySelector('#inspector .brain-chat')`), 'the Brain opens with its chats in the panel');
+  // an empty Brain chat opens on its home: the orb, a hello, what the sessions did last
+  await until(() => ui(`!!document.querySelector('.brain-home .brain-orb') && /Good|Late|quiet/.test(document.querySelector('.brain-hello').textContent)`), 'the Brain home');
+  if (process.env.SHOT_DIR) { await sleep(800); require('fs').writeFileSync(require('path').join(process.env.SHOT_DIR, 'brain-home.png'), (await win.webContents.capturePage()).toPNG()); }
   assert.equal(await ui(`document.querySelectorAll('.orchestrator-pin .brain-chat').length`), 0, 'the sidebar holds just the card');
   let rows = await chats();
   assert.equal(rows.length, 1); assert.equal(rows[0][1], 'New chat'); assert.match(rows[0][2], /Gemini/);
