@@ -181,8 +181,8 @@ export function mentionOptions({ friends = [], agents = new Map(), project = '',
   const here = [], elsewhere = [];
   for (const [handle, agent] of agents) {
     const local = !!project && agent.projectKey === project;
-    if (local && (starts(handle, agent.name, agent.title) || (q && contains(handle, agent.name, agent.title)))) here.push({ type: 'agent', handle, agent, local });
-    else if (!local && q && contains(handle, agent.name, agent.title, agent.project)) elsewhere.push({ type: 'agent', handle, agent, local });
+    if (local && (starts(handle, agent.name, agent.title) || (q && contains(handle, agent.name, agent.title, agent.fullTitle)))) here.push({ type: 'agent', handle, agent, local });
+    else if (!local && q && contains(handle, agent.name, agent.title, agent.fullTitle, agent.project)) elsewhere.push({ type: 'agent', handle, agent, local });
   }
   const recent = (a, b) => (b.agent.lastActivity || 0) - (a.agent.lastActivity || 0);
   return [...friendHits.slice(0, 4), ...here.sort(recent).slice(0, 5), ...elsewhere.sort(recent).slice(0, 5)];
@@ -212,7 +212,7 @@ export function searchSessions(agents, query) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return agents.map((agent) => {
     // a worktree's name counts, the main checkout's generic label does not
-    const fields = [agent.title, agent.name, agent.project, agent.worktreeHome ? '' : agent.worktreeName, agent.kind, agent.cwd];
+    const fields = [agent.title, agent.fullTitle, agent.name, agent.project, agent.worktreeHome ? '' : agent.worktreeName, agent.kind, agent.cwd];
     const scores = words.map((word) => Math.max(...fields.map((value) => wordScore(word, value))));
     return { agent, score: scores.includes(-1) ? -1 : scores.reduce((sum, score) => sum + score, 0) };
   }).filter((hit) => hit.score >= 0).sort((a, b) => b.score - a.score || (b.agent.lastActivity || 0) - (a.agent.lastActivity || 0)).map((hit) => hit.agent);
@@ -376,9 +376,9 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
-  // the Synapse mark (two squares and the link between them): the filled one is where the page ends up
-  'pop-out': '<g class="brand-mark"><rect x="3.5" y="13.5" width="7" height="7"/><rect class="fill-accent" x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></g>',
-  'dock-in': '<g class="brand-mark"><rect class="fill-accent" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></g>',
+  // open in its own window: a window with an arrow leaving it; back: an arrow coming into a side panel
+  'pop-out': '<path d="M13 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V11"/><path d="M14.5 4.5h5v5M19.5 4.5 11 13"/>',
+  'dock-in': '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15M4 12h7M8 8.5 11.5 12 8 15.5"/>',
   // Synapse Browser: a window with the mark inside
   'synapse-browser': '<g class="brand-mark"><rect x="2.5" y="3.5" width="19" height="17"/><path d="M2.5 7.5h19"/><g stroke-width="1.4"><rect x="6" y="15" width="3.5" height="3.5"/><rect class="fill-accent" x="14.5" y="10" width="3.5" height="3.5"/><path d="M9.5 15l5-1.5"/></g></g>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
@@ -401,6 +401,11 @@ const ROOMS = false;
 // a folder for people: the home folder as ~
 const shortDir = (dir) => String(dir || '').replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+// a tag (@agent, @person, @tab): a pill with what it points at in front, the agent's logo, the person's badge or a globe
+const tagIcon = (t) => (t.type === 'agent' ? `<span class="tag-ico" data-logo="${escapeHtml(t.kind || '')}" aria-hidden="true"></span>`
+  : t.type === 'person' ? `<span class="tag-ico person" style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})" aria-hidden="true">${escapeHtml(badgeText(t.name || t.handle))}</span>`
+  : `<span class="tag-ico web" aria-hidden="true">${icon('globe')}</span>`);
+const tagChip = (t) => `<span class="mention ${t.type === 'person' ? 'person' : t.type === 'agent' ? 'agent' : 'web'}"${t.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})"` : ''}>${tagIcon(t)}@${escapeHtml(t.handle)}</span>`;
 // a project without a GitHub picture gets its own soft gradient (two nearby hues and a light spot), never letters
 const gradientOf = (text) => {
   const h = hueOf(text), h2 = (h + 35 + (h % 50)) % 360, x = 20 + (h % 45), y = 15 + ((h >> 2) % 40);
@@ -576,7 +581,7 @@ function initialize() {
       applyLook(desktop.look);
       updateThemeButton();
       if (desktopActive) {
-        const follow = view === 'session' && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
+        const follow = view === 'session' && !holdId && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
         if (follow) { persistDraft(); selectedId = desktop.active; $('message-input').value = drafts[selectedId] || ''; }
         applyState(rawState);
         if (follow) navigate('session', desktop.active);
@@ -656,6 +661,7 @@ function initialize() {
   const narrow = matchMedia('(max-width: 899px)');
   const wide = matchMedia('(min-width: 1280px)');
   let state = { agents: [], edges: [], messageRevision: 0, demo: false }, byId = new Map(), ready = false, connected = false;
+  let holdId = null; // a chat mid-handover (its agent or model restarting): the view stays on it while it is briefly gone
   let view = 'session', selectedId = getStorage('synapse-selected') || null, tab = 'conversation', filter = 'all';
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
   let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
@@ -1426,7 +1432,7 @@ function initialize() {
         arch.innerHTML = icon(isArch ? 'arrow-up' : 'archive'); arch.title = isArch ? 'Unarchive' : 'Archive'; arch.setAttribute('aria-label', arch.title);
         settle.hidden = isArch;
       }
-      row.title = `${label}${label === agent.name ? '' : ` · ${agent.name}`} · ${kindName(agent)} · ${activityLabel(agent)}${agent.remote ? ` · ${agent.remote.owner}'s machine` : ''}${agent.owned && groupBy === 'project' ? ' · Drag to reorder' : ''}`;
+      row.title = `${agent.fullTitle && !agent.autoName && agent.fullTitle !== label ? `${agent.fullTitle}\n` : ''}${label}${label === agent.name ? '' : ` · ${agent.name}`} · ${kindName(agent)} · ${activityLabel(agent)}${agent.remote ? ` · ${agent.remote.owner}'s machine` : ''}${agent.owned && groupBy === 'project' ? ' · Drag to reorder' : ''}`;
       node.dataset.depth = depth;
       sortHandle(node, row, 'session', agent.id, agent.owned && groupBy === 'project' && !place);
       if (view === 'session' && selectedId === agent.id) row.setAttribute('aria-current', 'page'); else row.removeAttribute('aria-current');
@@ -2047,6 +2053,16 @@ function initialize() {
     if (frame) frame.style.height = `${Math.min(1400, Math.max(60, Number(event.data.height) || 0))}px`;
   });
 
+  // tags in the thread: the same pills as the composer's, for handles Synapse knows (resolveTag, set by the composer)
+  let resolveTag = () => null;
+  function dressTags(elements) {
+    for (const element of elements) for (const span of element.querySelectorAll('.message-body .mention:not([data-dressed])')) {
+      span.dataset.dressed = '1';
+      const t = resolveTag(span.textContent.slice(1));
+      if (!t) continue;
+      span.outerHTML = tagChip(t).replace('<span class="mention', '<span data-dressed="1" class="mention');
+    }
+  }
   async function linkFiles(elements, cwd) {
     const nodes = [];
     for (const element of elements) {
@@ -2122,7 +2138,7 @@ function initialize() {
     const raw = `/api/file/raw?${new URLSearchParams({ path: f.path, v: String(f.mtime || '') })}`;
     const lines = f.type === 'text' ? f.text.split('\n') : [];
     const facts = [f.type === 'dir' ? `${f.entries.length} items` : f.type === 'text' ? `${lines.length} lines` : f.ext || f.type, f.type !== 'dir' && fileSize(f.size), `edited ${relativeTime(f.mtime)} ago`, f.truncated && 'first 1 MB'].filter(Boolean);
-    const tools = `${['text', 'image', 'pdf'].includes(f.type) ? '' : `<div class="file-meta">${facts.map(escapeHtml).join(' · ')}</div>`}<div class="file-tools"><button class="chip-button" data-file-act="open" title="Open it in its default app">${icon('external')}Open</button><button class="chip-button" data-file-act="open-with" aria-haspopup="menu" aria-expanded="false" title="Pick the app to open it in">Open with…</button><button class="chip-button" data-file-act="reveal" title="Show in Finder">${icon('folder')}Finder</button><button class="chip-button" data-file-act="copy" title="Copy the full path">${icon('copy')}Copy path</button></div>`;
+    const tools = `${['text', 'image', 'pdf'].includes(f.type) ? '' : `<div class="file-meta">${facts.map(escapeHtml).join(' · ')}</div>`}<div class="file-tools">${embedded && f.type !== 'dir' ? `<button class="chip-button" data-file-act="pop" title="Pop it out into its own window to read and edit">${icon('external')}Pop out</button>` : ''}<button class="chip-button" data-file-act="open" title="Open it in its default app">${icon('external')}Open</button><button class="chip-button" data-file-act="open-with" aria-haspopup="menu" aria-expanded="false" title="Pick the app to open it in">Open with…</button><button class="chip-button" data-file-act="reveal" title="Show in Finder">${icon('folder')}Finder</button><button class="chip-button" data-file-act="copy" title="Copy the full path">${icon('copy')}Copy path</button></div>`;
     let body;
     if (f.type === 'dir') body = `<div class="file-dir">${f.entries.map((e) => `<button type="button" class="ftree-row${e.dir ? ' dir' : ''}" data-file="${escapeHtml(`${f.path}/${e.name}`)}"><span class="ftree-icon">${icon(e.dir ? 'folder' : 'file')}</span><span class="ftree-name">${escapeHtml(e.name)}</span></button>`).join('') || '<p class="inspector-note">Empty folder.</p>'}</div>`;
     // images and pdfs open in Synapse's own viewer (file.mjs): centered, zoomable, pdfs drawn by pdf.js in the app's colours
@@ -2176,6 +2192,7 @@ function initialize() {
     else if (act === 'back') { inspectorFile.stack.pop(); const prev = inspectorFile.stack.at(-1); openFile(prev.path, prev.cwd, { back: true }); }
     else if (act === 'mode') { inspectorFile.mode = event.target.textContent === 'Source' ? 'source' : 'rendered'; renderInspector(); }
     else if (act === 'copy') navigator.clipboard.writeText(path).catch(() => toast(path));
+    else if (act === 'pop' && path) desktopCall('file-pop', { path, cwd: inspectorFile.cwd || '', theme: document.documentElement.dataset.theme || '', ...(inspectorFile.mode ? { mode: inspectorFile.mode === 'rendered' ? 'preview' : 'edit' } : {}) }).catch((error) => toast(error.message));
     else if (act === 'open-with' && path) {
       const anchor = event.target.closest('[data-file-act]');
       api(`/api/file/apps?${new URLSearchParams({ path })}`).then(({ apps }) => {
@@ -2415,7 +2432,7 @@ function initialize() {
     const askLabels = { login: ['Allow a sign-in', 'Always on this site', 'Sign in', ''], mic: ['Allow the microphone', 'Always allow this site', 'Allow', ''], site: ['Allow a site', 'Always allow this site', 'Allow in this browser', 'Any site in this browser, until you close its tabs'] };
     const ask = asks.map((q) => { const [label, always, once, tip] = askLabels[q.kind] || askLabels.site; return `<div class="browser-ask${q.kind === 'login' ? ' login' : ''}" role="alertdialog" aria-label="${label}">${askText(q)}<div class="browser-ask-actions"><button class="button secondary" data-browser-answer="deny" data-ask="${escapeHtml(q.id)}">Deny</button><button class="button secondary" data-browser-answer="always" data-ask="${escapeHtml(q.id)}">${always}</button><button class="button" data-browser-answer="once" data-ask="${escapeHtml(q.id)}" title="${tip}">${once}</button></div></div>`; }).join('');
     const body = !embedded ? `<div class="browser-empty">${icon('globe')}<p>The browser runs in the Synapse app.</p></div>`
-      : b?.popped && !(b.away && b.tabs.length) ? `<div class="browser-empty">${icon('synapse-browser')}<p>${b.away ? `<b>${escapeHtml(b.away)}</b> is open in Synapse Browser.` : `${name}'s browser is open in its own window.`}</p><button class="button secondary" data-browser="dock">${icon('dock-in')}Back to the panel</button></div>`
+      : b?.popped && (b.out || !(b.away && b.tabs.length)) ? `<div class="browser-empty">${icon('synapse-browser')}<p>${b.away ? `<b>${escapeHtml(b.away)}</b> ${/ and \d+ more$/.test(b.away) ? 'are' : 'is'} open in Synapse Browser. ${name} keeps working there, in its tab group.` : `${name}'s browser is open in its own window.`}</p><button class="button secondary" data-browser="dock">${icon('dock-in')}Back to the panel</button></div>`
       : `<div class="browser-slot" id="browser-slot">${b?.tabs.length ? '' : `<div class="browser-empty">${icon('synapse-browser')}<p>${name} opens pages here when it uses the browser (the synapse_browser tool). You can watch, or open a page yourself.</p><p class="browser-hint">Sign in to sites here once: agents use your sessions without seeing your passwords.</p></div>`}</div>`;
     const driving = b?.paused ? `<div class="browser-status paused">${icon('hand')}<span>You have the browser. ${name} waits.</span><button class="button" data-browser="resume">Hand back</button></div>`
       : b?.driving ? `<div class="browser-status live"><span class="live-dot"></span><span>${name} is using the browser</span><button class="button secondary" data-browser="pause">Take over</button></div>`
@@ -2425,7 +2442,7 @@ function initialize() {
       <div class="browser-bar"><button class="icon-button" data-browser="back" aria-label="Back" title="Back"${b?.canBack ? '' : ' disabled'}>${icon('arrow-left')}</button><button class="icon-button" data-browser="forward" aria-label="Forward" title="Forward"${b?.canForward ? '' : ' disabled'}>${icon('arrow-right')}</button><button class="icon-button" data-browser="reload" aria-label="Reload" title="Reload"${tab ? '' : ' disabled'}>${icon('refresh')}</button>
         <form id="browser-go" class="browser-go"><input id="browser-url" class="field" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address" value="${escapeHtml(keep ?? url)}"></form>
         ${b?.logins?.length ? `<button class="icon-button" id="browser-vault" aria-label="Sign in with your vault" title="Sign in with your vault (${escapeHtml(b.logins.join(', '))})">${icon('key')}</button>` : ''}
-        <button class="icon-button" data-browser="${b?.popped ? 'dock' : 'pop'}" aria-label="${b?.popped ? 'Back to the panel' : 'Pop out'}" title="${b?.popped ? 'Back to the panel' : 'Open in Synapse Browser'}">${icon(b?.popped ? 'dock-in' : 'pop-out')}</button>
+        <button class="icon-button" data-browser="${b?.popped ? 'dock' : 'pop'}" aria-label="${b?.popped ? 'Back to the panel' : 'Open all tabs in Synapse Browser'}" title="${b?.popped ? 'Back to the panel' : 'Open all tabs in Synapse Browser'}">${icon(b?.popped ? 'dock-in' : 'pop-out')}</button>
         <button class="icon-button" id="browser-more" aria-haspopup="menu" aria-label="Browser data" title="Clear site data or the browser's cache">${icon('more')}</button></div>
       ${ask}${body}${driving}</div>`;
     if (keep !== null) { $('browser-url').focus(); $('browser-url').setSelectionRange(keep.length, keep.length); }
@@ -2942,7 +2959,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     desired.push(...folded);
     syncChildren(list, desired);
-    if (fresh.length) { linkFiles(fresh, agent.cwd); graphicsIn(fresh, agent.cwd); }
+    if (fresh.length) { linkFiles(fresh, agent.cwd); graphicsIn(fresh, agent.cwd); dressTags(fresh); }
     // older entries came in above: keep what you were reading where it was
     const anchorEl = olderAnchor && !reset && Date.now() - olderAnchor.at < 15_000 && records[0]?.key !== olderAnchor.firstKey && list.querySelector(`[data-message-key="${CSS.escape(olderAnchor.key)}"]`);
     if (anchorEl) { scroller.scrollTop = previousTop + anchorEl.getBoundingClientRect().top - olderAnchor.top; olderAnchor = null; }
@@ -4168,7 +4185,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       selectedId = merged.id; setStorage('synapse-selected', selectedId);
       history.replaceState({ ...(history.state || {}), view: 'session', id: selectedId }, '', `#agent=${encodeURIComponent(selectedId)}`);
     }
-    if (view === 'session' && !byId.has(selectedId)) {
+    if (view === 'session' && !byId.has(selectedId) && !(holdId && selectedId === holdId)) {
       if (first && !selectedId && next.agents.length) {
         selectedId = next.agents.find((agent) => agent.transcript)?.id || next.agents[0].id;
         $('message-input').value = drafts[selectedId] || '';
@@ -4333,7 +4350,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (!pages.length) return text;
     return `${text}\n\n[Pages from Synapse Browser the user tagged]\n${pages.map((p) => `--- ${p.title} (${p.url})${p.group ? ` · ${p.group}` : ''}\n${p.text || '(the tab is asleep: open the address to read it)'}`).join('\n\n')}`;
   }
-  const webTagNote = (handle, v) => `<div class="mention-row"><span class="mention web">@${escapeHtml(handle)}</span><span class="mention-text">${v.type === 'tab' ? `Sending adds <strong>${escapeHtml(v.tab.title || v.tab.url)}</strong> from Synapse Browser: its address and the text on it.` : `Sending adds the ${v.tabs.length} page${v.tabs.length === 1 ? '' : 's'} of <strong>${escapeHtml(v.name)}</strong> from Synapse Browser.`}</span></div>`;
+  const webTagNote = (handle, v) => `<div class="mention-row">${tagChip({ type: 'web', handle })}<span class="mention-text">${v.type === 'tab' ? `Sending adds <strong>${escapeHtml(v.tab.title || v.tab.url)}</strong> from Synapse Browser: its address and the text on it.` : `Sending adds the ${v.tabs.length} page${v.tabs.length === 1 ? '' : 's'} of <strong>${escapeHtml(v.name)}</strong> from Synapse Browser.`}</span></div>`;
   // which of their agents already reach this one, and whether one of theirs works on this project
   function friendContext(p) {
     const agent = byId.get(selectedId), project = projectOf(agent);
@@ -4346,7 +4363,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     let html = escapeHtml(text);
     if (slash) { const at = text.indexOf(slash.command); html = escapeHtml(text.slice(0, at)) + `<mark class="slash">${escapeHtml(slash.command)}</mark>` + escapeHtml(text.slice(at + slash.command.length)); }
     const handles = new Set(knownFriends().map((p) => p.handle.toLowerCase())), mine = new Set([...myAgents().keys()].map((h) => h.toLowerCase())), webs = new Set([...webHandles().keys()].map((h) => h.toLowerCase()));
-    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : webs.has(h.toLowerCase()) ? `${pre}<mark class="mention web">@${h}</mark>` : all) + '\n';
+    mirror.innerHTML = html.replace(MENTION, (all, pre, h) => handles.has(h.toLowerCase()) ? `${pre}<mark class="mention person" style="--badge: oklch(70% 0.12 ${hueOf(knownFriends().find((p) => p.handle.toLowerCase() === h.toLowerCase())?.handle || h)})">@${h}</mark>` : mine.has(h.toLowerCase()) ? `${pre}<mark class="mention agent">@${h}</mark>` : webs.has(h.toLowerCase()) ? `${pre}<mark class="mention web">@${h}</mark>` : all) + '\n';
     const input = $('message-input'), style = getComputedStyle(input);
     Object.assign(mirror.style, { top: `${input.offsetTop}px`, left: `${input.offsetLeft}px`, width: `${input.clientWidth}px`, height: `${input.clientHeight}px`, font: style.font, letterSpacing: style.letterSpacing, padding: style.padding });
     mirror.scrollTop = input.scrollTop;
@@ -4356,6 +4373,14 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     // without a command it says how the text reaches the agent (it used to always claim "Via Synapse")
     if (channel) channel.innerHTML = slash ? `<span class="slash-cmd">${escapeHtml(slash.command)}</span>${agent?.owned ? `Runs as a ${escapeHtml(kindName(agent))} command` : 'Sent as text: commands run in sessions opened in Synapse'}` : agent?.owned ? `${icon('monitor')}Live session` : `${icon('network')}Via Synapse`;
   }
+  resolveTag = (handle) => {
+    const h = handle.toLowerCase(), p = knownFriends().find((x) => x.handle.toLowerCase() === h);
+    if (p) return { type: 'person', handle: p.handle, name: p.name };
+    const all = agentHandles(state.agents.filter((a) => a.kind !== 'shell').sort((a, b) => String(a.id).localeCompare(String(b.id))), knownFriends().map((x) => x.handle));
+    const a = [...all].find(([k]) => k.toLowerCase() === h);
+    if (a) return { type: 'agent', handle: a[0], kind: a[1].kind };
+    return [...webHandles().keys()].some((k) => k.toLowerCase() === h) ? { type: 'web', handle } : null;
+  };
   // the agents of yours tagged in a message; sending connects each of them with this agent both ways
   function taggedAgents(text) {
     const mine = myAgents(), out = new Map();
@@ -4368,20 +4393,20 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   function paintMentionBar() {
     placeMentions();
     if (onNew()) { // a session not started yet: tagged agents get connected to it once it starts
-      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('') + [...taggedWeb($('new-input').value)].map(([h, v]) => webTagNote(h, v)).join('');
+      mentionBar.innerHTML = [...taggedAgents($('new-input').value)].map(([handle, agent]) => `<div class="mention-row">${tagChip({ type: 'agent', handle, kind: agent.kind })}<span class="mention-text">Starting connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with the new agent, so they can read each other's work and message.</span></div>`).join('') + [...taggedWeb($('new-input').value)].map(([h, v]) => webTagNote(h, v)).join('');
       mentionBar.hidden = !mentionBar.innerHTML; return;
     }
     const text = $('message-input').value, seen = new Set(), rows = [];
     const peers = new Set(relations(selectedId).filter((p) => p.reads && p.shares).map((p) => p.agent.id));
     for (const [handle, agent] of taggedAgents(text)) {
-      rows.push(`<div class="mention-row"><span class="mention agent">@${escapeHtml(handle)}</span><span class="mention-text">${peers.has(agent.id) ? `<strong>${escapeHtml(titleOf(agent))}</strong> is connected: this agent can read its work and message it.` : `Sending connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with this agent, so they can read each other's work and message.`}</span></div>`);
+      rows.push(`<div class="mention-row">${tagChip({ type: 'agent', handle, kind: agent.kind })}<span class="mention-text">${peers.has(agent.id) ? `<strong>${escapeHtml(titleOf(agent))}</strong> is connected: this agent can read its work and message it.` : `Sending connects <strong>${escapeHtml(titleOf(agent))}</strong>${agent.project ? ` (${escapeHtml(agent.project)})` : ''} with this agent, so they can read each other's work and message.`}</span></div>`);
     }
     for (const m of text.matchAll(MENTION)) {
       const p = knownFriends().find((x) => x.handle.toLowerCase() === m[2].toLowerCase());
       if (!p || seen.has(p.handle)) continue;
       seen.add(p.handle);
       const { project, here, related } = friendContext(p);
-      rows.push(`<div class="mention-row"><span class="mention">@${escapeHtml(p.handle)}</span><span class="mention-text">${here ? `${escapeHtml(p.name)}'s <strong>${escapeHtml(here.agent?.name || 'agent')}</strong> already shares with this agent.` : asked.has(p.handle) ? `Asked ${escapeHtml(p.name)} for access. Waiting for them to accept.` : `${related ? `${escapeHtml(p.name)} has <strong>${escapeHtml(related.agent.name)}</strong>, which looks related. ` : ''}Ask ${escapeHtml(p.name)} for access to an agent${project ? ` on ${escapeHtml(project)}` : ''}?`}</span>${here || asked.has(p.handle) ? '' : `<button class="button secondary" type="button" data-mention-ask="${escapeHtml(p.handle)}">Request access</button>`}</div>`);
+      rows.push(`<div class="mention-row">${tagChip({ type: 'person', handle: p.handle, name: p.name })}<span class="mention-text">${here ? `${escapeHtml(p.name)}'s <strong>${escapeHtml(here.agent?.name || 'agent')}</strong> already shares with this agent.` : asked.has(p.handle) ? `Asked ${escapeHtml(p.name)} for access. Waiting for them to accept.` : `${related ? `${escapeHtml(p.name)} has <strong>${escapeHtml(related.agent.name)}</strong>, which looks related. ` : ''}Ask ${escapeHtml(p.name)} for access to an agent${project ? ` on ${escapeHtml(project)}` : ''}?`}</span>${here || asked.has(p.handle) ? '' : `<button class="button secondary" type="button" data-mention-ask="${escapeHtml(p.handle)}">Request access</button>`}</div>`);
     }
     for (const [handle, v] of taggedWeb(text)) rows.push(webTagNote(handle, v));
     mentionBar.innerHTML = rows.join(''); mentionBar.hidden = !rows.length;
@@ -4411,7 +4436,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const group = o.type === 'friend' ? 'friend' : o.web ? 'web' : o.local ? 'here' : 'elsewhere';
       const head = group !== last ? `<p class="mention-head">${heads[group]}</p>` : '';
       last = group;
-      const option = (name, extra) => `${head}<button type="button" class="mention-option" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span><small>${extra}</small></button>`;
+      const tag = o.type === 'friend' ? { type: 'person', handle: o.handle, name: o.friend.name } : o.type === 'agent' ? { type: 'agent', handle: o.handle, kind: o.agent.kind } : { type: 'web', handle: o.handle };
+      const option = (name, extra) => `${head}<button type="button" class="mention-option ${tag.type}" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"${tag.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(o.handle)})"` : ''}>${tagIcon(tag)}<span class="mention-main"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span></span><small>${extra}</small></button>`;
       if (o.type === 'tab') { let host = ''; try { host = new URL(o.web.tab.url).host; } catch {} return option(o.web.tab.title || host, `${escapeHtml(host)}${o.web.tab.group ? ` · ${escapeHtml(o.web.tab.group)}` : ''}`); }
       if (o.type === 'group') return option(o.web.name, `tab group · ${o.web.tabs.length} page${o.web.tabs.length === 1 ? '' : 's'}`);
       if (o.type === 'agent') return option(titleOf(o.agent), `${escapeHtml(titleOf(o.agent) === o.agent.name ? kindName(o.agent) : o.agent.name)}${o.local ? '' : ` · ${escapeHtml(o.agent.project || '')}`} · ${activityLabel(o.agent).toLowerCase()}`);
@@ -4669,13 +4695,52 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const name = String(agent.modelName || '').toLowerCase();
     return list?.models.find((m) => name && (name.startsWith(m.label.toLowerCase()) || name.includes(m.id.toLowerCase()) || m.label.toLowerCase().startsWith(name.split(' ')[0]) && agent.kind === 'claude'))?.id || '';
   }
+  // while an agent or model takes over a thread (the old one ends, the new one starts), a calm loading screen covers
+  // the chat instead of it flickering through an ended session and an empty one. done() fades it out
+  function handover(text, id) {
+    holdId = id;
+    const area = $('thread-view'), r = area.getBoundingClientRect();
+    const box = document.createElement('div'); box.className = 'handover';
+    box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+    box.innerHTML = `<div class="handover-card"><span class="spinner"></span><p></p><small>The conversation so far comes along.</small></div>`;
+    box.querySelector('p').textContent = text;
+    document.body.append(box); requestAnimationFrame(() => box.classList.add('on'));
+    const started = Date.now();
+    return (ready = () => true) => new Promise((resolve) => {
+      const close = () => { holdId = null; box.classList.remove('on'); setTimeout(() => box.remove(), 260); resolve(); };
+      const wait = () => (ready() || Date.now() - started > 12000 ? setTimeout(close, Math.max(0, 700 - (Date.now() - started))) : setTimeout(wait, 150));
+      wait();
+    });
+  }
+  // the restart takes the chat away for a moment (the view falls back elsewhere): once it is back, show it again,
+  // still under the loading screen
+  const back = (id) => { if (!byId.has(id)) return false; if (selectedId !== id || view !== 'session') navigate('session', id); return true; };
+  // the conversation is on screen again (not the empty chat look): only waited for when there was one before
+  const hadTalk = () => !!$('thread-view').querySelector('.message-list .message, .message-list .tool-message');
+  // the old agent's messages stay up until the new one's state arrives, so it waits to see the thread clear and fill
+  // again (or the same messages for 3 s, when it never cleared)
+  const shownAfter = () => {
+    let gap = false, since = 0;
+    return (had) => {
+      if (!had) return true;
+      const talk = hadTalk() && !$('thread-view').querySelector('.brain-home');
+      if (!talk) { gap = true; since = 0; return false; }
+      since ||= Date.now();
+      return gap || Date.now() - since > 3000;
+    };
+  };
   async function switchModel(agent, model, effort = '') {
     const label = knownModels(agent.kind)?.models.find((m) => m.id === model)?.label || model;
     try {
-      const r = await desktopCall('model', { id: agent.id, model, effort });
-      chatModels.set(r?.id || agent.id, { model, effort });
-      agent.modelName = label; renderMain();
-      if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
+      const restarts = agent.kind !== 'claude', had = hadTalk(), shown = shownAfter(), done = restarts ? handover(`Moving this conversation to ${label}…`, agent.id) : null;
+      try {
+        const r = await desktopCall('model', { id: agent.id, model, effort });
+        chatModels.set(r?.id || agent.id, { model, effort });
+        agent.modelName = label; renderMain();
+        if (r?.restarted && r.id) { desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
+        await done?.(() => back(r?.id) && !byId.get(r.id).exited && shown(had));
+        if (r?.restarted) toast(`${kindName(agent)} continues this conversation on ${label}`);
+      } catch (e) { await done?.(); throw e; }
     } catch (e) { toast(e.message, true); }
   }
   // another agent takes over the thread: the server writes the conversation so far (handoff.mjs), the desktop closes
@@ -4684,11 +4749,15 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const label = desktop.profiles[kind]?.label || kind;
     try {
       // a session Synapse has not read a conversation from yet (404) has nothing to hand over: the new agent just starts
-      const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
-      const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
-      chatModels.set(r.id, { model, effort: '' });
-      toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
-      desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
+      const had = hadTalk(), shown = shownAfter(), done = handover(`Handing this conversation to ${label}…`, agent.id);
+      try {
+        const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+        const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
+        chatModels.set(r.id, { model, effort: '' });
+        desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
+        await done(() => back(r.id) && byId.get(r.id).kind === kind && !byId.get(r.id).exited && shown(had || !!h.prompt));
+        toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
+      } catch (e) { await done(); throw e; }
     } catch (e) { toast(e.message, true); }
   }
   function chatPicker(agent) {

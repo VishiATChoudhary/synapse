@@ -26,8 +26,9 @@ import * as phone from './phone.mjs';
 import { collect as collectActivity, lastWeek } from './activity.mjs';
 import { createDiscovery } from '../discovery.mjs';
 import * as chats from './history.mjs';
-import { createAgentBrowser } from './agent-browser.mjs';
-import { createWeb, SEARCH_ENGINES } from './web.mjs';
+import { createAgentBrowser, PARTITION as AGENT_PARTITION } from './agent-browser.mjs';
+import { createWeb, SEARCH_ENGINES, PARTITION as WEB_PARTITION } from './web.mjs';
+import { syncCookies } from './cookie-sync.mjs';
 import * as chromeImport from './chrome-import.mjs';
 import { createCards } from './cards.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
@@ -46,7 +47,7 @@ if (process.env.SYNAPSE_USER_DATA) app.setPath('userData', path.resolve(process.
 // Windows: shell tabs are PowerShell, agents run through cmd.exe so npm's .cmd shims resolve
 const SHELL = WIN ? 'powershell.exe' : process.env.SHELL || '/bin/zsh';
 const DEMO = process.argv.includes('--demo');
-const discovery = createDiscovery({ projects: true });
+const discovery = createDiscovery({ projects: true, namer: !process.env.SYNAPSE_CLAUDE_HOME || !!process.env.SYNAPSE_NAMER_CLAUDE }); // the app names sessions (shortname.mjs), the server only reads the names
 discovery.refresh().catch(() => {}); // not awaited: the window comes first; handle('state') waits for a scan itself
 // A new install has no app.json yet: only this app creates it, so its absence at launch means a first run.
 const FIRST_RUN = !fs.existsSync(FILES.app);
@@ -460,6 +461,8 @@ function scheduleGc(launch = false) {
   gcTimer.unref?.();
 }
 app.whenReady().then(() => scheduleGc(true));
+// the agents' browser and Synapse Browser share sign-ins (cookie-sync.mjs)
+app.whenReady().then(() => { try { syncCookies(AGENT_PARTITION, WEB_PARTITION); } catch {} });
 
 // ---------------------------------------------------------------- ptys
 
@@ -1254,13 +1257,13 @@ handle('logins:list', () => signIns.logins());
 const cards = createCards({ file: path.join(DATA, 'cards.json'), safeStorage: testCrypto || safeStorage });
 const webOpts = (c = config()) => {
   const w = c.web || {};
-  return { search: SEARCH_ENGINES.includes(w.search) ? w.search : 'duckduckgo', adblock: w.adblock !== false, sleepMinutes: [0, 5, 15, 30, 60].includes(w.sleepMinutes) ? w.sleepMinutes : 15, theme: ['system', 'light', 'dark'].includes(w.theme) ? w.theme : 'system', popOut: w.popOut === 'window' ? 'window' : 'group' };
+  return { search: SEARCH_ENGINES.includes(w.search) ? w.search : 'duckduckgo', adblock: w.adblock !== false, sleepMinutes: [0, 5, 15, 30, 60].includes(w.sleepMinutes) ? w.sleepMinutes : 15, theme: ['system', 'light', 'dark'].includes(w.theme) ? w.theme : 'system', popOut: w.popOut === 'window' ? 'window' : 'group', tabsAt: w.tabsAt === 'top' ? 'top' : 'side' };
 };
 const web = createWeb({ root: ROOT, dataDir: DATA, cards, settings: () => webOpts(),
   signIns: { loginsFor: (url) => signIns.loginsFor(url), secret: (base) => signIns.secret(base), add: (l) => logins.add(l) },
   openSettings: () => { if (!win) return; win.show(); win.focus(); win.webContents.send('settings:open', 'browser'); },
   // Back to the agent: a popped-out page goes back into its agent's panel (agentBrowser is made below, used later)
-  toAgent: (id, o) => agentBrowser.dock(id, o) });
+  toAgent: (id, o) => agentBrowser.dock(id, o), agentBusy: (id) => { try { return agentBrowser.busy(id); } catch { return false; } } });
 const openChatLink = (url) => openLink(url, config().linkOpen || 'default', { openSynapse: (u) => web.open(u), openDefault: (u) => shell.openExternal(u) });
 handle('links:targets', () => ({ targets: linkTargets(), current: config().linkOpen || 'default' }));
 const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http'); } catch { return false; } };
@@ -1300,9 +1303,16 @@ const media = createMedia({ dataDir: DATA, keyFor: (p) => apiKeys.secret(p), cwd
   fetch: !app.isPackaged && process.env.SYNAPSE_MEDIA_FETCH ? (...a) => import(process.env.SYNAPSE_MEDIA_FETCH).then((m) => m.default(...a)) : globalThis.fetch });
 handle('logins:add', ({ site, username, password }) => logins.add({ site, username, password }));
 handle('logins:remove', ({ base }) => logins.remove(String(base || '')));
-const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true, popOut: (view, owner) => (view ? web.adopt(view, { ...owner, project: projectLabel(owner?.id) }) : web.open('')), takeBack: (view) => web.release(view),
-  onAgentOpened: (id) => { if (config().showBrowser !== false) win?.webContents.send('agent-browser:show', { agent: id }); }, agentName: (id) => listAgents().find((a) => a.id === id)?.name || 'Agent' });
+const agentBrowser = createAgentBrowser({ dataDir: DATA, root: ROOT, vault: signIns, packaged: app.isPackaged, getWin: () => win, askSites: () => config().browserAskSites === true, popOut: (views, owner, shown, o = {}) => (views?.length ? web.adoptAll(views, { ...owner, project: owner?.name || projectLabel(owner?.id) }, shown, o) : web.open('')),
+  showOut: (id) => web.showAgent(id), onChange: () => web.refresh(), takeBack: (view) => web.release(view),
+  onAgentOpened: (id) => { if (config().showBrowser !== false) win?.webContents.send('agent-browser:show', { agent: id }); }, agentName: (id) => sessionName(id) });
 // the project an agent works in, by name (Synapse Browser groups popped-out pages under it)
+// what a session is called in the sidebar: the name you gave it, else its title (two words with short-names), else the agent's
+function sessionName(id) {
+  const d = discovery.agents.find((x) => x.id === id);
+  if (d) return (d.autoName || !d.title ? d.name : d.title) || 'Agent';
+  return listAgents().find((a) => a.id === id)?.name || 'Agent';
+}
 function projectLabel(id) { const a = listAgents().find((x) => x.id === id); try { return a?.cwd ? projectOf(a.cwd).label : null; } catch { return null; } }
 const agentId = (v) => { const id = String(v || ''); if (!id || id.length > 200) throw new Error('Pick an agent.'); return id; };
 // the orchestrator (orchestrator.mjs): its folder, which agent it is, and the renderer's answers to its tools
@@ -1386,6 +1396,29 @@ handle('workspace:save', ({ key, value }) => {
   writeJSON(UI_STATE, { ...readJSON(UI_STATE, {}), [key]: value });
 });
 handle('canvas', () => ensureCanvas());
+// a file popped out of the panel: its own window with the same viewer and editor (public/file.mjs), one per file
+const filePops = new Map();
+handle('file:pop', async ({ path: p, cwd, mode, theme }) => {
+  const file = String(p || '').slice(0, 4096);
+  if (!file) throw new Error('Pick a file.');
+  const open = filePops.get(file);
+  if (open && !open.isDestroyed()) { open.show(); open.focus(); return; }
+  const base = await ensureCanvas(), origin = new URL(base).origin, mb = win?.getBounds();
+  const w = new BrowserWindow({
+    width: 980, height: 820, minWidth: 420, minHeight: 300, title: path.basename(file),
+    ...(mb ? { x: mb.x + 80, y: mb.y + 60 } : {}),
+    ...(WIN ? {} : { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }),
+    backgroundColor: theme === 'night' || (!theme && nativeTheme.shouldUseDarkColors) ? '#0B0B0B' : '#FFFFFF',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  filePops.set(file, w);
+  w.on('closed', () => { if (filePops.get(file) === w) filePops.delete(file); });
+  // links leave for where Settings > Browser says; inside, only the viewer's own pages (a folder, Back)
+  w.webContents.setWindowOpenHandler(({ url }) => { openChatLink(url); return { action: 'deny' }; });
+  w.webContents.on('will-navigate', (e, url) => { const u = new URL(url); if (u.origin !== origin || u.pathname !== '/file') e.preventDefault(); });
+  const q = new URLSearchParams({ path: file, cwd: String(cwd || ''), popped: '1', ...(WIN ? {} : { mac: '1' }), ...(['night', 'signal'].includes(theme) ? { theme } : {}), ...(['edit', 'preview'].includes(mode) ? { mode } : {}) });
+  await w.loadURL(`${origin}/file?${q}`);
+});
 function setupIntegrations(dry) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(ROOT, '..', 'install.mjs'), ...(dry ? ['--dry-run'] : [])], {

@@ -165,6 +165,23 @@ const shot = async (w, name) => { if (process.env.SHOT_DIR) { await sleep(700); 
   await ui(`document.querySelector('[data-file-act="open-with"]').click()`); // again: the menu closes
   await until(() => ui(`!document.querySelector('.pop-menu')`), 'Open with closes');
   console.log(`PASS markdown: the panel drags wider (${Math.round(wBefore)} -> ${Math.round(wAfter)}px), page background, Open with: ${apps.join(', ')}`);
+  // Pop out: the file in a window of its own, editable there, one window per file, ✕ closes it
+  const pops = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.webContents.getURL().includes('popped=1'));
+  await ui(`document.querySelector('[data-file-act="pop"]').click()`);
+  await until(() => pops().length === 1 && !pops()[0].webContents.isLoading(), 'the file pops out');
+  const popWin = pops()[0], inPop = (code) => popWin.webContents.executeJavaScript(code, true);
+  await until(() => inPop(`!!document.querySelector('.md-view') && !document.querySelector('[data-act="wide"]')`), 'the popped window shows the file');
+  await inPop(`document.querySelector('[data-act="mode"]').click()`);
+  await until(() => inPop(`!!document.querySelector('.ed textarea')`), 'the source editor in the popped window');
+  await inPop(`(() => { const t = document.querySelector('.ed textarea'); t.value += 'Typed in the popped window\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(() => fs.readFileSync(md, 'utf8').includes('Typed in the popped window'), 'an edit in the popped window saves');
+  if (process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, 'md-popped.png'), (await popWin.webContents.capturePage()).toPNG());
+  await ui(`document.querySelector('[data-file-act="pop"]').click()`);
+  await sleep(800);
+  assert.equal(pops().length, 1, 'popping the same file again brings its window back, not a second one');
+  await inPop(`document.querySelector('[data-act="close"]').click()`);
+  await until(() => popWin.isDestroyed(), 'the popped window closes');
+  console.log('PASS pop out: own window, edits save, one window per file, ✕ closes it');
   // comments: two collected and sent at once, then one sent straight away
   const comment = async (word, body, how) => {
     assert.ok(await selectWord(word));

@@ -59,6 +59,15 @@
   .grp i { width: 8px; height: 8px; flex: none; background: var(--hue); }
   .grp span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grp b { font: 10.5px var(--mono); color: var(--faint); font-weight: 400; }
+  /* the agent is working its pages here: its group's square breathes, its tab gets a thin moving line */
+  .grp.working i { animation: breathe 1.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(.7); opacity: .55; } }
+  .tab.working::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 2px; height: 1.5px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--hue, var(--gold)), transparent) no-repeat; background-size: 50% 100%; animation: sweep 1.2s linear infinite; }
+  @keyframes sweep { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+  .grp .grp-add { width: 20px; height: 20px; margin-left: -2px; border-radius: 6px; opacity: 0; transition: opacity .15s, background .12s; }
+  .grp:hover .grp-add { opacity: 1; }
+  .grp .grp-add svg, .grp.shut .grp-add svg { width: 12px; height: 12px; transform: none; }
+  .grp:hover b { display: none; }
   .grp svg { width: 12px; height: 12px; transition: transform .15s; }
   .grp.shut svg { transform: rotate(-90deg); }
   .tab.in-group { margin-left: 10px; }
@@ -79,6 +88,15 @@
   .tab:hover .x, .tab.on .x { opacity: 1; }
   .tab.loading .ico::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid transparent; border-top-color: var(--gold); animation: spin .8s linear infinite; }
   .tab.drop-before { box-shadow: inset 0 1.5px 0 var(--gold); }
+  .tab.drop-after { box-shadow: inset 0 -1.5px 0 var(--gold); }
+  #tabrow .tab.drop-before { box-shadow: inset 1.5px 0 0 var(--gold); }
+  #tabrow .tab.drop-after { box-shadow: inset -1.5px 0 0 var(--gold); }
+  .grp.drop-into { background: var(--raise); color: var(--text); box-shadow: inset 0 0 0 1px var(--gold); }
+  /* the empty part of the list takes a tab out of its group, to the end */
+  #tabs::after { content: 'Drop here to take it out of its group'; position: sticky; display: block; bottom: 4px; margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--faint); font-size: 12px; opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .18s ease, transform .25s cubic-bezier(.22,1,.36,1); }
+  #tabs.drop-end::after { opacity: 1; transform: none; }
+  #tabrow #tabs::after { content: ''; position: static; flex: none; margin: 0 4px; padding: 0; width: 2px; height: 22px; border: 0; border-radius: 1px; background: var(--gold); transform: scaleY(.4); }
+  #tabrow #tabs.drop-end::after { transform: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .foot { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 0 12px; }
   .foot button { height: 28px; min-width: 28px; padding: 0 8px; font: 11px var(--mono); letter-spacing: 0; color: var(--faint); }
@@ -103,14 +121,19 @@
   #strip .addr { flex: 1; margin: 0 6px; -webkit-app-region: no-drag; max-width: 640px; }
   #strip .addr input { height: 32px; }
   /* a page an agent popped out: one click sends it back into the agent's panel (the Synapse mark, filled where it lands) */
-  .to-agent { display: none; height: 30px; gap: 8px; padding: 0 11px 0 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
-  .to-agent.on { display: inline-flex; animation: rise .18s cubic-bezier(.2,.9,.3,1); }
+  /* Back to the agent: always there, folded shut; it opens and closes smoothly so nothing around it jumps */
+  .to-agent { display: inline-flex; align-items: center; box-sizing: border-box; height: 30px; gap: 8px; padding: 0 11px 0 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 12.5px; white-space: nowrap; overflow: hidden;
+    opacity: 0; pointer-events: none; transition: opacity .22s ease, max-height .28s cubic-bezier(.2,.8,.2,1), max-width .28s cubic-bezier(.2,.8,.2,1), margin .28s cubic-bezier(.2,.8,.2,1), padding .28s cubic-bezier(.2,.8,.2,1), border-color .22s ease; }
+  .to-agent:not(.on) { border-color: transparent; }
+  .to-agent.on { opacity: 1; pointer-events: auto; }
   .to-agent:hover:not(:disabled) { border-color: var(--line-2); background: var(--raise); }
   .to-agent span { overflow: hidden; text-overflow: ellipsis; }
-  .to-agent svg.mark { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+  .to-agent svg.mark { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .to-agent svg.mark .fill { fill: #ff4400; stroke: #ff4400; }
-  #side .to-agent { width: 100%; margin: 0 0 6px; justify-content: flex-start; box-sizing: border-box; }
-  #strip .to-agent { max-width: 200px; margin-right: 4px; }
+  #side .to-agent { width: 100%; margin: 0; max-height: 0; justify-content: flex-start; box-sizing: border-box; }
+  #side .to-agent.on { margin: 0 0 6px; max-height: 30px; }
+  #strip .to-agent { max-width: 0; margin-right: 0; padding: 0; }
+  #strip .to-agent.on { max-width: 200px; margin-right: 4px; padding: 0 11px 0 9px; }
   /* what needs you: a card over the page, in the page's width */
   .card { display: none; flex: none; align-items: center; gap: 12px; min-height: 52px; box-sizing: border-box; padding: 8px 8px 8px 14px; margin-bottom: var(--gap); border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
   .card.open { display: flex; animation: rise .18s cubic-bezier(.2,.9,.3,1); }
@@ -202,6 +225,27 @@
   @keyframes pop-in { from { opacity: 0; transform: scale(.92) translateY(6px); } }
   .addr input { transition: border-color .15s, background .15s, box-shadow .3s var(--glide); }
   .addr input:focus { box-shadow: 0 0 0 4px color-mix(in oklab, var(--gold) 10%, transparent); }
+  /* ---- tabs across the top (Settings > Browser > Tabs): one row of tabs over the address bar, no side column */
+  #tabrow { display: none; height: 40px; flex: none; align-items: center; gap: 4px; padding: 0 0 0 76px; -webkit-app-region: drag; min-width: 0; }
+  body:not(.mac) #tabrow, body.full #tabrow { padding-left: 0; }
+  body.tabs-top #tabrow { display: flex; }
+  body.tabs-top #side { display: none; }
+  body.tabs-top #main { padding-top: 0; }
+  body.tabs-top #strip { display: flex; padding-left: 0; height: 44px; }
+  body.tabs-top #toggle2 { display: none; }
+  body.tabs-top #strip { animation: none; }
+  #tabrow #tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; overflow-y: hidden; padding: 0; scrollbar-width: none; -webkit-app-region: no-drag; }
+  #tabrow #tabs::-webkit-scrollbar { display: none; }
+  #tabrow .tab { flex: 0 1 200px; min-width: 64px; max-width: 220px; max-height: none; height: 32px; margin: 0; }
+  #tabrow .tab.enter, #tabrow .tab.leave { max-width: 0; min-width: 0; padding: 0; transform: translateY(-6px) scale(.96); }
+  #tabrow .tab.in-group { margin-left: 0; }
+  #tabrow .tab.in-group::before { left: 8px; right: 8px; top: auto; bottom: 1px; width: auto; height: 2px; }
+  #tabrow .grp { flex: none; margin: 0 2px 0 6px; height: 26px; }
+  #tabrow .grp span { max-width: 120px; }
+  #tabrow .pill { right: auto; width: 0; transition: transform .42s var(--spring), width .3s var(--glide), opacity .2s; }
+  #tabrow .foot { flex: none; margin-left: auto; padding: 0 6px 0 8px; -webkit-app-region: no-drag; }
+  body.tabs-top .pop { left: auto; right: var(--gap); top: 42px; bottom: auto; transform-origin: calc(100% - 20px) 0; }
+  #tabrow .newtab-top { flex: none; width: 28px; height: 28px; -webkit-app-region: no-drag; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -215,7 +259,7 @@
       <button id="reload" title="Reload  ⌘R" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg></button>
     </div>
     <form class="addr" id="addr-form"><span class="lock" id="lock"></span><input id="addr" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address"></form>
-    <button class="to-agent" id="to-agent" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect class="fill" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></svg><span></span></button>
+    <button class="to-agent" id="to-agent" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15M4 12h7M8 8.5 11.5 12 8 15.5"/></svg><span></span></button>
     <button class="newtab" id="newtab" title="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New tab</span><kbd>⌘T</kbd></button>
     <div class="label"><span>Tabs</span><span id="tab-count"></span></div>
     <div id="tabs" role="tablist" aria-label="Tabs"></div>
@@ -229,13 +273,14 @@
     <div class="pop" id="dl-pop"></div>
   </aside>
   <main id="main">
+    <div id="tabrow"><button class="newtab-top" id="newtab3" title="New tab  ⌘T" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <div id="strip">
       <button id="toggle2" title="Show sidebar  ⌘S" aria-label="Show sidebar"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
       <button id="back2" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <button id="forward2" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <button id="reload2" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg></button>
       <form class="addr" id="addr-form2"><span class="lock" id="lock2"></span><input id="addr2" spellcheck="false" autocomplete="off" placeholder="Search or enter address" aria-label="Address"></form>
-      <button class="to-agent" id="to-agent2" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect class="fill" x="3.5" y="13.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><path d="M10.5 13.5l3-3"/></svg><span></span></button>
+      <button class="to-agent" id="to-agent2" title="Back to the agent's panel"><svg class="mark" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15M4 12h7M8 8.5 11.5 12 8 15.5"/></svg><span></span></button>
       <button id="newtab2" title="New tab  ⌘T" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
     <div id="progress"></div>
@@ -326,7 +371,7 @@
   // ---- buttons
   for (const s of ['', '2']) { $('back' + s).onclick = () => act('back'); $('forward' + s).onclick = () => act('forward'); $('reload' + s).onclick = () => act('reload'); }
   $('toggle').onclick = $('toggle2').onclick = () => act('sidebar');
-  $('newtab').onclick = $('newtab2').onclick = () => act('new-tab');
+  $('newtab').onclick = $('newtab2').onclick = $('newtab3').onclick = () => act('new-tab', { group: false });
   $('settings').onclick = () => act('settings');
   $('start-import').onclick = (e) => { e.preventDefault(); act('settings'); };
   $('zoom').onclick = () => act('zoom-reset');
@@ -380,6 +425,17 @@
   // the pill under the active tab springs from one to the next
   const rows = new Map();
   const pill = el('div', 'pill'); $('tabs').append(pill);
+  let topTabs = false;
+  const tabList = $('tabs');
+  // only past the last tab (a gap between two rows is not "the end")
+  const pastEnd = (e) => { const rows = [...tabList.querySelectorAll('.tab:not(.leave):not(.folded), .grp')]; const r = rows.at(-1)?.getBoundingClientRect(); return !r || (topTabs ? e.clientX > r.right : e.clientY > r.bottom); };
+  tabList.addEventListener('dragover', (e) => { if (!dragId) return; e.preventDefault(); tabList.classList.toggle('drop-end', pastEnd(e)); });
+  tabList.addEventListener('dragleave', (e) => { if (e.target === tabList) tabList.classList.remove('drop-end'); });
+  tabList.addEventListener('drop', (e) => { e.preventDefault(); tabList.classList.remove('drop-end'); if (dragId && pastEnd(e)) act('move-tab', { tab: dragId, to: S.tabs.length, group: null }); dragId = null; });
+  // with tabs on top, the empty part of the top row does the same
+  $('tabrow').addEventListener('dragover', (e) => { if (dragId && topTabs) { e.preventDefault(); tabList.classList.add('drop-end'); } });
+  $('tabrow').addEventListener('drop', (e) => { if (!dragId || !topTabs || e.defaultPrevented) return; e.preventDefault(); tabList.classList.remove('drop-end'); act('move-tab', { tab: dragId, to: S.tabs.length, group: null }); dragId = null; });
+  addEventListener('dragend', () => { dragId = null; tabList.classList.remove('drop-end'); document.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into')); });
   function makeRow(id) {
     const row = el('div', 'tab'); row.dataset.id = id; row.setAttribute('role', 'tab'); row.draggable = true;
     const ico = el('span', 'ico'), title = el('span', 'title');
@@ -389,15 +445,24 @@
     row.onclick = () => act('select-tab', { tab: id });
     row.onauxclick = (e) => { if (e.button === 1) closeRow(id); };
     row.ondragstart = (e) => { dragId = id; e.dataTransfer.effectAllowed = 'move'; };
-    row.ondragover = (e) => { if (!dragId) return; e.preventDefault(); row.classList.add('drop-before'); };
-    row.ondragleave = () => row.classList.remove('drop-before');
-    row.ondrop = (e) => { e.preventDefault(); row.classList.remove('drop-before'); const to = S.tabs.findIndex((t) => t.id === id), from = S.tabs.findIndex((t) => t.id === dragId); if (dragId && dragId !== id) act('move-tab', { tab: dragId, to: from < to ? to - 1 : to }); dragId = null; };
+    // drop on a tab: before or after it (by which half), in its group or out of any (by where it lands)
+    const half = (e) => { const r = row.getBoundingClientRect(); return topTabs ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
+    row.ondragover = (e) => { if (!dragId) return; e.preventDefault(); e.stopPropagation(); const after = half(e); row.classList.toggle('drop-after', after); row.classList.toggle('drop-before', !after); };
+    row.ondragleave = () => row.classList.remove('drop-before', 'drop-after');
+    row.ondrop = (e) => {
+      e.preventDefault(); e.stopPropagation(); row.classList.remove('drop-before', 'drop-after');
+      if (dragId && dragId !== id) {
+        const rest = S.tabs.filter((t) => t.id !== dragId), at = rest.findIndex((t) => t.id === id);
+        act('move-tab', { tab: dragId, to: at + (half(e) ? 1 : 0), group: S.tabs.find((t) => t.id === id)?.group || null });
+      }
+      dragId = null;
+    };
     return row;
   }
   // fold the row away first, then close: the list never jumps
   function closeRow(id) { const r = rows.get(id); if (r) r.classList.add('leave'); setTimeout(() => act('close-tab', { tab: id }), 140); }
   function updateRow(row, t) {
-    row.classList.toggle('on', t.id === S.active); row.classList.toggle('asleep', t.asleep); row.classList.toggle('loading', t.loading);
+    row.classList.toggle('on', t.id === S.active); row.classList.toggle('asleep', t.asleep); row.classList.toggle('loading', t.loading); row.classList.toggle('working', !!t.working);
     row.setAttribute('aria-selected', String(t.id === S.active));
     row.title = `${t.title}\n${t.url}${t.asleep ? '\nAsleep: wakes when you open it' : ''}`;
     const title = row.querySelector('.title'); if (title.textContent !== (t.title || 'New tab')) title.textContent = t.title || 'New tab';
@@ -415,9 +480,24 @@
     } else snd?.remove();
   }
   let firstTabs = true;
+  // rows and group headings slide to their new places (FLIP) instead of jumping when the order or the groups change
+  const glide = (els) => {
+    const at = new Map();
+    for (const n of els()) { const r = n.getBoundingClientRect(); if (r.width) at.set(n, r); }
+    return () => {
+      for (const n of els()) {
+        const was = at.get(n); if (!was) continue;
+        const r = n.getBoundingClientRect(); if (!r.width) continue;
+        const dx = was.left - r.left, dy = was.top - r.top;
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+        n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      }
+    };
+  };
   function paintTabs() {
     $('tab-count').textContent = S.tabs.length ? String(S.tabs.length) : '';
     const list = $('tabs'), seen = new Set();
+    const settle = firstTabs ? () => {} : glide(() => list.querySelectorAll('.tab:not(.leave), .grp'));
     for (const t of S.tabs) {
       let row = rows.get(t.id);
       if (!row) {
@@ -432,40 +512,72 @@
     const live = [...list.children].filter((r) => r.classList.contains('tab') && !r.classList.contains('leave'));
     if (live.map((r) => r.dataset.id).join() !== S.tabs.map((t) => t.id).join()) for (const t of S.tabs) list.append(rows.get(t.id));
     paintGroups(list);
+    settle();
     firstTabs = false;
     movePill();
   }
   // tab groups: a heading over each project's pages (click folds it), the pages indented under it in its colour
   const shut = new Set(JSON.parse(localStorage.getItem('web-groups-shut') || '[]'));
+  let lastActive = null; const foldedFrom = new Set();
   const hueOf = (name) => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
   function paintGroups(list) {
-    list.querySelectorAll('.grp').forEach((g) => g.remove());
+    const old = new Map([...list.querySelectorAll('.grp')].map((g) => [g.dataset.group, g])), used = new Set();
+    // a folded group opens again only when you go to one of its tabs (⌘1-9, a link, an agent); folding the group you
+    // are in moves you to the nearest tab outside it, and with none, the tab you are on stays showing
     const activeGroup = S.tabs.find((t) => t.id === S.active)?.group;
-    if (activeGroup && shut.has(activeGroup)) shut.delete(activeGroup); // the tab you are on is never folded away
+    if (S.active !== lastActive && activeGroup && shut.has(activeGroup) && !foldedFrom.has(S.active)) shut.delete(activeGroup);
+    lastActive = S.active; foldedFrom.clear();
     let prev = null;
     for (const t of S.tabs) {
       const row = rows.get(t.id); if (!row) continue;
       row.classList.toggle('in-group', !!t.group);
-      row.classList.toggle('folded', !!t.group && shut.has(t.group));
+      row.classList.toggle('folded', !!t.group && shut.has(t.group) && t.id !== S.active);
       if (t.group) row.style.setProperty('--hue', `oklch(70% 0.15 ${hueOf(t.group)})`); else row.style.removeProperty('--hue');
       if (t.group && t.group !== prev) {
         const n = S.tabs.filter((x) => x.group === t.group).length;
-        const g = el('div', 'grp' + (shut.has(t.group) ? ' shut' : ''));
+        used.add(t.group);
+        let g = old.get(t.group);
+        const busy = S.tabs.some((x) => x.group === t.group && x.working);
+        if (g) { g.classList.toggle('working', busy); g.title = busy ? `${t.group} is working here` : `${t.group}: pages from its agent. Click to fold.`; g.classList.toggle('shut', shut.has(t.group)); g.querySelector('b').textContent = String(n); if (g.nextSibling !== row) list.insertBefore(g, row); prev = t.group; continue; }
+        g = el('div', 'grp' + (shut.has(t.group) ? ' shut' : '') + (busy ? ' working' : '')); g.dataset.group = t.group;
         g.style.setProperty('--hue', `oklch(70% 0.15 ${hueOf(t.group)})`);
-        g.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><i></i><span></span><b></b>';
+        g.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><i></i><span></span><b></b><button class="grp-add" title="New tab in this group" aria-label="New tab in this group"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>';
+        g.ondragover = (e) => { if (!dragId) return; e.preventDefault(); e.stopPropagation(); g.classList.add('drop-into'); };
+        g.ondragleave = () => g.classList.remove('drop-into');
+        g.ondrop = (e) => {
+          e.preventDefault(); e.stopPropagation(); g.classList.remove('drop-into');
+          if (!dragId) return;
+          const rest = S.tabs.filter((x) => x.id !== dragId), last = rest.findLastIndex((x) => x.group === t.group);
+          shut.delete(t.group); localStorage.setItem('web-groups-shut', JSON.stringify([...shut]));
+          act('move-tab', { tab: dragId, to: last + 1, group: t.group }); dragId = null;
+        };
+        g.querySelector('.grp-add').onclick = (e) => { e.stopPropagation(); shut.delete(t.group); localStorage.setItem('web-groups-shut', JSON.stringify([...shut])); act('new-tab', { group: t.group }); };
         g.querySelector('span').textContent = t.group; g.querySelector('b').textContent = String(n);
         g.title = `${t.group}: pages from its agents. Click to fold.`;
-        g.onclick = () => { shut.has(t.group) ? shut.delete(t.group) : shut.add(t.group); localStorage.setItem('web-groups-shut', JSON.stringify([...shut])); paintTabs(); };
+        g.onclick = () => {
+          const group = t.group;
+          if (shut.has(group)) shut.delete(group);
+          else {
+            shut.add(group);
+            const cur = S.tabs.findIndex((x) => x.id === S.active);
+            if (S.tabs[cur]?.group === group) {
+              const outside = S.tabs.map((x, i) => ({ x, d: Math.abs(i - cur) })).filter(({ x }) => x.group !== group).sort((a, b) => a.d - b.d)[0]?.x;
+              if (outside) { foldedFrom.add(outside.id); act('select-tab', { tab: outside.id }); }
+            }
+          }
+          localStorage.setItem('web-groups-shut', JSON.stringify([...shut])); paintTabs();
+        };
         list.insertBefore(g, row);
       }
       prev = t.group || null;
     }
+    for (const [name, g] of old) if (!used.has(name)) g.remove();
   }
   function movePill() {
     const row = rows.get(S?.active);
     pill.classList.toggle('on', !!row);
     if (!row) return;
-    const place = () => { pill.style.transform = `translateY(${row.offsetTop}px)`; };
+    const place = () => { if (topTabs) { pill.style.width = `${row.offsetWidth}px`; pill.style.transform = `translateX(${row.offsetLeft}px)`; } else { pill.style.width = ''; pill.style.transform = `translateY(${row.offsetTop}px)`; } };
     place(); setTimeout(place, 360); // again once rows that slid in or out have settled
   }
 
@@ -497,7 +609,17 @@
     const look = s.dark ? 'ink' : 'paper';
     if (look !== lastLook) { document.documentElement.dataset.look = lastLook = look; dither($('mark'), getComputedStyle(document.documentElement).getPropertyValue('--text').trim()); }
     document.body.classList.toggle('mac', s.mac);
-    document.body.classList.toggle('collapsed', !s.sidebar);
+    // tabs on the side or across the top: the one tab list moves between the side column and the top row
+    const wantTop = s.tabsAt === 'top';
+    if (wantTop !== topTabs) {
+      topTabs = wantTop;
+      const foot = document.querySelector('.foot');
+      if (topTabs) { $('tabrow').insertBefore($('tabs'), $('newtab3')); $('tabrow').append(foot); }
+      else { $('side').querySelector('.label').after($('tabs')); $('dl-pop').before(foot); }
+      document.body.classList.toggle('tabs-top', topTabs);
+      requestAnimationFrame(sendRect);
+    }
+    document.body.classList.toggle('collapsed', !s.sidebar && !topTabs);
     document.body.classList.toggle('full', !!s.fullscreen);
     for (const sfx of ['', '2']) { $('back' + sfx).disabled = !s.canBack; $('forward' + sfx).disabled = !s.canForward; }
     $('reload').title = s.loading ? 'Stop' : 'Reload  ⌘R';

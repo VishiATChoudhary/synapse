@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { FILES, readJSON, gitLocate, listAgents, readAgentMessages, projectOf, projectOfAgent, transcriptFile, transcriptTouched, colorOf, unwrapPaste } from './lib.mjs';
 import { handoffTitle } from './handoff.mjs';
+import { shortName } from './shortname.mjs';
 
 const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
@@ -89,7 +90,7 @@ if (!isMainThread) {
     try {
       const agents = listAgents().map((agent) => {
         let lastActivity = agent.updatedAt || agent.startedAt || 0;
-        let preview = '', title = '', model = '';
+        let preview = '', title = '', fullTitle = '', model = '';
         try {
           const file = transcriptFile(agent);
           const mtime = agent.format === 'demo' ? lastActivity : file && (transcriptTouched(agent) || fs.statSync(file).mtimeMs); // a SQLite store writes its -wal first
@@ -121,11 +122,12 @@ if (!isMainThread) {
               const active = ['busy', 'waiting', 'needs_input'].includes(agent.status);
               lastActivity = Math.max(previews.get(agent.id)?.said || mtime, active ? agent.updatedAt || 0 : 0);
             }
-            preview = previews.get(agent.id)?.preview || ''; title = agent.title || previews.get(agent.id)?.title || ''; model = previews.get(agent.id)?.model || '';
+            preview = previews.get(agent.id)?.preview || ''; title = agent.title || previews.get(agent.id)?.title || '';
+            fullTitle = title; title = shortName(title, { generate: !!workerData?.namer && agent.format !== 'demo' }); // two words at most (shortname.mjs) model = previews.get(agent.id)?.model || '';
           }
         } catch { /* A session may exit while its transcript is being scanned. */ }
         const project = projectOfAgent(agent), wt = project.worktree;
-        return { ...agent, project: project.label, projectKey: project.key, color: colorOf(project.key), projectAuto: project.autoLabel, frameKey: wt ? `${project.key}#${wt.path}` : project.key, frame: wt ? `${project.label} / ${wt.name}` : project.label, frameSub: wt?.name || null, worktreePath: wt?.path || (project.key.startsWith('project:') ? agent.cwd : project.key), worktreeName: wt?.name || 'Main checkout', worktreeHome: !wt, lastActivity, preview, title, model, modelName: model ? modelName(model) : '' };
+        return { ...agent, project: project.label, projectKey: project.key, color: colorOf(project.key), projectAuto: project.autoLabel, frameKey: wt ? `${project.key}#${wt.path}` : project.key, frame: wt ? `${project.label} / ${wt.name}` : project.label, frameSub: wt?.name || null, worktreePath: wt?.path || (project.key.startsWith('project:') ? agent.cwd : project.key), worktreeName: wt?.name || 'Main checkout', worktreeHome: !wt, lastActivity, preview, title, fullTitle, model, modelName: model ? modelName(model) : '' };
       });
       const live = new Set(agents.map((agent) => agent.id));
       for (const id of previews.keys()) if (!live.has(id)) previews.delete(id);

@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('synapse', {
   talkRequests: { allow: (id) => call('talkreq:allow', { id }), dismiss: (id) => call('talkreq:dismiss', { id }) },
   cli: (args, as) => call('synapse', { args, as }),
   canvas: () => call('canvas'),
+  filePop: (a) => call('file:pop', a),
   onCanvasToggle: (fn) => on('canvas:toggle', fn),
   onCanvasBack: (fn) => on('canvas:back', fn),
 });
