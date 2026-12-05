@@ -558,6 +558,11 @@ function initialize() {
     // Settings, Cleanup changed how agents are tidied (the app saved it with the other preferences)
     // a worktree was just opened and Settings says to start on the New session screen there (app.js openIn)
     if (message?.type === 'synapse:merged-changed') { refreshMerged(true); return; }
+    // the desktop moved a conversation to another account (its usage limit): follow it if it was the one in view
+    if (message?.type === 'synapse:session-moved' && typeof message.to === 'string') {
+      if (selectedId === message.from) desktopCall('state').then((d) => { desktop = d; applyState(rawState); navigate('session', message.to); }, () => {});
+      return;
+    }
     if (message?.type === 'synapse:show-new' && typeof message.cwd === 'string') {
       (async () => { if (!worktreeList().some((w) => w.path === message.cwd)) desktop = await desktopCall('state').catch(() => desktop); showNew(message.cwd); })();
       return;

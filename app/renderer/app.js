@@ -365,6 +365,27 @@ synapse.pty.onExit(({ id, code }) => {
   if (crashed) errorCue(); // an agent that quit with an error; Ctrl-C (130), hangups and closed tabs are not one
   render();
 });
+// A session hit its usage limit (main.mjs watchLimits). With another account in the stack that has room, the same
+// conversation starts again there and carries on; the GUI follows it if it was the one in view.
+const clock = (t) => new Date(t).toLocaleString([], new Date(t).toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+let acctLoginHandler = null; // the open Settings > Accounts pane's, while a sign-in runs
+synapse.accounts.onLogin((m) => acctLoginHandler?.(m));
+synapse.accounts.onLimit(async (m) => {
+  const name = m.kind === 'codex' ? 'Codex' : 'Claude';
+  const s = M.slots.find((y) => y.sessions.some((x) => x.pty === m.id)), x = s?.sessions.find((y) => y.pty === m.id);
+  const rest = m.until ? ` until ${clock(m.until)}` : '';
+  if (!m.next || !m.auto || !x || x.exited || !x.resume?.synapseId) {
+    return toast(`${name} hit its usage limit on ${m.from}${rest}. ${m.next ? `${m.nextLabel} has room: turn on switching in Settings > Accounts.` : 'Add another account in Settings > Accounts to keep going.'}`, true);
+  }
+  const wt = s.worktree, kind = x.kind, title = x.title, resume = x.resume, wasFocused = M.focused === s.id, from = `desktop-${x.key}`;
+  closeSession(s, x.id);
+  await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
+  const made = await newSlot(wt, kind, null, null, { resume, title, quiet: !wasFocused, prompt: 'Continue where you left off.' });
+  const n = made?.sessions[0];
+  if (!n) return toast(`${name} hit its usage limit and could not start again on ${m.nextLabel}.`, true);
+  workspacePost({ type: 'synapse:session-moved', from, to: `desktop-${n.key}` });
+  toast(`${name} hit its limit on ${m.from}${rest}. Carrying on as ${m.nextLabel}.`);
+});
 
 // ---------------------------------------------------------------- actions
 
@@ -419,7 +440,7 @@ async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resu
   try {
     const made = await makeSession(s, {
       kind, title,
-      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
+      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, ...(model ? { model, tune } : {}), ...(prompt ? { prompt } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
     });
     if (resume) made.resume = resume;
     if (drawer) { made.drawer = true; made.title = 'terminal'; }
@@ -2652,7 +2673,7 @@ function logoBadge(key, letter) {
 }
 const SETTINGS_PANES = [ // key, label, glyph, the sidebar group it sits under (like T3 Code's settings)
   ['general', 'General', '◐', ''], ['appearance', 'Appearance', '◑', ''], ['notifications', 'Notifications', '◔', ''], ['shortcuts', 'Shortcuts', '⌘', ''],
-  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
+  ['agents', 'Agents', '✳', 'Agents'], ['accounts', 'Accounts', '☰', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
   ['workspaces', 'Workspaces', '▤', 'Code'], ['cleanup', 'Cleanup', '♻', 'Code'],
   ['people', 'People & agent talk', '◎', 'People'], ['phone', 'Phone', '◫', 'People'],
 ];
@@ -2667,6 +2688,7 @@ const SET_ICONS = {
   plugins: '<path d="M10 3.5h4v3a2 2 0 1 0 4 0v-.5h2.5v14H17v-.5a2 2 0 1 0-4 0v.5H3.5V7H7v.5a2 2 0 1 0 4 0z"/>',
   browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.6 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.6-3.5-8.5s1-5.9 3.5-8.5"/>',
   keys: '<rect x="3.5" y="10" width="17" height="10.5" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><circle cx="12" cy="15.2" r="1.3"/>',
+  accounts: '<path d="M12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/>',
   logins: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2"/>',
   appearance: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
   shortcuts: '<path d="M9 6.5A2.5 2.5 0 1 0 6.5 9h11A2.5 2.5 0 1 0 15 6.5v11a2.5 2.5 0 1 0 2.5-2.5h-11A2.5 2.5 0 1 0 9 17.5z"/>',
@@ -3034,6 +3056,69 @@ async function openSettings(start) {
     drawKeys();
     pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with. An OpenAI or Gemini key also lets every agent make images and video.',
       group('Providers', card(keyList, el('p', 'login-note', 'Claude Code asks once whether to use the key. Codex bills the key instead of your ChatGPT plan. Turn an agent off here to keep its subscription.'))));
+
+    // ---- Accounts: more than one Claude Code or Codex login, stacked (app/accounts.mjs). New sessions start on the
+    // first one with room; a session that hits its limit carries on as the next one.
+    const acctLists = { claude: el('div', 'key-list'), codex: el('div', 'key-list') };
+    const acctLogin = { claude: el('div', 'acct-login'), codex: el('div', 'acct-login') };
+    let acctAuto = true;
+    const autoBox = toggle(true, async (on) => { await synapse.accounts.auto(on); acctAuto = on; toast(on ? 'Sessions move to the next account when one hits its limit' : 'Sessions stay on their account at its limit'); });
+    const drawAccounts = async (fresh = false) => {
+      let data;
+      try { data = await synapse.accounts.list(fresh); } catch (e) { for (const l of Object.values(acctLists)) l.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
+      acctAuto = data.auto; autoBox.checked = data.auto;
+      for (const kind of ['claude', 'codex']) {
+        const list = data[kind].accounts, name = kind === 'claude' ? 'Claude' : 'Codex';
+        acctLists[kind].replaceChildren(...list.map((a, i) => {
+          const r = el('div', 'key-row saved'); r.dataset.acct = a.id;
+          const head = el('div', 'key-head'), text = el('div', 'key-text');
+          const nm = el('div', 'key-name', a.email || (a.usual ? `Your usual ${name} login` : 'Signed-in account'));
+          if (a.limitedUntil) nm.append(el('span', 'key-tag bad', `Resting until ${clock(a.limitedUntil)}`));
+          else if (!a.loggedIn) nm.append(el('span', 'key-tag bad', 'Signed out'));
+          else if (i === list.findIndex((b) => b.loggedIn && !b.limitedUntil)) nm.append(el('span', 'key-tag', 'In use'));
+          text.append(nm, el('div', 'key-sub', [a.usual ? `the login ${kind === 'claude' ? 'claude' : 'codex'} uses in a terminal` : 'added here', a.plan].filter(Boolean).join(' · ')));
+          head.append(el('span', 'login-badge', String(i + 1)), text);
+          const actions = el('div', 'key-actions');
+          const up = button('↑', async () => { await synapse.accounts.move(kind, a.id, -1).catch((e) => toast(e.message, true)); drawAccounts(); }), down = button('↓', async () => { await synapse.accounts.move(kind, a.id, 1).catch((e) => toast(e.message, true)); drawAccounts(); });
+          up.title = 'Try this account earlier'; down.title = 'Try this account later'; up.disabled = i === 0; down.disabled = i === list.length - 1;
+          actions.append(up, down);
+          if (a.limitedUntil) actions.append(button('Ready again', async () => { await synapse.accounts.clear(kind, a.id).catch((e) => toast(e.message, true)); drawAccounts(); }));
+          if (!a.usual) actions.append(button('Remove', async () => { try { await synapse.accounts.remove(kind, a.id); toast(`Removed ${a.email || 'the account'}. It is signed out here.`); drawAccounts(); } catch (e) { toast(e.message, true); } }));
+          head.append(actions); r.append(head);
+          return r;
+        }));
+      }
+    };
+    // signing in: the agent's own sign-in opens the browser; the link and a box for the code are here in case it did not
+    const acctPending = new Map();
+    const addAccount = async (kind) => {
+      const box = acctLogin[kind];
+      let id;
+      try { ({ id } = await synapse.accounts.add(kind)); } catch (e) { return toast(e.message, true); }
+      const note = el('p', 'set-desc', 'Sign in with the other account in your browser. If your browser is signed in to the first account, sign out there first or use a private window.');
+      const open = el('a', 'key-get', 'Open sign-in page ↗'); open.hidden = true; open.target = '_blank'; open.rel = 'noopener';
+      const form = el('form', 'key-form'); form.autocomplete = 'off';
+      const input = el('input', 'set-input'); input.placeholder = 'Code from the sign-in page, if it shows one'; input.spellcheck = false;
+      const send = el('button', 'set-btn', 'Send code'); send.type = 'submit';
+      form.append(input, send);
+      form.onsubmit = async (e) => { e.preventDefault(); if (!input.value.trim()) return; try { await synapse.accounts.code(id, input.value); input.value = ''; } catch (err) { toast(err.message, true); } };
+      const cancel = button('Cancel', () => { synapse.accounts.cancel(id).catch(() => {}); });
+      const wrap = el('div', 'acct-pending'); const acts = el('div', 'key-actions'); acts.append(open, cancel); wrap.append(note, acts, form);
+      box.replaceChildren(wrap);
+      acctPending.set(id, { kind, open });
+    };
+    acctLoginHandler = (m) => {
+      const p = acctPending.get(m.id); if (!p) return;
+      if (m.url) { p.open.href = m.url; p.open.hidden = false; return; }
+      acctPending.delete(m.id); acctLogin[p.kind].replaceChildren();
+      if (m.error) toast(m.error, true); else toast(`Added ${m.email || 'the account'}. New sessions use it when the ones above it are at their limit.`);
+      drawAccounts();
+    };
+    drawAccounts();
+    const acctGroup = (kind, label) => { const add = el('div', 'set-tools'); add.append(button(`Add ${label} account`, () => addAccount(kind))); return group(label, card(acctLists[kind], acctLogin[kind], add)); };
+    pane('accounts', 'Stack more than one subscription. New sessions start on the first account that has room, and a session that hits its usage limit carries on as the next one, in the same conversation. Every account shares your settings, plugins and history.',
+      group('', row('Switch at the limit', 'When a session hits its usage limit, start it again on the next account and carry on.', autoBox), row('Check sign-ins', 'Ask each account who it is signed in as.', button('Check', () => drawAccounts(true)))),
+      acctGroup('claude', 'Claude Code'), acctGroup('codex', 'Codex'));
 
     // ---- Connectors: MCP servers set up once for every agent (connectors.mjs). One connector is one account, so two
     // Linear workspaces are two connectors; agents get them under the connector's name.
