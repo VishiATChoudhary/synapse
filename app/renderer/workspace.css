@@ -300,6 +300,10 @@ body.gui-mode .modal { background: var(--color-scrim, rgba(0, 0, 0, .35)); backd
 .key-chip.on { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); }
 .key-row:not(.saved):not(.replacing) .key-form { display: none; }
 .key-row.replacing .key-get { display: none; }
+.acct-login:empty { display: none; }
+.acct-pending { padding: 12px 16px; display: grid; gap: 10px; border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }
+.acct-pending .key-form { padding-left: 0; }
+.key-list + .acct-login + .set-tools, .acct-login + .set-tools { padding: 10px 16px; border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }
 
 /* ---------- Settings as a page (2026-11): it fills the window like T3 Code's, instead of floating over the app.
    One calm column; each section is one card of rows split by hairlines, not a stack of pills. */

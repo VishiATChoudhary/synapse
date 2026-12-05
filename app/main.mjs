@@ -12,6 +12,7 @@ import pty from 'node-pty';
 import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultBase, freshenBase, openWorktree, deleteWorktree, safeDeleteWorktree, fetchBranches, pullRequests, choicePullRequest, changesAsync, commitAll, pushBranch, pullRequest } from './worktrees.mjs';
 import * as saved from '../saved.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
+import { createAccounts, limitIn } from './accounts.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY, FINISHED_IDLE } from './worktree-gc.mjs';
 import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
@@ -503,16 +504,19 @@ function browserEnvFor(cwd) { try { return browsers.browserEnv(cwd); } catch { r
 // runs `npm install -g` instead. Sessions started here skip that check; codex updates as you install it.
 const quietCodex = (kind, command) => (kind === 'codex' && command ? command.replace(/^(\S*codex(?:\.cmd)?)(?=\s|$)/, '$1 -c check_for_update_on_startup=false') : command);
 
-async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = {} }) {
+async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = {}, account = null }) {
   await integrationSetup;
   if (shellPath === undefined) await shellPathReady; // first launch ever: the PATH a terminal would have
   command = quietCodex(kind, command);
   const keyed = withKeys(kind, command, apiKeys.envFor(kind)); // Settings > API keys
   command = keyed.command;
+  // Settings > Accounts: an agent with stacked logins starts on the first one that has room (accounts.mjs)
+  const acct = command && ['claude', 'codex'].includes(kind) && !keyed.env.ANTHROPIC_API_KEY && !keyed.env.OPENAI_API_KEY ? account || accounts.pick(kind) : null;
+  const acctEnv = acct ? accounts.envFor(kind, acct) : {};
   const id = String(nextPty++);
   const env = {
     ...cleanEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'synapse', LANG: process.env.LANG || 'en_US.UTF-8',
-    SYNAPSE_APP: '1', SYNAPSE_SESSION: id, ...browserEnvFor(cwd), ...keyed.env, ...extraEnv,
+    SYNAPSE_APP: '1', SYNAPSE_SESSION: id, ...browserEnvFor(cwd), ...keyed.env, ...acctEnv, ...extraEnv,
   };
   // exec so the pty's pid is the agent's own pid, which is how Synapse identifies it. Windows has no exec:
   // the agent is a child of cmd.exe there, matched back to this terminal through ptys.json (lib.mjs hostPid)
@@ -520,7 +524,7 @@ async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = 
     ? (command ? pty.spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', command], { name: 'xterm-256color', cols, rows, cwd, env, useConpty: true })
       : pty.spawn(SHELL, ['-NoLogo'], { name: 'xterm-256color', cols, rows, cwd, env, useConpty: true }))
     : pty.spawn(SHELL, command ? ['-lc', `exec ${command}`] : ['-l'], { name: 'xterm-256color', cols, rows, cwd, env });
-  const t = { p, cwd, kind, pid: p.pid, at: Date.now() };
+  const t = { p, cwd, kind, pid: p.pid, at: Date.now(), started: Date.now(), account: acct };
   // a shell keeps a copy of its screen here too, so the phone can show it (agents show their chat instead)
   if (kind === 'shell' && !command) {
     t.screen = new headless.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
@@ -1267,6 +1271,42 @@ handle('keys:set', ({ id, key }) => apiKeys.set(String(id || ''), String(key || 
 handle('keys:remove', ({ id }) => apiKeys.remove(String(id || '')));
 handle('keys:use', ({ id, agent, on }) => apiKeys.use(String(id || ''), String(agent || ''), !!on));
 handle('keys:check', ({ id }) => apiKeys.recheck(String(id || '')));
+// Settings > Accounts: stacked Claude Code and Codex logins (accounts.mjs)
+// cleanEnv: the PATH a terminal has, so `claude` and `codex` are found
+const accounts = createAccounts({ dataDir: DATA, baseEnv: () => cleanEnv(), cli: (kind) => (kind === 'claude' ? CLAUDE_CLI : 'codex') });
+handle('accounts:list', ({ fresh }) => accounts.list({ fresh: !!fresh }));
+handle('accounts:add', ({ kind }) => {
+  if (!['claude', 'codex'].includes(kind)) throw new Error('Accounts can be stacked for Claude Code and Codex.');
+  // the agent's own sign-in opens the browser; its link goes to the window too, in case the browser did not open
+  const { id, done } = accounts.add(kind, { onUrl: (url) => win?.webContents.send('accounts:login', { id, kind, url }) });
+  done.then((a) => win?.webContents.send('accounts:login', { id, kind, done: true, email: a.email }), (e) => win?.webContents.send('accounts:login', { id, kind, error: e.message }));
+  return { id };
+});
+handle('accounts:code', ({ id, code }) => accounts.code(String(id || ''), String(code || '').slice(0, 2000)));
+handle('accounts:cancel', ({ id }) => accounts.cancel(String(id || '')));
+handle('accounts:remove', ({ kind, id }) => accounts.remove(String(kind || ''), String(id || '')));
+handle('accounts:move', ({ kind, id, by }) => accounts.move(String(kind || ''), String(id || ''), Number(by) || 0));
+handle('accounts:auto', ({ on }) => accounts.setAuto(!!on));
+handle('accounts:clear', ({ kind, id }) => accounts.clearLimit(String(kind || ''), String(id || '')));
+// A session that hit its usage limit (its transcript ends on the limit error): rest that account until it resets and
+// tell the window, which moves the conversation to the next account in the stack (renderer accountLimit)
+function watchLimits() {
+  const byPty = agentsByPty();
+  for (const [id, t] of ptys) {
+    if (!t.account || t.movedOff) continue;
+    const a = byPty[id];
+    if (!a?.transcript) continue;
+    const hit = limitIn(a.transcript, t.kind === 'codex' ? 'codex' : 'claude');
+    if (!hit || hit.at < t.started - 5000 || t.limitAt === hit.at) continue;
+    t.limitAt = hit.at;
+    const r = accounts.limited(t.kind, t.account, hit.resetAt);
+    if (r.next && r.auto) t.movedOff = true;
+    const msg = { id, kind: t.kind, from: accounts.label(t.kind, t.account), until: r.until, next: r.next, nextLabel: r.next ? accounts.label(t.kind, r.next) : '', auto: r.auto };
+    win?.webContents.send('accounts:limit', msg);
+    if (!win?.isFocused() && Notification.isSupported()) new Notification({ title: `${t.kind === 'codex' ? 'Codex' : 'Claude'} hit its usage limit`, body: msg.next && msg.auto ? `Continuing on ${msg.nextLabel}.` : 'Add another account in Settings > Accounts to keep going.', silent: true }).show();
+  }
+}
+setInterval(watchLimits, 4000);
 // images and video for the agents (media.mjs, synapse_image / synapse_video), made with the OpenAI or Gemini key
 const media = createMedia({ dataDir: DATA, keyFor: (p) => apiKeys.secret(p), cwdOf: (id) => listAgents().find((a) => a.id === id)?.cwd || null,
   // tests: a stand-in for the providers (a module whose default export is a fetch)
@@ -1337,11 +1377,13 @@ function foreground(id) {
 handle('pty:resize', ({ id, cols, rows }) => { try { ptys.get(id)?.p.resize(cols, rows); ptys.get(id)?.screen?.resize(cols, rows); } catch {} });
 handle('pty:kill', ({ id }) => { ptys.get(id)?.p.kill(); });
 handle('fork:spawn', (a) => spawnFork(a));
-handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune }) => {
+handle('pty:restore', async ({ cwd, kind, resume, cols, rows, model, tune, prompt }) => {
   if (!fs.existsSync(cwd)) throw new Error(`${cwd} is gone`);
   // a model switch in a thread: the same conversation, started again on the model picked (withModel)
-  if (model) { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env }); }
-  return spawnPty({ cwd, kind, command: resumeCommand(kind, resume, config().profiles), cols, rows });
+  const m = model ? withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}) : { command: resumeCommand(kind, resume, config().profiles), env: {} };
+  const r = await spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env });
+  if (typeof prompt === 'string' && prompt.trim()) prefill(r.id, prompt.slice(0, 12000), true); // moved to another account: carry on
+  return r;
 });
 // the open sessions, so a restart (or a rebuilt app) can bring them back; the renderer owns the shape
 handle('sessions:load', () => readJSON(SESSIONS, null));
