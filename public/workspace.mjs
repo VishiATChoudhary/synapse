@@ -495,6 +495,7 @@ function initialize() {
       if (message?.type === 'synapse:pane-navigate' && byId.has(message.id)) navigate('session', message.id);
       if (message?.type === 'synapse:pane-command') {
         if (message.command === 'sidebar') setSidebar(!sidebarOpen);
+        if (message.command === 'inspector') toggleInspector();
         if (message.command === 'search') openSearch();
         if (message.command === 'canvas') navigate(view === 'canvas' ? 'session' : 'canvas', selectedId);
       }
@@ -623,6 +624,7 @@ function initialize() {
       else if (message.key === 'k') openSearch();
       else if (message.key === 'n' && !message.shift) connectAgent();
       else if (message.key === 't') showNew(null, 'shell');
+      else if (message.key === 'l' && !message.shift) toggleInspector();
       else if (message.shift && (message.key === 'w' || message.key === 's')) moveSelection(message.key === 'w' ? -1 : 1);
     }
     if (message?.type === 'synapse:canvas-action') sendCanvas(message.action);
@@ -965,13 +967,13 @@ function initialize() {
     for (const el of keep.values()) leaveNotif(el);
     const more = notifs.length - shown.length;
     let foot = root.querySelector('.ntf-foot');
-    if (notifOpen && notifs.length > 1) {
-      if (!foot) { foot = document.createElement('div'); foot.className = 'ntf-foot'; foot.innerHTML = '<span></span><button type="button" class="text-button ntf-clear">Clear all</button>'; root.appendChild(foot); }
-      foot.querySelector('span').textContent = more > 0 ? `${more} more` : '';
-      foot.style.transform = `translateY(${shown.length * (62 + NOTIF_GAP)}px)`;
-    } else foot?.remove();
+    // "Clear all" sits under the stack whenever it is on screen (pinned, peeking or fanned out), even for one
+    const stackH = notifOpen ? shown.length * (62 + NOTIF_GAP) : 62 + (Math.min(shown.length, NOTIF_SHOWN) - 1) * NOTIF_PEEK + NOTIF_GAP;
+    if (!foot) { foot = document.createElement('div'); foot.className = 'ntf-foot'; foot.innerHTML = '<span></span><button type="button" class="text-button ntf-clear">Clear all</button>'; root.appendChild(foot); }
+    foot.querySelector('span').textContent = more > 0 ? `${more} more` : '';
+    foot.style.transform = `translateY(${stackH}px)`;
     notifMoved();
-    root.style.setProperty('--ntf-h', `${notifOpen ? shown.length * (62 + NOTIF_GAP) + (notifs.length > 1 ? 30 : 0) : 62 + (Math.min(shown.length, NOTIF_SHOWN) - 1) * NOTIF_PEEK}px`);
+    root.style.setProperty('--ntf-h', `${stackH + 30}px`);
   }
   // the stack floats over the page: a docked terminal (a native layer) leaves a hole for it and the agent browser
   // steps aside while they overlap, or they would hide it. Measured once the height has settled.
@@ -1008,6 +1010,8 @@ function initialize() {
       if (el && e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); }
       if (el && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); el.querySelector('.ntf-x').click(); }
     });
+    // right-click the bell: clear them all
+    $('notif-bell')?.addEventListener('contextmenu', (e) => { e.preventDefault(); notifs = []; notifsPinned = false; saveNotifs(); renderNotifs(); });
     $('notif-bell')?.addEventListener('click', () => {
       notifsPinned = !notifsPinned && notifs.length > 0;
       notifPeek = false; clearTimeout(notifPeekTimer);
@@ -2640,9 +2644,13 @@ function initialize() {
     if (notesShown === key) return;
     notesShown = key;
     if (notesData?.dir !== dir) {
+      // the tab switches at once (its highlight and an empty body), the notes follow when read
+      inspectorBody(agent).innerHTML = '<p class="inspector-note">Loading notes…</p>';
       try { notesData = { dir, ...(await api(`/api/notes?${new URLSearchParams({ dir })}`)) }; }
       catch (e) { notesShown = ''; inspectorBody(agent).innerHTML = `<p class="inspector-note">${escapeHtml(e.message)}</p>`; return; }
-      if (byId.get(selectedId) !== agent || inspectorTab !== 'notes') return;
+      // by id: the agent object is replaced whenever its state refreshes (a live browser does that all the time)
+      if (selectedId !== agent.id || inspectorTab !== 'notes') { if (notesShown === key) notesShown = ''; return; }
+      agent = byId.get(selectedId) || agent;
     }
     const n = notesData, shared = n.shared, view = shared ? notesView : 'local';
     const project = n.root.split(/[\\/]/).filter(Boolean).pop() || n.root;
@@ -4501,7 +4509,9 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('jump-latest').onclick = () => { $('thread-scroll').scrollTop = $('thread-scroll').scrollHeight; $('jump-latest').hidden = true; };
   $('sidebar-toggle').onclick = () => { setSidebar(!sidebarOpen); if (narrow.matches && sidebarOpen) $('sidebar-close').focus(); };
   $('sidebar-close').onclick = $('sidebar-scrim').onclick = () => { setSidebar(false); $('sidebar-toggle').focus(); };
-  $('context-toggle').onclick = () => { inspectorOpen = !inspectorOpen; setStorage('synapse-inspector', inspectorOpen ? 'open' : 'closed'); syncInspector(); };
+  // the panel on the right: its button, or ⌘L
+  function toggleInspector() { inspectorOpen = !inspectorOpen; setStorage('synapse-inspector', inspectorOpen ? 'open' : 'closed'); syncInspector(); }
+  $('context-toggle').onclick = toggleInspector;
   $('connect-agent').onclick = connectAgent;
   const runDesktop = (action, args = {}) => desktopCall(action, args).then(async (result) => {
     if (action === 'brain-chat') { desktop = await desktopCall('state'); applyState(rawState); navigate('session', result.id); }
@@ -4922,8 +4932,8 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const key = /^[a-z0-9]$/.test(named) || named === 'tab' || named === ',' ? named
       : /^(Key|Digit)/.test(event.code) ? event.code.slice(-1).toLowerCase() : { BracketLeft: '[', BracketRight: ']', Comma: ',' }[event.code] || named;
     const mod = event.metaKey || event.ctrlKey;
-    if (paneKey && ((mod && ['b', 'k', 'g'].includes(key)) || (mod && key === 'f' && !event.shiftKey) || (event.ctrlKey && key === 'tab'))) {
-      event.preventDefault(); parent.postMessage({ type: 'synapse:pane-command', command: key === 'b' ? 'sidebar' : ['g', 'tab'].includes(key) ? 'canvas' : 'search' }, location.origin); return;
+    if (paneKey && ((mod && ['b', 'k', 'g', 'l'].includes(key)) || (mod && key === 'f' && !event.shiftKey) || (event.ctrlKey && key === 'tab'))) {
+      event.preventDefault(); parent.postMessage({ type: 'synapse:pane-command', command: key === 'b' ? 'sidebar' : key === 'l' ? 'inspector' : ['g', 'tab'].includes(key) ? 'canvas' : 'search' }, location.origin); return;
     }
     if (embedded && ((event.ctrlKey && !event.metaKey && key === 'tab') || (mod && key === 'g'))) { event.preventDefault(); return; }
     if (embedded && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && /^[1-9]$/.test(key)) {
@@ -4938,6 +4948,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (key === ',') { event.preventDefault(); runDesktop('settings'); return; }
       if (key === 'j') { event.preventDefault(); toggleDrawer(); return; }
       if (key === 'b') { event.preventDefault(); setSidebar(!sidebarOpen); return; }
+      if (key === 'l' && !event.shiftKey && !event.altKey) { event.preventDefault(); toggleInspector(); return; }
       if (key === 'd') { event.preventDefault(); runDesktop('split', { id: selectedId, direction: event.shiftKey ? 'down' : 'right' }); return; }
       if (key === 'e') { event.preventDefault(); runDesktop('fork-tree', { id: selectedId }); return; }
       if (key === 'w') { event.preventDefault(); runDesktop('close', { id: selectedId }); return; }
