@@ -405,7 +405,8 @@ const hueOf = (text) => { let h = 0; for (const c of String(text)) h = (h * 31 +
 const tagIcon = (t) => (t.type === 'agent' ? `<span class="tag-ico" data-logo="${escapeHtml(t.kind || '')}" aria-hidden="true"></span>`
   : t.type === 'person' ? `<span class="tag-ico person" style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})" aria-hidden="true">${escapeHtml(badgeText(t.name || t.handle))}</span>`
   : `<span class="tag-ico web" aria-hidden="true">${icon('globe')}</span>`);
-const tagChip = (t) => `<span class="mention ${t.type === 'person' ? 'person' : t.type === 'agent' ? 'agent' : 'web'}"${t.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})"` : ''}>${tagIcon(t)}@${escapeHtml(t.handle)}</span>`;
+// the handle sits in its own span so a long one ends in … inside the pill; hovering shows the tag's card (tagCard)
+const tagChip = (t) => `<span class="mention ${t.type === 'person' ? 'person' : t.type === 'agent' ? 'agent' : 'web'}" data-tag="${escapeHtml(t.handle)}"${t.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(t.handle)})"` : ''}>${tagIcon(t)}<span class="tag-text">@${escapeHtml(t.handle)}</span></span>`;
 // a project without a GitHub picture gets its own soft gradient (two nearby hues and a light spot), never letters
 const gradientOf = (text) => {
   const h = hueOf(text), h2 = (h + 35 + (h % 50)) % 360, x = 20 + (h % 45), y = 15 + ((h >> 2) % 40);
@@ -4466,6 +4467,76 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (a) return { type: 'agent', handle: a[0], kind: a[1].kind };
     return [...webHandles().keys()].some((k) => k.toLowerCase() === h) ? { type: 'web', handle } : null;
   };
+  // ---- the tag card: hovering a tag (in the composer notes, the @ menu or the thread) shows what it points at.
+  // Agents and people come from what the window already has (no wait); a browser tab shows its title and address at
+  // once and its picture when Synapse Browser has taken it (web:shot, one small capture, kept for 20s).
+  const tagCardEl = document.createElement('div');
+  tagCardEl.className = 'tag-card'; tagCardEl.id = 'tag-card'; tagCardEl.hidden = true; tagCardEl.setAttribute('role', 'tooltip');
+  document.body.append(tagCardEl);
+  let tagCardFor = null, tagCardTimer = 0, tagCardHide = 0;
+  const hostOfUrl = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u || ''; } };
+  const tabFace = (tab) => `<span class="tag-card-fav">${tab.icon ? `<img src="${escapeHtml(tab.icon)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : icon('globe')}</span>`;
+  function tagCardHtml(handle) {
+    const h = handle.toLowerCase();
+    const web = [...webHandles()].find(([k]) => k.toLowerCase() === h)?.[1];
+    if (web?.type === 'tab') {
+      const t = web.tab;
+      return { html: `<div class="tag-card-shot" data-shot="${escapeHtml(t.id)}"><span class="tag-card-shot-empty">${tabFace(t)}</span></div><div class="tag-card-body">${tabFace(t)}<div class="tag-card-text"><strong>${escapeHtml(t.title || hostOfUrl(t.url))}</strong><span>${escapeHtml(hostOfUrl(t.url))}${t.group ? ` · ${escapeHtml(t.group)}` : ''}</span></div></div>`, shot: t.id };
+    }
+    if (web?.type === 'group') {
+      return { html: `<div class="tag-card-shot" data-shot="${escapeHtml(web.tabs[0]?.id || '')}"><span class="tag-card-shot-empty">${icon('globe')}</span></div><div class="tag-card-body"><span class="tag-card-fav">${icon('globe')}</span><div class="tag-card-text"><strong>${escapeHtml(web.name)}</strong><span>tab group · ${web.tabs.length} page${web.tabs.length === 1 ? '' : 's'}</span></div></div><ul class="tag-card-list">${web.tabs.slice(0, 5).map((t) => `<li>${tabFace(t)}<span>${escapeHtml(t.title || hostOfUrl(t.url))}</span></li>`).join('')}${web.tabs.length > 5 ? `<li class="more">and ${web.tabs.length - 5} more</li>` : ''}</ul>`, shot: web.tabs[0]?.id };
+    }
+    const t = resolveTag(handle);
+    if (t?.type === 'agent') {
+      const a = [...agentHandles(state.agents.filter((x) => x.kind !== 'shell').sort((x, y) => String(x.id).localeCompare(String(y.id))), knownFriends().map((x) => x.handle))].find(([k]) => k.toLowerCase() === h)?.[1];
+      if (!a) return null;
+      const where = [a.project, a.worktreeHome ? '' : a.worktreeName].filter(Boolean).join(' · ');
+      return { html: `<div class="tag-card-body">${tagIcon({ type: 'agent', kind: a.kind }).replace('tag-ico', 'tag-ico big')}<div class="tag-card-text"><strong>${escapeHtml(titleOf(a))}</strong><span>${escapeHtml(kindName(a))}${where ? ` · ${escapeHtml(where)}` : ''}</span></div><span class="tag-card-state" data-state="${escapeHtml(a.status || '')}">${escapeHtml(activityLabel(a))}</span></div>${a.preview ? `<p class="tag-card-preview">${escapeHtml(String(a.preview).slice(0, 220))}</p>` : ''}${a.lastActivity ? `<p class="tag-card-foot">Last active ${escapeHtml(relativeTime(a.lastActivity))}</p>` : ''}` };
+    }
+    if (t?.type === 'person') {
+      const p = knownFriends().find((x) => x.handle.toLowerCase() === h);
+      return { html: `<div class="tag-card-body">${tagIcon(t).replace('tag-ico', 'tag-ico big')}<div class="tag-card-text"><strong>${escapeHtml(p?.name || t.handle)}</strong><span>@${escapeHtml(t.handle)} · friend</span></div></div>` };
+    }
+    return null;
+  }
+  // the composer notes redraw as you type: a tag that was redrawn is found again by its handle
+  const liveTag = (anchor) => (anchor?.isConnected ? anchor : [...document.querySelectorAll('[data-tag]')].find((e) => e.dataset.tag === anchor?.dataset.tag && e.offsetParent) || null);
+  function placeTagCard(anchor) {
+    anchor = liveTag(anchor);
+    if (!anchor) return hideTagCard();
+    const r = anchor.getBoundingClientRect(), w = tagCardEl.offsetWidth, hgt = tagCardEl.offsetHeight;
+    const left = Math.max(8, Math.min(innerWidth - w - 8, r.left));
+    const above = r.top - hgt - 8 >= 8;
+    tagCardEl.style.left = `${left}px`; tagCardEl.style.top = `${above ? r.top - hgt - 8 : Math.min(innerHeight - hgt - 8, r.bottom + 8)}px`;
+  }
+  async function showTagCard(anchor) {
+    const handle = anchor.dataset.tag, card = handle && tagCardHtml(handle);
+    if (!card || !liveTag(anchor)) return;
+    tagCardFor = anchor;
+    tagCardEl.innerHTML = card.html; tagCardEl.dataset.kind = card.shot ? 'web' : 'plain'; tagCardEl.hidden = false;
+    placeTagCard(anchor);
+    if (!card.shot || !embedded) return;
+    const r = await desktopCall('browser-shot', { id: card.shot }).catch(() => null);
+    const box = tagCardEl.querySelector(`[data-shot="${CSS.escape(card.shot)}"]`);
+    if (tagCardFor !== anchor || !box) return;
+    if (r?.image) { box.innerHTML = `<img src="${r.image}" alt="">`; box.classList.add('has-shot'); }
+    else box.classList.add('asleep');
+    placeTagCard(anchor);
+  }
+  function hideTagCard() { clearTimeout(tagCardTimer); tagCardFor = null; tagCardEl.hidden = true; }
+  document.addEventListener('mouseover', (event) => {
+    const tag = event.target.closest?.('[data-tag]');
+    if (!tag || tag === tagCardFor || (!tagCardEl.hidden && tag.dataset.tag === tagCardFor?.dataset.tag)) { clearTimeout(tagCardHide); return; }
+    clearTimeout(tagCardTimer); clearTimeout(tagCardHide);
+    tagCardTimer = setTimeout(() => showTagCard(tag), tagCardEl.hidden ? 280 : 60); // one card open: the next shows at once
+  });
+  document.addEventListener('mouseout', (event) => {
+    const tag = event.target.closest?.('[data-tag]');
+    if (!tag || tag.contains(event.relatedTarget)) return;
+    clearTimeout(tagCardTimer); tagCardHide = setTimeout(hideTagCard, 120);
+  });
+  addEventListener('scroll', hideTagCard, true); addEventListener('blur', hideTagCard);
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') hideTagCard(); }, true);
   // the agents of yours tagged in a message; sending connects each of them with this agent both ways
   function taggedAgents(text) {
     const mine = myAgents(), out = new Map();
@@ -4522,7 +4593,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const head = group !== last ? `<p class="mention-head">${heads[group]}</p>` : '';
       last = group;
       const tag = o.type === 'friend' ? { type: 'person', handle: o.handle, name: o.friend.name } : o.type === 'agent' ? { type: 'agent', handle: o.handle, kind: o.agent.kind } : { type: 'web', handle: o.handle };
-      const option = (name, extra) => `${head}<button type="button" class="mention-option ${tag.type}" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}"${tag.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(o.handle)})"` : ''}>${tagIcon(tag)}<span class="mention-main"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span></span><small>${extra}</small></button>`;
+      const option = (name, extra) => `${head}<button type="button" class="mention-option ${tag.type}" role="option" aria-selected="${i === mentionIndex}" data-mention-pick="${escapeHtml(o.handle)}" data-tag="${escapeHtml(o.handle)}"${tag.type === 'person' ? ` style="--badge: oklch(70% 0.12 ${hueOf(o.handle)})"` : ''}>${tagIcon(tag)}<span class="mention-main"><strong>${escapeHtml(name)}</strong><span>@${escapeHtml(o.handle)}</span></span><small>${extra}</small></button>`;
       if (o.type === 'tab') { let host = ''; try { host = new URL(o.web.tab.url).host; } catch {} return option(o.web.tab.title || host, `${escapeHtml(host)}${o.web.tab.group ? ` · ${escapeHtml(o.web.tab.group)}` : ''}`); }
       if (o.type === 'group') return option(o.web.name, `tab group · ${o.web.tabs.length} page${o.web.tabs.length === 1 ? '' : 's'}`);
       if (o.type === 'agent') return option(titleOf(o.agent), `${escapeHtml(titleOf(o.agent) === o.agent.name ? kindName(o.agent) : o.agent.name)}${o.local ? '' : ` · ${escapeHtml(o.agent.project || '')}`} · ${activityLabel(o.agent).toLowerCase()}`);

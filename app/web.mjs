@@ -617,9 +617,29 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
     })).then((r) => r.filter(Boolean));
   }
 
+  // a tagged tab's look, for the hover card in the chat: a small JPEG, taken only when asked and kept for 20s so
+  // moving the pointer over and off a tag costs one capture. A sleeping or hidden tab keeps its last good picture.
+  const shots = new Map();
+  async function shot(id) {
+    const t = [...browsers].flatMap((b) => b.tabs()).find((x) => x.id === id);
+    if (!t) return null;
+    const card = { id, title: t.title || hostOf(t.url), url: t.url, group: t.group || null, icon: t.icon || null };
+    const had = shots.get(id);
+    if (had && had.url === t.url && Date.now() - had.at < 20_000) return { ...card, image: had.image };
+    let image = had?.url === t.url ? had.image : null;
+    if (alive(t)) try {
+      const img = await Promise.race([t.view.webContents.capturePage(), new Promise((r) => setTimeout(() => r(null), 1500))]);
+      if (img && !img.isEmpty()) {
+        image = `data:image/jpeg;base64,${img.resize({ width: 480, quality: 'good' }).toJPEG(72).toString('base64')}`;
+        shots.set(id, { url: t.url, at: Date.now(), image });
+      }
+    } catch {}
+    return { ...card, image };
+  }
+
   app.whenReady().then(() => { for (const u of pending.splice(0)) main.open(u); });
   let quitting = false; app.on('before-quit', () => { quitting = true; });
   // bring forward the window an agent's pages are in
   const showAgent = (id) => { const b = [...browsers].find((x) => x.isOpen() && x.tabs().some((t) => t.owner?.id === id)); if (b) b.focus(); return !!b; };
-  return { refresh: pushAll, showAgent, open: (url) => main.open(url), adopt, adoptAll, release, list, read, importCookies, clear: clearData, applySettings, stats, isOpen: () => [...browsers].some((b) => b.isOpen()), flush: () => main.saveNow() };
+  return { refresh: pushAll, showAgent, open: (url) => main.open(url), adopt, adoptAll, release, list, read, shot, importCookies, clear: clearData, applySettings, stats, isOpen: () => [...browsers].some((b) => b.isOpen()), flush: () => main.saveNow() };
 }
