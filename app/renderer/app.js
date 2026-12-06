@@ -613,7 +613,8 @@ async function brainChat(args = {}) {
   const model = typeof args.model === 'string' && args.model ? args.model.slice(0, 160) : null;
   const account = typeof args.account === 'string' ? args.account.slice(0, 80) : undefined;
   let made;
-  if (op === 'new') made = await startBrain({ kind, model, account });
+  const prompt = typeof args.prompt === 'string' && args.prompt.trim() ? args.prompt.slice(0, 12000) : null;
+  if (op === 'new') made = await startBrain({ kind, model, account, prompt });
   else if (op === 'clear') {
     const all = orchSessions();
     const old = all.find(({ x }) => `desktop-${x.key}` === id || x.key === id) || (id ? null : all.find(({ s }) => s.id === M.focused) || all[0]);
@@ -695,6 +696,31 @@ async function orchAct(action, args) {
       }));
       const projects = M.projects.map((p) => ({ project: p.label, path: p.path, worktrees: p.worktrees.map((w) => ({ name: w.name, branch: w.branch || null, path: w.path, main: !!w.home, sessions: sessions.filter((x) => x.cwd === w.path).length })) }));
       return { projects, sessions, agents: profileOrder().filter((k) => k !== 'shell') };
+    }
+    case 'quick-data': {
+      const focused = M.slots.find((s) => s.id === M.focused), here = focused && worktreeOf(focused.worktree);
+      return {
+        brain: { on: !!M.orchestrator?.on, kind: M.orchestrator?.kind || 'claude' },
+        projects: M.projects.map((p) => ({ label: p.label, path: p.path })),
+        current: here && !focused.sessions.some((x) => x.orchestrator) ? here.project.path : null,
+        agents: profileOrder().filter((k) => k !== 'shell').map((k) => ({ kind: k, label: M.profiles[k]?.label || k })),
+      };
+    }
+    case 'quick-models': return synapse.models(String(args.kind || ''));
+    case 'quick-send': {
+      const prompt = String(args.prompt || '').trim();
+      if (!prompt) throw new Error('Type something first.');
+      const model = typeof args.model === 'string' && args.model ? args.model : null;
+      let id;
+      if (args.to === 'brain') id = (await brainChat({ op: 'new', kind: args.kind, model, prompt })).id;
+      else {
+        const p = M.projects.find((q) => q.path === args.project);
+        if (!p) throw new Error('Pick a project.');
+        id = (await orchStart(p.path, { kind: args.kind, prompt, model })).id;
+      }
+      const s = M.slots.find((q) => q.sessions.some((x) => `desktop-${x.key}` === id));
+      if (s) selectSession(s, s.sessions.find((x) => `desktop-${x.key}` === id)?.id);
+      return { id };
     }
     case 'find': { const { x, a } = orchFind(args.session); return { id: `desktop-${x.key}`, synapseId: a?.synapseId || null, name: a?.name || x.title, kind: x.kind, exited: !!x.exited }; }
     case 'start': { const { w } = orchPlace(args); return orchStart(w.path, args); }
@@ -832,11 +858,14 @@ async function orchAct(action, args) {
     default: throw new Error(`Unknown orchestrator action "${action}".`);
   }
 }
+// Quick chat (⌥S, app/main.mjs): where a prompt can go, the models, and sending it
+const QUICK_ACTIONS = new Set(['quick-data', 'quick-models', 'quick-send']);
 const CLI_ACTIONS = new Set(['sessions', 'start', 'prompt', 'close', 'worktree-open', 'worktrees', 'worktree-close', 'project-add', 'project-create', 'project-clone']);
 synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
   try {
     // the synapse CLI: projects and sessions only (no closing worktrees, connectors or settings from a shell)
     if (agent === 'synapse-cli') { if (!CLI_ACTIONS.has(String(action))) throw new Error(`The synapse CLI cannot do "${action}".`); }
+    else if (agent === 'synapse-quick') { if (!QUICK_ACTIONS.has(String(action))) throw new Error(`Quick chat cannot do "${action}".`); }
     else if (!orchSessions().some(({ x }) => !x.exited && M.agents[x.pty]?.synapseId === agent)) throw new Error('Only the Synapse Brain can use this tool.');
     const value = await orchAct(String(action), args || {});
     await synapse.orchestrator.reply({ id, value: value ?? null });

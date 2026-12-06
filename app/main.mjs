@@ -1,7 +1,7 @@
 // Synapse desktop: Electron main process.
 // Owns the PTYs, reads Synapse state from ~/.synapse through lib.mjs, watches fork requests
 // filed by the prompt hook, and pushes everything to the renderer over IPC.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, safeStorage, screen, shell, systemPreferences } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1363,6 +1363,47 @@ const agentId = (v) => { const id = String(v || ''); if (!id || id.length > 200)
 const orchestrator = createOrchestrator({ dataDir: DATA, getWin: () => win });
 const orchestratorOut = (c) => ({ on: !!c.orchestrator?.on, kind: Object.hasOwn(c.profiles || {}, c.orchestrator?.kind) && c.orchestrator.kind !== 'shell' ? c.orchestrator.kind : Object.hasOwn(c.profiles || {}, 'claude') ? 'claude' : Object.keys(c.profiles || {}).find((k) => k !== 'shell') || 'claude' });
 handle('orchestrator:folder', () => orchestrator.folder());
+
+// ---- Quick chat: ⌥S from anywhere opens a small floating box (renderer/quick.html). A prompt goes to a new Brain chat,
+// or to a new session of an agent in a project, on the model you pick; then the main window shows that chat.
+let quickWin = null;
+function quickWindow() {
+  if (quickWin && !quickWin.isDestroyed()) return quickWin;
+  quickWin = new BrowserWindow({
+    width: 720, height: 300, show: false, frame: false, transparent: true, resizable: false, movable: true, alwaysOnTop: true,
+    skipTaskbar: true, fullscreenable: false, minimizable: false, maximizable: false, hasShadow: false, backgroundColor: '#00000000',
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
+    webPreferences: { preload: path.join(ROOT, 'quick-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  quickWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  quickWin.loadFile(path.join(ROOT, 'renderer', 'quick.html'));
+  quickWin.on('blur', () => { if (!quickWin.webContents.isDevToolsOpened()) quickWin.hide(); });
+  quickWin.on('closed', () => { quickWin = null; });
+  return quickWin;
+}
+function toggleQuick() {
+  const q = quickWindow();
+  if (q.isVisible() && q.isFocused()) { q.hide(); return; }
+  // on the screen the pointer is on, a third of the way down, like Spotlight
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, [w] = q.getSize();
+  q.setPosition(Math.round(d.x + (d.width - w) / 2), Math.round(d.y + d.height * 0.22));
+  const show = () => { app.focus({ steal: true }); q.show(); q.focus(); q.webContents.send('quick:open', { theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light' }); };
+  if (q.webContents.isLoading()) q.webContents.once('did-finish-load', show); else show();
+}
+ipcMain.handle('quick:call', async (event, { action, args } = {}) => {
+  if (!quickWin || event.sender !== quickWin.webContents) return { ok: false, error: 'Untrusted frame.' };
+  try {
+    if (!win || win.isDestroyed()) createWindow({ show: false });
+    const value = await orchestrator.ask('synapse-quick', String(action), args || {});
+    if (action === 'quick-send') { quickWin.hide(); win.show(); win.focus(); }
+    return { ok: true, value };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('quick:hide', (event) => { if (quickWin && event.sender === quickWin.webContents) quickWin.hide(); });
+app.whenReady().then(() => {
+  try { if (!globalShortcut.register('Alt+S', toggleQuick)) console.warn('quick chat: ⌥S is taken by another app'); } catch (e) { console.warn('quick chat:', e.message); }
+});
+app.on('will-quit', () => { try { globalShortcut.unregister('Alt+S'); } catch {} });
 handle('cli:status', () => cliStatus());
 handle('cli:install', () => cliInstall());
 handle('orchestrator:agent', ({ id }) => orchestrator.setAgent(id));
