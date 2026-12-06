@@ -3046,15 +3046,34 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     const working = ['busy', 'waiting', 'needs_input'].includes(agent.status);
     const result = [], byAt = new Map(turns.map((t) => [t.at, t]));
+    // what the agent writes stays in view, in order: only its runs of tool calls fold away (between two texts, one fold
+    // each). Folding everything before the last answer hid what it said along the way (the "half the output" bug).
+    const isText = (item) => !item.message.tool;
+    const runs = (items) => { // [{ tools: [...] } | { text: item }] in order
+      const list = [];
+      for (const item of items) {
+        if (isText(item)) list.push({ text: item });
+        else if (list.at(-1)?.tools) list.at(-1).tools.push(item);
+        else list.push({ tools: [item] });
+      }
+      return list;
+    };
     const emit = (t, last) => {
-      const answerAt = t.items.findLastIndex((item) => !item.message.tool && item.message.type === 'transcript' && item.message.role !== 'user');
+      const answerAt = t.items.findLastIndex((item) => isText(item) && item.message.type === 'transcript' && item.message.role !== 'user');
       // the agent turned busy after this turn's last entry, and the turn has its answer: the work belongs to a
       // message not in the transcript yet (just sent). This turn stays as it was and the live line follows it.
       const since = busySince.get(agent.id) || 0, lastTime = t.items.at(-1)?.message.time || t.start || 0;
       const pending = last && working && answerAt >= 0 && since && lastTime && since > lastTime + 1000;
-      if (last && working && !pending) { result.push(liveLine(`live:${t.at}`, t.items, t.start)); return; }
-      if (pending) { emitFinished(t, answerAt); result.push(liveLine('live:next', [], since)); return; }
-      emitFinished(t, answerAt);
+      if (last && working && !pending) {
+        // working: what it said so far shows, the steps since its last words make the live line
+        const list = runs(t.items), tail = list.at(-1)?.tools ? list.pop().tools : [];
+        emitRuns(list, t.start);
+        const lastText = [...list].reverse().find((r) => r.text)?.text;
+        result.push(liveLine(`live:${t.at}`, tail, lastText?.message.time || t.start));
+        return;
+      }
+      emitRuns(runs(t.items), t.start);
+      if (pending) result.push(liveLine('live:next', [], since));
     };
     const liveLine = (key, items, start) => {
       let el = existing.get(key);
@@ -3072,22 +3091,29 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       syncChildren(el.lastElementChild, items.map((item) => item.element));
       return el;
     };
-    const emitFinished = (t, answerAt) => {
-      const fold = answerAt < 1 ? [] : t.items.slice(0, answerAt);
-      if (!fold.length) { result.push(...t.items.map((item) => item.element)); return; }
-      const key = `work:${fold[0].message.key}`;
-      let el = existing.get(key);
-      if (!el) {
-        el = document.createElement('section'); el.className = 'work-fold'; el.dataset.messageKey = key;
-        el.innerHTML = `<button type="button" class="work-summary" data-work-toggle="${escapeHtml(key)}"><span class="work-label"></span>${icon('chevron-right')}</button><div class="work-body"></div>`;
+    // each run of steps: one fold ("Worked for 40s · 3 steps"), timed from the entry before it
+    const emitRuns = (list, start) => {
+      let before = start;
+      for (const r of list) {
+        if (r.text) { result.push(r.text.element); before = r.text.message.time || before; continue; }
+        const fold = r.tools, key = `work:${fold[0].message.key}`;
+        let el = existing.get(key);
+        if (!el) {
+          el = document.createElement('section'); el.className = 'work-fold'; el.dataset.messageKey = key;
+          el.innerHTML = `<button type="button" class="work-summary" data-work-toggle="${escapeHtml(key)}"><span class="work-label"></span>${icon('chevron-right')}</button><div class="work-body"></div>`;
+        }
+        // its time runs until what came next (the tool's line is written when it starts, not when it ends)
+        const next = list[list.indexOf(r) + 1]?.text?.message.time, end = next || fold.at(-1).message.time, n = fold.length;
+        const took = before && end - before >= 1000 ? ` · ${duration(end - before)}` : '';
+        const one = n === 1 && toolSummary(fold[0].message.text);
+        el.querySelector('.work-label').textContent = one ? `${`${one.verb} ${one.what || ''}`.trim()}${took}` : `${n} steps${took}`;
+        const open = openFolds.has(key);
+        el.querySelector('.work-summary').setAttribute('aria-expanded', String(open));
+        el.lastElementChild.hidden = !open;
+        syncChildren(el.lastElementChild, fold.map((item) => item.element));
+        result.push(el);
+        before = end || before;
       }
-      const end = t.items[answerAt].message.time, steps = fold.filter((item) => item.message.tool).length;
-      el.querySelector('.work-label').textContent = `${t.start && end > t.start ? `Worked for ${duration(end - t.start)}` : 'Worked'} · ${steps} step${steps === 1 ? '' : 's'}`;
-      const open = openFolds.has(key);
-      el.querySelector('.work-summary').setAttribute('aria-expanded', String(open));
-      el.lastElementChild.hidden = !open;
-      syncChildren(el.lastElementChild, fold.map((item) => item.element));
-      result.push(el, ...t.items.slice(answerAt).map((item) => item.element));
     };
     for (let i = 0; i <= out.length; i++) {
       const t = byAt.get(i);
@@ -3103,14 +3129,14 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const agent = byId.get(id);
     if (!agent || id === selectedId || prefetching.has(id) || agent.remote) return;
     const cached = recentCache.get(id);
-    if (cached && cached.activity === agent.lastActivity && cached.revision === state.messageRevision) return;
+    if (cached && cached.activity === agent.lastActivity && cached.at === agent.transcriptAt && cached.revision === state.messageRevision) return;
     prefetching.add(id);
-    const activity = agent.lastActivity, revision = state.messageRevision;
+    const activity = agent.lastActivity, at = agent.transcriptAt, revision = state.messageRevision;
     try {
       const data = agent.owned && !agent.backendId ? await desktopCall('output', { id })
         : await api(`/api/agents/${encodeURIComponent(agent.backendId || id)}/recent?limit=60`);
       if (agent.owned && !data.messages?.length && !data.chat?.length) Object.assign(data, await desktopCall('output', { id }));
-      if (id !== selectedId || !recentCache.has(id)) recentCache.set(id, { data, activity, revision, limit: 60, backend: agent.backendId, transcript: agent.transcript });
+      if (id !== selectedId || !recentCache.has(id)) recentCache.set(id, { data, activity, at, revision, limit: 60, backend: agent.backendId, transcript: agent.transcript });
       if (recentCache.size > 30) recentCache.delete(recentCache.keys().next().value);
       if (id === selectedId && view === 'session') renderTimeline();
     } catch {} finally { prefetching.delete(id); }
@@ -3133,8 +3159,9 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   }
   async function loadRecent(force = false) {
     const agent = byId.get(selectedId); if (view !== 'session' || !agent || (!paneKey && paneFrames.size && !$('split-view').hidden)) return;
-    const cached = recentCache.get(agent.id), revision = state.messageRevision, activity = agent.lastActivity;
-    if (!force && cached?.activity === activity && cached?.revision === revision && cached?.limit === limit && cached?.backend === agent.backendId && cached?.transcript === agent.transcript) return; // a new session's transcript is found after it starts
+    const cached = recentCache.get(agent.id), revision = state.messageRevision, activity = agent.lastActivity, at = agent.transcriptAt;
+    // the transcript's own time too: a reply written while the agent still works moves no other clock, so it was missed
+    if (!force && cached?.activity === activity && cached?.at === at && cached?.revision === revision && cached?.limit === limit && cached?.backend === agent.backendId && cached?.transcript === agent.transcript) return; // a new session's transcript is found after it starts
     if (recentTarget === agent.id) { recentDirty = true; return; }
     recentController?.abort(); recentController = new AbortController();
     const request = ++recentRequest, id = agent.id, requestedLimit = limit;
@@ -3150,7 +3177,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       const had = cached?.data?.messages?.length && cached.transcript === agent.transcript; // (a new transcript, after /clear, may be empty)
       if (had && (typeof data.terminal === 'string' || !data.messages?.length)) return;
       if (agent.owned && !data.messages?.length && !data.chat?.length) Object.assign(data, await desktopCall('output', { id }));
-      recentCache.delete(id); recentCache.set(id, { data, activity, revision, limit: requestedLimit, backend: agent.backendId, transcript: agent.transcript });
+      recentCache.delete(id); recentCache.set(id, { data, activity, at, revision, limit: requestedLimit, backend: agent.backendId, transcript: agent.transcript });
       if (paneKey) parent.postMessage({ type: 'synapse:pane-recent', id, cached: recentCache.get(id) }, location.origin);
       if (recentCache.size > 30) recentCache.delete(recentCache.keys().next().value);
       if (request === recentRequest && selectedId === id && view === 'session') { renderTimeline(); renderInspector(); }

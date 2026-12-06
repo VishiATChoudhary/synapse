@@ -90,11 +90,12 @@ if (!isMainThread) {
     try {
       const agents = listAgents().map((agent) => {
         let lastActivity = agent.updatedAt || agent.startedAt || 0;
-        let preview = '', title = '', fullTitle = '', model = '';
+        let preview = '', title = '', fullTitle = '', model = '', transcriptAt = 0;
         try {
           const file = transcriptFile(agent);
           const mtime = agent.format === 'demo' ? lastActivity : file && (transcriptTouched(agent) || fs.statSync(file).mtimeMs); // a SQLite store writes its -wal first
           if (mtime) {
+            transcriptAt = mtime; // the chat reloads on this: a reply written while the agent still works moves no other clock
             if (previews.get(agent.id)?.mtime !== mtime) {
               const { messages } = readAgentMessages(agent, null, { tailBytes: 120_000, minMessages: 1 });
               const said = Math.max(0, ...messages.map((m) => Date.parse(m.ts) || 0));
@@ -127,7 +128,7 @@ if (!isMainThread) {
           }
         } catch { /* A session may exit while its transcript is being scanned. */ }
         const project = projectOfAgent(agent), wt = project.worktree;
-        return { ...agent, project: project.label, projectKey: project.key, color: colorOf(project.key), projectAuto: project.autoLabel, frameKey: wt ? `${project.key}#${wt.path}` : project.key, frame: wt ? `${project.label} / ${wt.name}` : project.label, frameSub: wt?.name || null, worktreePath: wt?.path || (project.key.startsWith('project:') ? agent.cwd : project.key), worktreeName: wt?.name || 'Main checkout', worktreeHome: !wt, lastActivity, preview, title, fullTitle, model, modelName: model ? modelName(model) : '' };
+        return { ...agent, project: project.label, projectKey: project.key, color: colorOf(project.key), projectAuto: project.autoLabel, frameKey: wt ? `${project.key}#${wt.path}` : project.key, frame: wt ? `${project.label} / ${wt.name}` : project.label, frameSub: wt?.name || null, worktreePath: wt?.path || (project.key.startsWith('project:') ? agent.cwd : project.key), worktreeName: wt?.name || 'Main checkout', worktreeHome: !wt, lastActivity, transcriptAt, preview, title, fullTitle, model, modelName: model ? modelName(model) : '' };
       });
       const live = new Set(agents.map((agent) => agent.id));
       for (const id of previews.keys()) if (!live.has(id)) previews.delete(id);

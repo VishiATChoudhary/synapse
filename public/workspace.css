@@ -279,7 +279,7 @@ kbd { font: 500 var(--text-xs)/1.4 var(--font-body); color: var(--color-faint); 
 .tool-message summary > .icon:last-child { width: 12px; height: 12px; opacity: 0; transition: transform var(--dur-micro) var(--ease-out), opacity var(--dur-micro); }
 .tool-message summary:hover > .icon:last-child, .tool-message summary:focus-visible > .icon:last-child, .tool-message[open] summary > .icon:last-child { opacity: 1; }
 .tool-message[open] summary > .icon:last-child { transform: rotate(90deg); }
-.tool-message pre { margin: 4px 0 10px; padding: 10px 12px; background: var(--color-panel); border: 1px solid var(--color-border); color: var(--color-secondary); font: var(--text-xs)/1.6 var(--font-mono); white-space: pre-wrap; border-radius: var(--radius-sm); }
+.tool-message pre { margin: 4px 0 10px; padding: 10px 12px; background: var(--color-panel); border: 1px solid var(--color-border); color: var(--color-secondary); font: var(--text-xs)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-sm); max-height: min(50vh, 480px); overflow: auto; scrollbar-width: thin; }
 .tool-message .icon, .tool-line .icon { width: 14px; height: 14px; color: var(--color-faint); }
 .tool-line { display: flex; align-items: center; gap: 8px; min-height: 28px; margin: 4px 0; font-size: var(--text-base); color: var(--color-muted); line-height: 1.4; }
 .tool-verb { flex: none; color: var(--color-secondary); font-weight: 500; }
@@ -310,9 +310,12 @@ code .file-link { font: inherit; }
 .code-label { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 6px 0 12px; color: var(--color-muted); font: var(--text-xs) var(--font-body); border-bottom: 1px solid var(--color-border); }
 .code-label button { color: var(--color-muted); font: var(--text-xs) var(--font-body); padding: 3px 8px; border-radius: var(--radius-xs); }
 .code-label button:hover { color: var(--color-ink); background: var(--color-hover); }
-.md pre { margin: 0; padding: 12px 14px 14px; overflow-x: auto; }
-.md pre code { background: var(--color-transparent); color: var(--color-ink); padding: 0; white-space: pre; font-size: var(--text-sm); line-height: 1.65; border-radius: 0; }
-.md-table { max-width: 100%; overflow-x: auto; margin-block: 14px; border: 1px solid var(--color-border); border-radius: 10px; }
+/* a long block keeps its whole text but not the whole chat: past a screenful it scrolls inside itself */
+.md pre { margin: 0; padding: 12px 14px 14px; overflow: auto; max-height: min(65vh, 640px); scrollbar-width: thin; }
+/* long lines wrap: a sideways scroll hid most of each line (macOS hides the scrollbar), so a file or a LaTeX
+   paragraph looked cut off. Copy code still copies the lines as they are */
+.md pre code { background: var(--color-transparent); color: var(--color-ink); padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.65; border-radius: 0; }
+.md-table { max-width: 100%; overflow: auto; max-height: min(65vh, 640px); margin-block: 14px; border: 1px solid var(--color-border); border-radius: 10px; }
 .md table { border-collapse: collapse; text-align: start; font-size: var(--text-base); width: 100%; }
 .md th, .md td { border-bottom: 1px solid var(--color-border); padding: 7px 12px; text-align: start; }
 .md tr:last-child td { border-bottom: 0; }

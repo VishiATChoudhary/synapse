@@ -95,7 +95,7 @@ const broadcast = (event, data) => clients.forEach((c) => send(c, event, data));
 let lastSig = '';
 function broadcastState() {
   const s = state();
-  const sig = JSON.stringify([s.agents.map((a) => [a.id, a.status, a.name, a.lastActivity]), s.edges, s.messageRevision, s.talks, s.talkRequests]);
+  const sig = JSON.stringify([s.agents.map((a) => [a.id, a.status, a.name, a.lastActivity, a.transcriptAt]), s.edges, s.messageRevision, s.talks, s.talkRequests]);
   if (sig !== lastSig) { lastSig = sig; broadcast('state', s); }
 }
 const discoveryTimer = setInterval(async () => {
@@ -455,7 +455,9 @@ async function handleRequest(req, res) {
     const messages = expandHandoffs(readAgentMessages(a, null, { tailBytes: 600_000, minMessages: limit + 1 }).messages); // a thread another agent began (handoff.mjs)
     const chat = readJSON(FILES.messages, []).filter((m) => m.from === a.id || m.to === a.id).slice(-100);
     return json(res, 200, {
-      messages: messages.slice(-limit).map((m) => ({ ...m, text: m.text.slice(0, 16_000) })),
+      // the whole text: the chat wraps it and scrolls a long block inside itself; only a runaway message (over 2M
+      // characters) is cut, and says so
+      messages: messages.slice(-limit).map((m) => (m.text.length > 2_000_000 ? { ...m, text: `${m.text.slice(0, 2_000_000)}\n\n[… ${m.text.length - 2_000_000} more characters not shown]` } : m)),
       hasMore: messages.length > limit,
       chat: chat.map((m) => ({ ...m, outgoing: m.from === a.id })),
     });
