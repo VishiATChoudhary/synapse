@@ -143,7 +143,7 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
       on('found-in-page', (_e, r) => { if (find && active === t.id) { find.matches = r.matches; find.at = r.activeMatchOrdinal; push(); } });
       on('enter-html-full-screen', () => { t.full = true; place(); });
       on('leave-html-full-screen', () => { t.full = false; place(); });
-      on('render-process-gone', () => { if (!wc.isDestroyed()) wc.reload(); });
+      on('render-process-gone', () => { setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 500); });
       on('before-input-event', (e, input) => keys(e, input));
       on('context-menu', (_e, p) => contextMenu(t, p));
       wc.setWindowOpenHandler((d) => {

@@ -117,6 +117,17 @@ const remoteTimer = setInterval(() => {
 try { talk.recover(); } catch {}
 const talkTimer = setInterval(() => { talk.tick().catch(() => {}); rooms.tick().catch(() => {}); }, Number(process.env.SYNAPSE_SYNC_MS || 3000));
 
+// The hook only ever appends to the events log; nothing reads old lines, so keep it short (at start, then hourly)
+function trimEvents() {
+  try {
+    if (fs.statSync(FILES.events).size < 1 << 20) return;
+    const lines = fs.readFileSync(FILES.events, 'utf8').split('\n').filter(Boolean).slice(-1000);
+    const tmp = `${FILES.events}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${lines.join('\n')}\n`); fs.renameSync(tmp, FILES.events);
+  } catch {}
+}
+trimEvents();
+setInterval(trimEvents, 60 * 60_000).unref();
 // Context flow events written by the hook become edge pulses in the UI.
 let eventsSize = fs.existsSync(FILES.events) ? fs.statSync(FILES.events).size : 0;
 const flowTimer = setInterval(() => {

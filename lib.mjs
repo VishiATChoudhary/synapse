@@ -509,14 +509,18 @@ const KIND_ALIASES = { agy: 'antigravity' }; // the program's name when it diffe
 const RUNTIMES = new Set(['node', 'bun', 'deno', 'bash', 'sh', 'zsh', 'python', 'python3']);
 const SKIP_SUBCOMMANDS = new Set(['mcp', 'mcp-server', 'app-server', 'login', 'logout', 'daemon', 'host', 'serve', 'proto', '--version', '-v', 'update', 'completion']);
 
+// one ps per moment: a discovery pass asks more than once, and each ps blocks the server
+let psTable = { at: 0, rows: [] };
 function processTable() {
   if (WIN) return winProcessTable();
+  if (Date.now() - psTable.at < 400) return psTable.rows;
   // lstart is five tokens, e.g. "Wed Oct 14 23:52:13 2026"
   const rows = [];
   for (const line of sh('ps', ['-axo', 'pid=,ppid=,pcpu=,lstart=,command=']).split('\n')) {
     const m = line.match(/^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/);
     if (m) rows.push({ pid: +m[1], ppid: +m[2], cpu: +m[3], start: Date.parse(m[4]), cmd: m[5] });
   }
+  psTable = { at: Date.now(), rows };
   return rows;
 }
 
@@ -556,14 +560,28 @@ function kindOf(cmd) {
   return base;
 }
 
-function cwds(pids) {
+// an agent's folder never changes while it runs: lsof only for processes not seen before (pid + start time, as pids get reused)
+const cwdCache = new Map();
+function cwds(pids, starts = new Map()) {
   const out = new Map();
   if (!pids.length) return out;
-  if (WIN) { // no lsof: an agent in one of the app's terminals has that terminal's folder
-    const terms = readJSON(FILES.ptys, {});
-    for (const pid of pids) { const host = hostPid(pid); if (terms[host]) out.set(pid, terms[host]); }
+  if (!WIN) {
+    const key = (pid) => `${pid}:${starts.get(pid) || 0}`;
+    const fresh = pids.filter((pid) => !cwdCache.has(key(pid)));
+    const found = fresh.length ? lsofCwds(fresh) : new Map();
+    for (const pid of fresh) if (found.has(pid)) cwdCache.set(key(pid), found.get(pid));
+    const keep = new Set(pids.map(key));
+    for (const k of cwdCache.keys()) if (!keep.has(k)) cwdCache.delete(k);
+    for (const pid of pids) if (cwdCache.has(key(pid))) out.set(pid, cwdCache.get(key(pid)));
     return out;
   }
+  // Windows has no lsof: an agent in one of the app's terminals has that terminal's folder
+  const terms = readJSON(FILES.ptys, {});
+  for (const pid of pids) { const host = hostPid(pid); if (terms[host]) out.set(pid, terms[host]); }
+  return out;
+}
+function lsofCwds(pids) {
+  const out = new Map();
   let pid = null;
   for (const l of sh('lsof', ['-a', '-d', 'cwd', '-Fn', '-p', pids.join(',')]).split('\n')) {
     if (l[0] === 'p') pid = +l.slice(1);
@@ -819,7 +837,7 @@ function processAgents() {
     return (byPid.get(pid)?.cpu || 0) + (kids.get(pid) || []).reduce((t, k) => t + treeCpu(k.pid, seen), 0);
   };
   const roots = hits.filter((h) => rootOf(h) === h);
-  const dirs = cwds(roots.map((r) => r.pid));
+  const dirs = cwds(roots.map((r) => r.pid), new Map(roots.map((r) => [r.pid, r.start])));
   const agy = agyConversations(roots.filter((r) => r.kind === 'antigravity').map((r) => r.pid));
   return roots.filter((r) => dirs.get(r.pid)).map((r) => {
     const cwd = dirs.get(r.pid), id = `${r.kind}-${r.pid}`;

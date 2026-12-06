@@ -1849,3 +1849,6 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .mp-foot .mp-acct { margin-left: 0; }
 .mp-accts { left: 10px; right: auto; }
 .mt-account { color: var(--color-accent-text, var(--color-muted)); }
+
+/* Brain's chat list sits as slim as the left sidebar unless dragged */
+.inspector.chats-mode { --inspector-width: var(--sidebar-width); }

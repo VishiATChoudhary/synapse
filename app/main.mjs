@@ -1,7 +1,7 @@
 // Synapse desktop: Electron main process.
 // Owns the PTYs, reads Synapse state from ~/.synapse through lib.mjs, watches fork requests
 // filed by the prompt hook, and pushes everything to the renderer over IPC.
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, safeStorage, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, session, webContents as allWebContents, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, safeStorage, screen, shell, systemPreferences } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -465,6 +465,14 @@ function scheduleGc(launch = false) {
 app.whenReady().then(() => scheduleGc(true));
 // the agents' browser and Synapse Browser share sign-ins (cookie-sync.mjs)
 app.whenReady().then(() => { try { syncCookies(AGENT_PARTITION, WEB_PARTITION); } catch {} });
+// the browsers' page cache only ever grows (it reached gigabytes): past 400 MB it starts over at launch. Cookies and sign-ins stay
+app.whenReady().then(() => setTimeout(async () => {
+  for (const name of [AGENT_PARTITION, WEB_PARTITION]) try {
+    const s = session.fromPartition(name);
+    if (await s.getCacheSize() > 400 * 2 ** 20) await s.clearCache();
+    await s.clearCodeCaches({});
+  } catch {}
+}, 20_000));
 
 // ---------------------------------------------------------------- ptys
 
@@ -978,6 +986,11 @@ function createWindow({ show = !startedHidden() } = {}) {
     win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning' || process.env.SYNAPSE_DEBUG) console.log(`[renderer] ${e.message}`); });
     win.webContents.on('render-process-gone', (_e, d) => console.log('[renderer gone]', d.reason));
   }
+  // a crashed or killed window page would sit blank until a restart: load it again
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return;
+    setTimeout(() => { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.reload(); }, 500);
+  });
   // ⌘G toggles the canvas even while focus is inside it (the canvas is a separate page, its keys never reach ours)
   win.webContents.on('before-input-event', (e, i) => {
     // ⌘Tab belongs to macOS (the app switcher never lets it through), so the node view also toggles on ⌃Tab
@@ -1105,6 +1118,11 @@ app.whenReady().then(() => {
 });
 app.on('activate', () => { if (win && !win.isVisible()) { win.show(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());
+// the GPU process died: Chromium starts a new one, but pages it was drawing can stay gray; make every page draw again
+app.on('child-process-gone', (_e, d) => {
+  if (d.type !== 'GPU' || d.reason === 'clean-exit') return;
+  setTimeout(() => { for (const wc of allWebContents.getAllWebContents()) try { if (!wc.isDestroyed()) wc.invalidate(); } catch {} }, 1000);
+});
 // Kill every session's whole process group (agent wrappers spawn helpers that outlive a plain SIGHUP), then exit
 // without Node's handle cleanup: node-pty's exit-watcher threads otherwise block shutdown forever.
 // Kill every session's whole process group (agent wrappers spawn helpers that outlive a plain SIGHUP) and quit

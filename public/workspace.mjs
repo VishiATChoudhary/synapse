@@ -494,7 +494,7 @@ function initialize() {
       const message = event.data;
       const owns = (id) => desktop?.sessions.some((s) => s.id === id && s.pane === pane.dataset.paneKey);
       if (message?.type === 'synapse:desktop-bootstrap') {
-        const preferences = Object.fromEntries(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-notifs', 'synapse-notifs-hidden'].map((key) => [key, getStorage(key, null)]));
+        const preferences = Object.fromEntries(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-panel-width-slim', 'synapse-notifs', 'synapse-notifs-hidden'].map((key) => [key, getStorage(key, null)]));
         pane.contentWindow.postMessage({ type: 'synapse:desktop-bootstrap', preferences }, location.origin);
       }
       if (message?.type === 'synapse:desktop-ready') sendPaneState(pane);
@@ -766,8 +766,11 @@ function initialize() {
   }
 
   // ---- The panel's width: drag its left edge (double-click resets); Full size gives it the whole conversation area
+  // the browser and an open file keep their own (wide) width; every other tab snaps back to the slim one
+  const panelWidthKey = () => ($('inspector').matches('.browser-mode, .file-mode') ? 'synapse-panel-width' : 'synapse-panel-width-slim');
+  new MutationObserver(() => { if (!panelDragging) applyPanelWidth(); }).observe($('inspector'), { attributes: true, attributeFilter: ['class'] });
   function applyPanelWidth() {
-    const w = Number(getStorage('synapse-panel-width', 0)) || 0, pane = $('inspector');
+    const w = Number(getStorage(panelWidthKey(), 0)) || 0, pane = $('inspector');
     if (w) { pane.style.setProperty('--inspector-width', `${w}px`); pane.style.setProperty('--panel-w', `${w}px`); }
     else { pane.style.removeProperty('--inspector-width'); pane.style.removeProperty('--panel-w'); }
   }
@@ -791,14 +794,14 @@ function initialize() {
       const up = (e) => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
         const w = parseInt($('inspector').style.getPropertyValue('--panel-w'), 10);
-        if (w) setStorage('synapse-panel-width', String(w));
+        if (w) setStorage(panelWidthKey(), String(w));
         panelDragging = false; browserCovered = false;
         document.querySelector('.content-area').classList.remove('panel-resizing');
         placeBrowser();
       };
       grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
     });
-    grip.addEventListener('dblclick', () => { setStorage('synapse-panel-width', ''); applyPanelWidth(); setTimeout(placeBrowser, 50); });
+    grip.addEventListener('dblclick', () => { setStorage(panelWidthKey(), ''); applyPanelWidth(); setTimeout(placeBrowser, 50); });
   }
 
   function toast(message, undo, label = 'Undo') {
@@ -2749,8 +2752,8 @@ function initialize() {
     }
     fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
     $('inspector').classList.toggle('chats-mode', inspectorTab === 'chats');
-    if (inspectorTab === 'chats') { renderBrainChats(agent); return; }
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
+    if (inspectorTab === 'chats') { renderBrainChats(agent); return; }
     $('inspector').classList.toggle('files-mode', inspectorTab === 'files');
     if (inspectorTab !== 'notes' && notesShown) { saveNotes(); notesShown = ''; notesData = null; } // left the tab: read it fresh next time
     if (inspectorTab === 'browser') { renderBrowser(agent); return; }
@@ -5265,7 +5268,7 @@ if (typeof document !== 'undefined' && document.getElementById('workspace')) {
         const origin = new URLSearchParams(location.search).has('pane') ? location.origin : 'null';
         if (event.source !== parent || event.origin !== origin || event.data?.type !== 'synapse:desktop-bootstrap') return;
         clearTimeout(timer); removeEventListener('message', receive);
-        const keys = ['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-notifs', 'synapse-notifs-hidden'];
+        const keys = ['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-panel-width-slim', 'synapse-notifs', 'synapse-notifs-hidden'];
         for (const key of keys) {
           try {
             const value = event.data.preferences?.[key];
