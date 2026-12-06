@@ -1275,6 +1275,7 @@ const isDefaultBrowser = () => { try { return app.isDefaultProtocolClient('https
 // Synapse Browser's tabs for a chat's @ menu (@tab-…, @tabs-<group>), and the text of the ones you tag
 handle('web:tabs', () => web.list());
 handle('web:read', ({ ids } = {}) => web.read(Array.isArray(ids) ? ids.slice(0, 20).map(String) : []));
+handle('web:shot', ({ id } = {}) => web.shot(String(id || '')));
 handle('web:open', ({ url } = {}) => { web.open(typeof url === 'string' && /^https?:\/\//.test(url) ? url : ''); });
 handle('web:sources', () => chromeImport.sources());
 handle('web:import', async ({ browser, profile, what = {} }) => {
