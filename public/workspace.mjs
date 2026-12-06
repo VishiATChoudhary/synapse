@@ -877,6 +877,9 @@ function initialize() {
   const queued = readJSON('synapse-queue', {}); // session -> [{ id, text, at }]
   const flushing = new Map(); // session -> when its next queued prompt was sent, until it turns busy
   const stoppedAt = new Map(); // session -> when Stop was pressed: its queue holds for a few seconds
+  const stops = new Map(); // session -> every time you pressed Stop: a "Stopped" line in the conversation
+  // an agent's own record of being stopped ("[Request interrupted by user]", Codex's <turn_aborted>): a line, not a prompt
+  const INTERRUPTED = /^\s*(\[Request interrupted by user[^\]]*\]|<turn_aborted>[\s\S]*<\/turn_aborted>|\[?(interrupted|aborted) by user\]?)\s*$/i;
   const saveQueue = () => { for (const k of Object.keys(queued)) if (!queued[k]?.length) delete queued[k]; setStorage('synapse-queue', JSON.stringify(queued)); };
   const unarchivedAt = readJSON('synapse-kept', {});
   const settledAt = readJSON('synapse-settled', {}); // settled by hand (the row's ✓), until it works again // unarchived by hand: left alone for another full period
@@ -2849,7 +2852,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     }
     $('message-count').textContent = data.chat?.length || 0;
     $('messages-tab').setAttribute('aria-label', `Messages (${data.chat?.length || 0})`);
-    const signature = JSON.stringify([selectedId, tab, limit, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key), pendingTerminal ? `${!!data.terminal.trim()}:${!!agent.exited}` : 0]); // status: the live line ends when it stops
+    const signature = JSON.stringify([selectedId, tab, limit, (stops.get(agent.id) || []).length, records.map((record) => [record.key, record.delivered, record.step != null ? hash(record.text) : 0]), data.hasMore, agent.name, agent.status, busySince.get(agent.id) || 0, (outgoing.get(agent.id) || []).map((o) => o.key), pendingTerminal ? `${!!data.terminal.trim()}:${!!agent.exited}` : 0]); // status: the live line ends when it stops
     if (list.dataset.signature === signature && !reset) return;
     const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 90, previousTop = scroller.scrollTop;
     list.dataset.signature = signature;
@@ -2895,7 +2898,20 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (out.length) outgoing.set(agent.id, out); else outgoing.delete(agent.id);
     const fresh = [], items = [];
     let lastFrom = null, lastAt = 0;
-    for (const message of records) {
+    // when you stopped it: the agent's own note of it where it keeps one, else the time you pressed Stop
+    const said = records.filter((r) => r.role === 'user' && INTERRUPTED.test(String(r.text || ''))).map((r) => r.time || 0);
+    const ownStops = tab === 'conversation' ? (stops.get(agent.id) || []).filter((t) => !said.some((s) => Math.abs(s - t) < 20_000)).map((t) => ({ key: `stop:${t}`, time: t, stopped: true })) : [];
+    const timeline = ownStops.length ? [...records, ...ownStops].sort((a, b) => (a.time || 0) - (b.time || 0)) : records;
+    for (const message of timeline) {
+      // you stopped it: one quiet line across the conversation
+      if (message.stopped || (message.role === 'user' && INTERRUPTED.test(String(message.text || '')))) {
+        let element = existing.get(message.key);
+        if (!element || !element.classList.contains('stop-divider')) { element = document.createElement('div'); element.className = 'stop-divider'; element.dataset.messageKey = message.key; if (!reset) element.dataset.enter = '1'; }
+        const at = message.time ? new Date(message.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+        const html = `<span><i aria-hidden="true"></i>Stopped${at ? `<time>${at}</time>` : ''}</span>`;
+        if (element.innerHTML !== html) element.innerHTML = html;
+        items.push({ message, element }); lastFrom = null; continue;
+      }
       // where another agent took over the thread (handoff.mjs): one line, not the prompt that handed it over
       if (message.handoff) {
         let element = existing.get(message.key);
@@ -3154,7 +3170,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     $('message-input').setAttribute('aria-label', agent ? `Message ${agent.name}` : 'Message this agent');
     composerPaint?.();
     // working: Stop interrupts it (Escape, how Claude Code and Codex stop a turn); typing still queues the next prompt
-    $('stop-agent').hidden = !(embedded && agent?.owned && !agent.exited && agent.status === 'busy');
+    $('stop-agent').hidden = !(embedded && agent?.owned && !agent.exited && agent.kind !== 'shell' && (agent.status === 'busy' || outgoing.get(agent.id)?.some((o) => Date.now() - o.at < 8000)));
     paintSend();
     $('composer').setAttribute('aria-busy', String(sending));
     if ($('send-message').dataset.sending !== String(sendingSlow)) { $('send-message').dataset.sending = String(sendingSlow); $('send-message').innerHTML = sendingSlow ? '<span class="spinner" aria-hidden="true"></span>' : icon('arrow-up'); }
@@ -4527,7 +4543,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('composer').addEventListener('submit', sendMessage);
   $('stop-agent').onclick = async () => {
     const id = selectedId; $('stop-agent').disabled = true;
-    try { await desktopCall('keys', { id, key: 'escape' }); stoppedAt.set(id, Date.now()); } // prompts already queued wait a few seconds after a stop
+    try { await desktopCall('interrupt', { id }); const t = Date.now(); stoppedAt.set(id, t); stops.set(id, [...(stops.get(id) || []), t]); renderTimeline(); } // prompts already queued wait a few seconds after a stop
     catch (e) { toast(e.message); }
     finally { setTimeout(() => { $('stop-agent').disabled = false; }, 800); }
   };

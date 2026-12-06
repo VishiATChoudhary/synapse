@@ -5153,6 +5153,16 @@ async function desktopAction(action, args) {
       if (data == null) throw new Error('That key is not allowed here.');
       return synapse.pty.write(x.pty, data);
     }
+    // Stop: interrupt the agent's turn the way its own terminal does. Most stop on Escape; OpenCode wants Escape
+    // twice ("esc again to interrupt"), Cursor's agent stops on Ctrl+C
+    case 'interrupt': {
+      const { x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
+      const kind = x.kind || '';
+      if (kind === 'cursor-agent') return synapse.pty.write(x.pty, '\x03');
+      await synapse.pty.write(x.pty, '\x1b');
+      if (kind === 'opencode') { await new Promise((r) => setTimeout(r, 150)); await synapse.pty.write(x.pty, '\x1b'); }
+      return true;
+    }
     case 'output': {
       const { x } = ownSession(args.id), buffer = x.term.buffer.active, lines = [];
       for (let i = Math.max(0, buffer.length - 500); i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) || '');

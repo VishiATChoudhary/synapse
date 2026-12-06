@@ -246,7 +246,13 @@ async function handle(id, phone, m) {
     if (!a) throw new Error('that agent is no longer running');
     const pty = host.ptyOf(a.pid);
     if (!pty) throw new Error(`${a.name} runs outside the Synapse app, so the phone can only read it`);
-    if (m.t === 'stop') return host.write(pty, '\x1b');
+    // stop the way the agent's own terminal does: Escape, twice for OpenCode, Ctrl+C for Cursor's agent
+    if (m.t === 'stop') {
+      if (a.kind === 'cursor-agent') return host.write(pty, '\x03');
+      host.write(pty, '\x1b');
+      if (a.kind === 'opencode') setTimeout(() => host.write(pty, '\x1b'), 150);
+      return;
+    }
     const text = String(m.text || '').slice(0, TEXT_CHARS);
     if (text.trim()) host.submit(pty, text);
     return;
