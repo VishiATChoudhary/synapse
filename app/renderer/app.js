@@ -740,7 +740,8 @@ async function orchAct(action, args) {
       return out;
     }
     case 'worktrees': {
-      const { p } = orchPlace({ project: args.project });
+      // the CLI passes its folder: the project that folder (or one of its worktrees) belongs to
+      const { p } = args.cwd ? (() => { const r = M.projects.find((q) => q.worktrees.some((w) => args.cwd === w.path || args.cwd.startsWith(`${w.path}/`))); if (!r) throw new Error('not an open project'); return { p: r }; })() : orchPlace({ project: args.project });
       const b = await synapse.worktree.board(p.path);
       return { project: p.label, comparedWith: b.base,
         worktrees: b.items.map((w) => ({ name: w.label, branch: w.branch || null, path: w.path, main: !!w.home, missing: !!w.missing, changedFiles: w.changed || 0, ahead: w.ahead || 0, behind: w.behind || 0, notPushed: w.unpushed || 0, merged: !!w.merged, port: w.port || null, sizeMB: w.size ? Math.round(w.size / 1e6) : null, agents: (w.agents || []).map((a) => `${a.name || a.kind} (${a.status})`) })),
@@ -777,6 +778,14 @@ async function orchAct(action, args) {
       return { project: p.label, ...rest, file: '.synapse/worktrees.json' };
     }
     case 'worktree-close': {
+      // from the synapse CLI: only an exact name, branch or folder, and only one (a near match never deletes anything)
+      if (args.exact) {
+        const lc = (v) => String(v || '').trim().toLowerCase(), key = lc(args.worktree);
+        const hits = M.projects.flatMap((p) => p.worktrees.map((w) => ({ p, w }))).filter(({ p, w }) => [w.name, w.branch, w.path].some((v) => lc(v) === key) && (!args.project || [p.label, p.key, p.path].some((v) => lc(v) === lc(args.project))));
+        if (!hits.length) throw new Error(`No open worktree is named ${args.worktree}. synapse worktrees lists them.`);
+        if (hits.length > 1) throw new Error(`${args.worktree} names a worktree in ${hits.map(({ p }) => p.label).join(' and ')}: add --project.`);
+        args = { ...args, project: hits[0].p.path, worktree: hits[0].w.path };
+      }
       const { p, w } = orchPlace({ project: args.project, worktree: args.worktree });
       if (w.home) throw new Error(`${w.name} is the project's main checkout, not a worktree; it is never deleted.`);
       const dirty = await synapse.git.dirty(w.path).catch(() => 0);
@@ -823,7 +832,7 @@ async function orchAct(action, args) {
     default: throw new Error(`Unknown orchestrator action "${action}".`);
   }
 }
-const CLI_ACTIONS = new Set(['sessions', 'start', 'prompt', 'close', 'worktree-open', 'worktrees', 'project-add', 'project-create', 'project-clone']);
+const CLI_ACTIONS = new Set(['sessions', 'start', 'prompt', 'close', 'worktree-open', 'worktrees', 'worktree-close', 'project-add', 'project-create', 'project-clone']);
 synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
   try {
     // the synapse CLI: projects and sessions only (no closing worktrees, connectors or settings from a shell)
