@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('synapse', {
     open: (url) => call('web:open', { url }),
     tabs: () => call('web:tabs'),
     read: (ids) => call('web:read', { ids }),
+    shot: (id) => call('web:shot', { id }),
     sources: () => call('web:sources'),
     import: (browser, profile, what) => call('web:import', { browser, profile, what }),
     cards: () => call('web:cards'),

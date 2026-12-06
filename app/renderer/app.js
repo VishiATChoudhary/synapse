@@ -5358,6 +5358,7 @@ async function desktopAction(action, args) {
     case 'project-find': return { found: await synapse.project.find(String(args.query || '')) };
     case 'browser-tabs': return { tabs: await synapse.web.tabs() };
     case 'browser-read': return { pages: await synapse.web.read(Array.isArray(args.ids) ? args.ids : []) };
+    case 'browser-shot': return synapse.web.shot(String(args.id || ''));
     case 'project-add': {
       const mode = String(args.mode || ''), value = String(args.value || '').trim();
       if (mode !== 'pick' && !value) throw new Error(mode === 'clone' ? 'Paste a repository URL.' : mode === 'new' ? 'Name the workspace.' : 'Enter a folder.');
