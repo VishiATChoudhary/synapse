@@ -5049,7 +5049,7 @@ function workspaceState() {
   };
   const layout = M.layouts.find((node) => paneIds(node).includes(M.focused));
   return {
-    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, look: guiLook(), orchestrator: M.orchestrator || null, accounts: M.accounts || null,
+    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, look: guiLook(), orchestrator: M.orchestrator || null, brainDir: M.brainDir || null, accounts: M.accounts || null,
     layout: layout == null ? null : pane(layout),
     active: top(focusedSlot()) ? `desktop-${top(focusedSlot()).key}` : null,
     sessions: M.slots.flatMap((s) => s.sessions.map((x) => ({
@@ -5525,6 +5525,7 @@ if (WIN) {
   if (!restored && here) { M.open.add(worktreeOf(here.path)?.project.key); await newSlot(here.path, openWith() === 'new' ? 'shell' : openWith()); } // first launch: something to look at
   persist = keep;
   orchReady = !flags.demo && !flags.shot;
+  synapse.orchestrator.folder().then((d) => { M.brainDir = d; }).catch(() => {}); // the GUI keeps what runs there out of the projects
   await syncOrchestrator();
   render();
   if (wantGui) await openWorkspace();
