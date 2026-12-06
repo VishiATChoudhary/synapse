@@ -2874,7 +2874,15 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     renderedMessages = new Map(records.map((record) => [record.key, record]));
     const sentNow = (outgoing.get(agent.id) || []).some((o) => Date.now() - o.at < 60_000);
     if (!records.length && !sentNow && agent.orchestrator && tab !== 'messages') {
-      list.innerHTML = brainHome(); paintOrbs();
+      // already showing: its words change in place (rebuilding it replays its fade-in, a flicker on every status change)
+      const home = list.firstElementChild?.classList.contains('brain-home') ? list.firstElementChild : null;
+      if (home) {
+        const next = document.createElement('div'); next.innerHTML = brainHome();
+        const fresh = next.firstElementChild, orb = home.querySelector('canvas.brain-orb');
+        if (orb) orb.dataset.live = fresh.querySelector('canvas.brain-orb')?.dataset.live || '0';
+        home.replaceChildren(...(orb ? [orb] : []), ...[...fresh.children].filter((e) => !e.matches('canvas.brain-orb')));
+      } else list.innerHTML = brainHome();
+      paintOrbs();
       $('jump-latest').hidden = true; return;
     }
     if (!records.length && pendingTerminal && !sentNow) {

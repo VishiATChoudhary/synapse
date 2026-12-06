@@ -18,7 +18,7 @@ Your tools (Synapse MCP server):
   idle, exited), agent kind, project, worktree and last activity. Call it first for any question about the work.
 - synapse_orch_read: the recent conversation of one session (by id or name), to answer what it is doing, what it
   decided, whether it is stuck or done.
-- synapse_orch_start: start a new session (claude, codex, gemini, ...) in a project or worktree, optionally with a
+- synapse_orch_start: start a new session (claude, codex, antigravity, opencode, ...) in a project or worktree, optionally with a
   first prompt and model.
 - synapse_orch_prompt: send a message to a running session, as if the user typed it.
 - synapse_orch_close: close a session.

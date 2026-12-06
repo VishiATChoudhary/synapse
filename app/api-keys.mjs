@@ -10,7 +10,7 @@ export const PROVIDERS = [
     check: { url: 'https://api.anthropic.com/v1/models?limit=1', headers: (k) => ({ 'x-api-key': k, 'anthropic-version': '2023-06-01' }) } },
   { id: 'openai', label: 'OpenAI', env: ['OPENAI_API_KEY'], agents: ['codex', 'opencode'], url: 'https://platform.openai.com/api-keys', hint: 'sk-…',
     check: { url: 'https://api.openai.com/v1/models', headers: (k) => ({ authorization: `Bearer ${k}` }) } },
-  { id: 'google', label: 'Google Gemini', env: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'], agents: ['gemini', 'opencode'], url: 'https://aistudio.google.com/apikey', hint: 'AIza…',
+  { id: 'google', label: 'Google Gemini', env: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'], agents: ['opencode'], url: 'https://aistudio.google.com/apikey', hint: 'AIza…',
     check: { url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers: (k) => ({ 'x-goog-api-key': k }) } },
   { id: 'openrouter', label: 'OpenRouter', env: ['OPENROUTER_API_KEY'], agents: ['opencode'], url: 'https://openrouter.ai/settings/keys', hint: 'sk-or-…',
     check: { url: 'https://openrouter.ai/api/v1/key', headers: (k) => ({ authorization: `Bearer ${k}` }) } },
@@ -112,7 +112,6 @@ export function createApiKeys({ file, safeStorage, fetch: get = globalThis.fetch
       for (const v of p.env) env[v] = key;
       from.push(p.id);
     }
-    if (agent === 'gemini' && env.GEMINI_API_KEY) env.GEMINI_DEFAULT_AUTH_TYPE = 'gemini-api-key';
     return { env, from };
   }
 

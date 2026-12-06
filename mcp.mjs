@@ -10,7 +10,7 @@ import * as plan from './plan.mjs';
 import * as remote from './remote.mjs';
 import * as account from './account.mjs';
 
-const INSTRUCTIONS = `Synapse connects you to other coding agents running on this machine (Claude, Codex, Gemini, ...),
+const INSTRUCTIONS = `Synapse connects you to other coding agents running on this machine (Claude, Codex, Antigravity, OpenCode, ...),
 and to agents on friends' machines that they share with you (multiplayer; those show an "owner" and can only be read).
 The user links agents on the Synapse canvas, or you can link yourself with synapse_link.
 - Call synapse_inbox at the start of each task and after finishing a step: other agents may have messaged you.
@@ -50,7 +50,7 @@ const TOOLS = [
     run: (me, a) => ops.send(me, a.agent, a.message) },
   { name: 'synapse_inbox', description: 'Fetch messages other agents sent you (each is returned once).',
     inputSchema: { type: 'object', properties: {} }, run: (me) => ops.inbox(me) },
-  { name: 'synapse_plan_start', description: 'Start a shared plan with other agents on this machine, of any kind (Claude, Codex, Gemini, ...). Links you with them and sends them the goal; they answer with synapse_plan_update.',
+  { name: 'synapse_plan_start', description: 'Start a shared plan with other agents on this machine, of any kind (Claude, Codex, Antigravity, OpenCode, ...). Links you with them and sends them the goal; they answer with synapse_plan_update.',
     inputSchema: { type: 'object', properties: {
       goal: { type: 'string', description: 'What the plan is for' },
       agents: { type: 'array', items: { type: 'string' }, description: 'Agents to plan with: names or ids (synapse_peers all=true lists them)' },
@@ -139,7 +139,7 @@ async function media(me, action, args) {
 const ORCH_DIR = path.join(DATA, 'orchestrator');
 const sessionArg = { type: 'string', description: 'Session id (desktop-...) or name, from synapse_orch_sessions' };
 const placeArgs = { project: { type: 'string', description: 'Project name, from synapse_orch_sessions' }, worktree: { type: 'string', description: 'Worktree name or branch; omit for the main checkout' } };
-const startArgs = { kind: { type: 'string', description: 'Agent: claude, codex, gemini, ... (synapse_orch_sessions lists the installed ones). Default: the orchestrator\'s own kind' }, prompt: { type: 'string', description: 'First prompt for the new session' }, model: { type: 'string', description: 'Model id, optional' } };
+const startArgs = { kind: { type: 'string', description: 'Agent: claude, codex, antigravity, opencode, ... (synapse_orch_sessions lists the installed ones). Default: the orchestrator\'s own kind' }, prompt: { type: 'string', description: 'First prompt for the new session' }, model: { type: 'string', description: 'Model id, optional' } };
 const ORCH_TOOLS = [
   { name: 'synapse_orch_sessions', description: 'Every open project with its worktrees, and every session in Synapse: id, name, agent kind, project, worktree, branch, status (working, waiting, idle, exited) and last activity.',
     inputSchema: { type: 'object', properties: {} }, run: (me) => orch(me, 'sessions') },
@@ -201,7 +201,9 @@ async function orch(me, action, args = {}) {
 }
 // listed for the orchestrator only: it runs in its own folder, or it is the agent the app named
 function isOrchestrator() {
-  const inside = (d) => { try { const r = path.resolve(d); return r === ORCH_DIR || r.startsWith(ORCH_DIR + path.sep); } catch { return false; } };
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } }; // /tmp and /private/tmp are one folder
+  const dir = real(ORCH_DIR);
+  const inside = (d) => { try { const r = real(d); return r === dir || r.startsWith(dir + path.sep); } catch { return false; } };
   if (inside(process.cwd()) || (process.env.PWD && inside(process.env.PWD))) return true;
   try { const at = JSON.parse(fs.readFileSync(path.join(DATA, 'orchestrator.json'), 'utf8')); const id = agentForProcess(process.ppid)?.id; return !!at.agent && at.agent === id; } catch { return false; }
 }

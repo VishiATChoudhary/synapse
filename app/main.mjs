@@ -76,8 +76,9 @@ function config() {
   if (!c.profiles) { c.profiles = DEFAULT_PROFILES; dirty = true; }
   // agents added after a profile list was saved: offered once, editable like the rest
   for (const k of ['antigravity']) if (c.profiles && !c.profiles[k]) { c.profiles[k] = DEFAULT_PROFILES[k]; dirty = true; }
-  // Gemini CLI was replaced by Antigravity: the stock Gemini profile goes (one you changed stays)
-  if (c.profiles?.gemini?.command === 'gemini' && !c.geminiRetired) { delete c.profiles.gemini; if (c.orchestrator?.kind === 'gemini') c.orchestrator.kind = 'antigravity'; c.geminiRetired = true; dirty = true; }
+  // Gemini CLI is decommissioned (Antigravity replaced it): its profile goes, whatever its command
+  if (c.profiles?.gemini) { delete c.profiles.gemini; dirty = true; }
+  if (c.orchestrator?.kind === 'gemini') { c.orchestrator.kind = 'antigravity'; dirty = true; }
   if (!c.workspaces) { c.workspaces = []; dirty = true; }
   if (c.autoSymlink === undefined) { c.autoSymlink = true; dirty = true; }
   if (c.autoSendFork === undefined) { c.autoSendFork = false; dirty = true; }
@@ -811,12 +812,24 @@ const MODES = {
   codex: [['', 'Default', 'What your Codex config says'], ['read-only', 'Read only', 'Reads, never writes'], ['workspace-write', 'Workspace write', 'Writes inside this folder'], ['danger-full-access', 'Full access', 'Writes anywhere, runs anything']],
 };
 const CLAUDE_EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
+// Codex's own default (config.toml's model) can be one its sign-in cannot use (gpt-5-mini on a ChatGPT account says
+// "not supported" to every message). With no model picked, a default its model list lacks gives way to the first there.
+function codexFallback() {
+  const home = os.homedir();
+  const cache = readJSON(path.join(home, '.codex', 'models_cache.json'), {});
+  const all = Array.isArray(cache.models) ? cache.models.filter((m) => m?.slug && MODEL_ID.test(m.slug)) : [];
+  if (!all.length) return '';
+  let set = null;
+  try { set = /^\s*model\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8'))?.[1] || null; } catch {}
+  if (!set || all.some((m) => m.slug === set)) return '';
+  return [...all].filter((m) => m.visibility !== 'hide').sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))[0]?.slug || '';
+}
 function withModel(kind, command, model, tune = {}) {
   if (!command) return { command, env: {} };
   const q = (v) => (WIN ? `"${v}"` : `'${v}'`);
   const effort = /^[a-z]{2,12}$/.test(tune?.effort || '') ? tune.effort : '';
   const mode = MODES[kind]?.some(([id]) => id && id === tune?.mode) ? tune.mode : '';
-  const m = model && MODEL_ID.test(model) ? model : '';
+  const m = model && MODEL_ID.test(model) ? model : kind === 'codex' ? codexFallback() : '';
   if (kind === 'claude') return { command: `${command}${m ? ` --model ${q(m)}` : ''}${effort && CLAUDE_EFFORTS.some(([id]) => id === effort) ? ` --effort ${effort}` : ''}${mode ? ` --permission-mode ${mode}` : ''}`, env: {} };
   if (kind === 'codex') return { command: `${command}${m ? ` -m ${q(m)}` : ''}${effort ? ` -c model_reasoning_effort=${q(effort)}` : ''}${mode ? ` -s ${mode}` : ''}`, env: {} };
   if (!m) return { command, env: {} };
@@ -1423,7 +1436,7 @@ handle('flags', () => ({ demo: DEMO, packaged: app.isPackaged, view: process.env
 handle('pty:spawn', async (a) => {
   // a liaison (⌘N, ask a friend): talks with friends' agents for the agent it names, see liaisonFor in ops.mjs
   const liaison = a.liaisonFor && typeof a.liaisonFor.id === 'string' ? { SYNAPSE_LIAISON_FOR: a.liaisonFor.id.slice(0, 200), SYNAPSE_LIAISON_NAME: String(a.liaisonFor.name || '').slice(0, 80) } : {};
-  const m = (typeof a.model === 'string' && a.model) || a.tune ? withModel(a.kind, a.command, typeof a.model === 'string' ? a.model : '', a.tune || {}) : { command: a.command, env: {} };
+  const m = (typeof a.model === 'string' && a.model) || a.tune || a.kind === 'codex' ? withModel(a.kind, a.command, typeof a.model === 'string' ? a.model : '', a.tune || {}) : { command: a.command, env: {} };
   const r = await spawnPty({ ...a, command: m.command, extraEnv: { ...m.env, ...liaison }, account: typeof a.account === 'string' ? a.account : undefined });
   if (a.phoneReq) { // a terminal the phone asked for: its first prompt goes in once the agent is ready
     phone.spawned(a.phoneReq, r.id);
@@ -1468,7 +1481,7 @@ handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune, account }) 
   if (!fs.existsSync(cwd)) throw new Error(`${cwd} is gone`);
   account = typeof account === 'string' ? account : ''; // the account it ran on (an older saved session: the Mac's own sign-in)
   // a model switch in a thread: the same conversation, started again on the model picked (withModel)
-  if (model) { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env, account }); }
+  if (model || kind === 'codex') { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model || '').slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env, account }); }
   return spawnPty({ cwd, kind, command: resumeCommand(kind, resume, config().profiles), cols, rows, account });
 });
 // the open sessions, so a restart (or a rebuilt app) can bring them back; the renderer owns the shape
@@ -1529,7 +1542,7 @@ async function autoSetup() {
   const version = app.getVersion();
   // also when an agent CLI turns up after the last setup (Codex installed a week after Synapse)
   const home = process.env.SYNAPSE_USER_HOME || os.homedir();
-  const clis = ['.claude', '.gemini', '.cursor', '.copilot', '.config/amp', '.config/opencode'].map((d) => path.join(home, d))
+  const clis = ['.claude', '.gemini/antigravity-cli', '.cursor', '.copilot', '.config/amp', '.config/opencode'].map((d) => path.join(home, d))
     .concat(process.env.CODEX_HOME || path.join(home, '.codex')).filter((d) => fs.existsSync(d)).join(' ');
   if (!forced && seen().setup === version && (seen().setupClis ?? clis) === clis) return;
   try {
