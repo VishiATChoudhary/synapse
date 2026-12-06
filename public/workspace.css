@@ -1790,3 +1790,6 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .handover-card .spinner { width: 22px; height: 22px; border-width: 2px; }
 .handover-card p { margin: 0; font-size: var(--text-md, 15px); font-weight: 600; color: var(--color-ink); }
 .handover-card small { color: var(--color-muted); font-size: var(--text-xs, 12px); }
+
+/* a file open in the Files tab: under the panel's tabs, it scrolls in the tab's body */
+.inspector.file-mode .inspector-body { overflow: auto; }

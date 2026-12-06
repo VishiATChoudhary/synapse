@@ -558,7 +558,7 @@ function initialize() {
     if (message?.type === 'synapse:browser-show') {
       const selected = byId.get(selectedId);
       if (!paneKey && selected && browserKey(selected) === message.agent && view === 'session' && (inspectorTab !== 'browser' || !inspectorOpen || $('inspector').hidden)) {
-        inspectorTab = 'browser'; setStorage('synapse-inspector-tab', 'browser'); inspectorOpen = true; inspectorFile = null; syncInspector();
+        inspectorTab = 'browser'; setStorage('synapse-inspector-tab', 'browser'); inspectorOpen = true; syncInspector();
       }
       return;
     }
@@ -740,7 +740,6 @@ function initialize() {
   let inspectorHide = null;
   function syncInspector() {
     const visible = inspectorOpen && view === 'session' && !!byId.get(selectedId);
-    if (!visible) inspectorFile = null;
     // it slides in and out: shown before it opens, hidden only once it has slid away
     const pane = $('inspector'), was = $('workspace').dataset.inspector === 'open';
     if (visible !== was) panelsMove();
@@ -751,7 +750,7 @@ function initialize() {
     pane.inert = !visible;
     $('workspace').dataset.inspector = visible ? 'open' : 'closed';
     $('context-toggle').setAttribute('aria-expanded', String(visible));
-    $('inspector').classList.toggle('browser-mode', visible && inspectorTab === 'browser' && !inspectorFile);
+    $('inspector').classList.toggle('browser-mode', visible && inspectorTab === 'browser');
     if (!visible) panelFull = false;
     $('panel-grip').hidden = !visible || panelFull;
     document.querySelector('.content-area').classList.toggle('panel-full', visible && panelFull);
@@ -1254,7 +1253,7 @@ function initialize() {
         ...peers.map((p) => ({ label: `Unlink ${titleOf(p.agent)}`, icon: 'unlink', run: () => removeLinks(p.edges.map((e) => e.id)) })),
         { label: 'Send a message…', icon: 'message', run: () => messageAgent(agent) },
         ...(others.length && !agent.remote ? [{ label: 'Start a plan with…', icon: 'check', run: () => planWith(agent) }] : []),
-        { label: 'Read its context', icon: 'panel-right', run: () => { navigate('session', agent.id); inspectorOpen = true; setStorage('synapse-inspector', 'open'); inspectorFile = null; inspectorSignature = ''; syncInspector(); } },
+        { label: 'Read its context', icon: 'panel-right', run: () => { navigate('session', agent.id); inspectorOpen = true; setStorage('synapse-inspector', 'open'); inspectorSignature = ''; syncInspector(); } },
         { label: 'Copy its handle', icon: 'copy', run: () => navigator.clipboard.writeText(agent.remote ? `${agent.name}@${agent.remote.handle || agent.remote.owner}` : agent.name).catch(() => toast(agent.name)) },
       ] : []),
       ...(mine ? [{ heading: 'Friends' }, { label: 'Share with a friend…', icon: 'users', run: () => { friendPreset = { who: null, agent: agent.backendId || agent.id }; addConnection('share'); } }] : []),
@@ -2110,30 +2109,36 @@ function initialize() {
     box.hidden = false; box.dataset.prev = list[(at - 1 + list.length) % list.length]; box.dataset.next = list[(at + 1) % list.length];
     box.querySelector('.file-pos').textContent = `${at + 1} / ${list.length}`;
   }
-  let inspectorFile = null, fileRequest = 0, fileShown = ''; // { agent, path, cwd, mode, stack }; what the panel shows now
+  let inspectorFile = null, fileRequest = 0, fileShown = ''; // { agent, path, cwd, mode, stack }; the open agent's file
+  // the file open in each agent's Files tab: it stays open while you look at Details, Browser or Notes (or another
+  // agent) and is there again when you come back to Files
+  const openFiles = new Map();
+  const setFile = (file) => { if (file) openFiles.set(file.agent, file); else openFiles.delete(selectedId); inspectorFile = file; };
   const fileSize = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
   function openFile(path, cwd, { back = false } = {}) {
     if (!byId.get(selectedId)) return;
     const stack = back ? inspectorFile.stack : [...(inspectorFile?.agent === selectedId ? inspectorFile.stack : []), { path, cwd }];
-    inspectorFile = { agent: selectedId, path, cwd, mode: null, stack };
+    setFile({ agent: selectedId, path, cwd, mode: null, stack });
+    inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab);
     inspectorOpen = true; syncInspector();
   }
   async function renderFile() {
-    const pane = $('inspector'), file = inspectorFile, request = ++fileRequest;
-    pane.classList.add('file-mode'); pane.classList.remove('files-mode');
+    const panel = $('inspector'), file = inspectorFile, request = ++fileRequest;
+    panel.classList.add('file-mode', 'files-mode');
     const lineMatch = String(file.path).match(/(?::(\d+)(?:-(\d+))?(?::\d+)?|#L(\d+)(?:-L?(\d+))?)$/);
     const from = lineMatch ? +(lineMatch[1] || lineMatch[3]) : 0, to = lineMatch ? +(lineMatch[2] || lineMatch[4] || from) : 0;
     let f;
     try { f = await api(`/api/file?${new URLSearchParams({ path: file.path, cwd: file.cwd || '' })}`); }
     catch (error) { f = { error: error.message }; }
-    if (request !== fileRequest || inspectorFile !== file) return;
+    if (request !== fileRequest || inspectorFile !== file || inspectorTab !== 'files') return;
+    const pane = inspectorBody(byId.get(file.agent)); // under the panel's tabs, which stay
     // top: back, the folder it sits in (each crumb opens that folder in Files), close. Then the file and what you can do with it
-    const head = (title, dir, tools = '') => `<div class="file-bar">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<button class="icon-button" data-file-act="details" aria-label="Back to the files" title="All files">${icon('folder')}</button>${dir ? crumbBar(dir, 'file-crumbs') : '<span class="crumbs"></span>'}<button class="icon-button" data-action="close-inspector" aria-label="Close file" title="Close">${icon('x')}</button></div><div class="file-title"><span class="file-glyph">${icon(f.type === 'dir' ? 'folder' : 'file')}</span><h2 title="${escapeHtml(title)}">${escapeHtml(title)}</h2><span class="file-step" hidden><button class="icon-button" data-file-act="prev" aria-label="Previous file" title="Previous file in this folder">${icon('chevron-left')}</button><span class="file-pos"></span><button class="icon-button" data-file-act="next" aria-label="Next file" title="Next file in this folder">${icon('chevron-right')}</button></span></div>${tools}`;
+    const head = (title, dir, tools = '') => `<div class="file-bar">${file.stack.length > 1 ? `<button class="icon-button" data-file-act="back" aria-label="Back" title="Back">${icon('arrow-left')}</button>` : ''}<button class="icon-button" data-file-act="details" aria-label="Back to the files" title="All files">${icon('folder')}</button>${dir ? crumbBar(dir, 'file-crumbs') : '<span class="crumbs"></span>'}<button class="icon-button" data-file-act="details" aria-label="Close file" title="Close the file">${icon('x')}</button></div><div class="file-title"><span class="file-glyph">${icon(f.type === 'dir' ? 'folder' : 'file')}</span><h2 title="${escapeHtml(title)}">${escapeHtml(title)}</h2><span class="file-step" hidden><button class="icon-button" data-file-act="prev" aria-label="Previous file" title="Previous file in this folder">${icon('chevron-left')}</button><span class="file-pos"></span><button class="icon-button" data-file-act="next" aria-label="Next file" title="Next file in this folder">${icon('chevron-right')}</button></span></div>${tools}`;
     if (f.error) { fileShown = ''; pane.innerHTML = head(file.path.split('/').pop(), '') + `<p class="inspector-note">Synapse can't open this file: ${escapeHtml(f.error)}</p>`; return; }
     // the same file, unchanged on disk, is already showing: leave it (a PDF or video would reload from the start)
     // a text file is the editable pane (/file): it follows changes on disk by itself, so a save is no reason to redraw
     const shown = JSON.stringify([f.path, f.type === 'text' ? 0 : f.mtime, f.type === 'text' ? 0 : f.size, file.mode, file.stack.length]);
-    if (shown === fileShown && pane.dataset.filePath === f.path && pane.classList.contains('file-mode')) return;
+    if (shown === fileShown && panel.dataset.filePath === f.path && pane.querySelector(':scope > .file-bar')) return;
     fileShown = shown;
     const raw = `/api/file/raw?${new URLSearchParams({ path: f.path, v: String(f.mtime || '') })}`;
     const lines = f.type === 'text' ? f.text.split('\n') : [];
@@ -2149,8 +2154,8 @@ function initialize() {
     else body = `<div class="file-source">${lines.slice(0, 20000).map((l, i) => `<div class="file-line${i + 1 >= from && i + 1 <= to ? ' hit' : ''}"><span>${i + 1}</span><code>${escapeHtml(l) || ' '}</code></div>`).join('')}</div>`;
     const dir = f.type === 'dir' ? f.path : f.path.replace(/\/[^/]*$/, '');
     pane.innerHTML = head(f.name, f.type === 'dir' ? f.path.replace(/\/[^/]*$/, '') || '/' : dir, tools) + body;
-    pane.dataset.filePath = f.path;
-    if (f.type !== 'dir') stepper(pane, f.path, request);
+    panel.dataset.filePath = f.path;
+    if (f.type !== 'dir') stepper(panel, f.path, request);
     const hit = pane.querySelector('.file-line.hit');
     if (hit) hit.scrollIntoView({ block: 'center' });
     else pane.scrollTop = 0;
@@ -2186,7 +2191,7 @@ function initialize() {
     if (act === 'details') {
       const agent = byId.get(selectedId);
       if (agent && path) treeReveal(treeOf(agent), path.replace(/\/[^/]*$/, '') || '/', path);
-      inspectorFile = null; inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
+      setFile(null); inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
     }
     else if (act === 'prev' || act === 'next') { const to = $('inspector').querySelector('.file-step')?.dataset[act]; if (to) { inspectorFile.stack.pop(); openFile(to, inspectorFile.cwd); } }
     else if (act === 'back') { inspectorFile.stack.pop(); const prev = inspectorFile.stack.at(-1); openFile(prev.path, prev.cwd, { back: true }); }
@@ -2621,7 +2626,7 @@ function initialize() {
     const t = treeOf(agent), dir = c.dataset.crumb;
     if (c.closest('.ftree-crumbs')) { if (dir !== t.root) { treeGo(t, dir); renderInspector(); } return; }
     treeReveal(t, dir, inspectorFile?.path || $('inspector').dataset.filePath || '');
-    inspectorFile = null; inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
+    setFile(null); inspectorTab = 'files'; setStorage('synapse-inspector-tab', inspectorTab); inspectorSignature = ''; syncInspector();
   });
   document.addEventListener('dblclick', (event) => {
     const r = event.target.closest('[data-ftree-dir="1"]'), agent = byId.get(selectedId);
@@ -2709,13 +2714,17 @@ function initialize() {
 
   function renderInspector() {
     const agent = byId.get(selectedId); if (!agent) return;
-    if (inspectorFile?.agent === selectedId) {
-      const key = `file:${JSON.stringify([inspectorFile.path, inspectorFile.mode, inspectorFile.stack.length])}`;
-      if (key !== inspectorSignature) { inspectorSignature = key; renderFile(); }
+    inspectorFile = openFiles.get(selectedId) || null;
+    if (!tabsFor(agent).includes(inspectorTab)) inspectorTab = tabsFor(agent)[0];
+    if (inspectorFile && inspectorTab === 'files') {
+      $('inspector').classList.remove('browser-mode', 'chats-mode');
+      filesSignature = ''; browserSignature = ''; // the tree (or another tab) draws afresh once the file is closed
+      if (notesShown) { saveNotes(); notesShown = ''; notesData = null; }
+      const key = `file:${JSON.stringify([inspectorFile.agent, inspectorFile.path, inspectorFile.mode, inspectorFile.stack.length])}`;
+      if (key !== inspectorSignature || !$('inspector-body')?.querySelector(':scope > .file-bar')) { inspectorSignature = key; renderFile(); }
       return;
     }
-    inspectorFile = null; fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
-    if (!tabsFor(agent).includes(inspectorTab)) inspectorTab = tabsFor(agent)[0];
+    fileShown = ''; $('inspector').classList.remove('file-mode'); delete $('inspector').dataset.filePath;
     $('inspector').classList.toggle('chats-mode', inspectorTab === 'chats');
     if (inspectorTab === 'chats') { renderBrainChats(agent); return; }
     $('inspector').classList.toggle('browser-mode', inspectorTab === 'browser');
@@ -4932,7 +4941,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (button.dataset.approvalNav !== undefined) return answerApproval(null, { nav: Number(button.dataset.approvalNav) });
     if (button.dataset.git) return gitAction(button.dataset.git);
     if (button.dataset.changeFile) { const agent = byId.get(selectedId); return openFile(button.dataset.changeFile, agent?.cwd); }
-    if (button.id === 'changes-chip' || button.id === 'branch-pill') { inspectorOpen = true; setStorage('synapse-inspector', 'open'); inspectorFile = null; inspectorSignature = ''; syncInspector(); return; }
+    if (button.id === 'changes-chip' || button.id === 'branch-pill') { inspectorOpen = true; setStorage('synapse-inspector', 'open'); inspectorSignature = ''; syncInspector(); return; }
     if (button.dataset.workToggle) {
       const key = button.dataset.workToggle, open = !openFolds.has(key);
       open ? openFolds.add(key) : openFolds.delete(key);
