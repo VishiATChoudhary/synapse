@@ -1276,8 +1276,14 @@ function initialize() {
       ]),
       ...(doneSet.has(agent.id) ? [{ label: 'Mark as seen', icon: 'check', run: () => { doneSet.delete(agent.id); saveMarks(); renderSidebar(); } }] : []),
       arch ? { label: 'Unarchive', icon: 'archive', run: () => archive(agent.id, false) } : { label: 'Archive', icon: 'archive', run: () => archive(agent.id, true) },
-      ...(agent.owned ? ['-', { label: 'Close session', danger: true, run: () => runDesktop('close', { id: agent.id }) }] : []),
+      ...(agent.owned ? ['-', { label: 'Close session', danger: true, run: () => runDesktop('close', { id: agent.id }) }] : canEnd(agent) ? ['-', { label: 'Close session', danger: true, run: () => endOutside(agent) }] : []),
     ];
+  }
+  // an agent running in your own terminal (not one of Synapse's): closing it ends its process; the terminal stays
+  const canEnd = (agent) => !agent.owned && !agent.remote && !agent.exited; // the server checks it has a process of its own
+  async function endOutside(agent) {
+    try { await api(`/api/agents/${encodeURIComponent(agent.id)}/end`, { method: 'POST', body: JSON.stringify({ force: true }) }); forget(agent.id); toast(`Closed ${titleOf(agent)}. Its terminal window stays open.`); }
+    catch (error) { toast(error.message === 'gone' ? `${titleOf(agent)} had already ended.` : error.message); if (error.message === 'gone') forget(agent.id); }
   }
   function archive(id, on) {
     if (on) { archived[id] = Date.now(); delete snoozed[id]; doneSet.delete(id); const a = byId.get(id); if (a && (a.status === "busy" || needsYou(a))) archivedBusy.add(id); } else { delete archived[id]; unarchivedAt[id] = Date.now(); }
@@ -4722,7 +4728,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
         { label: 'Split top and bottom', action: 'split-down', keys: '⇧⌘D', run: desk('split', { direction: 'down' }) },
         '-',
         { label: 'Close session', danger: true, action: 'close', run: desk('close') },
-      ] : []),
+      ] : canEnd(agent) ? ['-', { label: 'Close session', danger: true, run: () => endOutside(agent) }] : []),
     ]);
   };
   document.querySelector('.canvas-link')?.addEventListener('click', (event) => { if (embedded) { event.preventDefault(); navigate('canvas'); } });
