@@ -136,6 +136,7 @@ contextBridge.exposeInMainWorld('synapse', {
     onChange: (fn) => on('requests', fn),
     onOpen: (fn) => on('requests:open', fn),
   },
+  accounts: { list: () => call('accounts:list'), check: (ids) => call('accounts:check', { ids }), add: (a) => call('accounts:add', a), rename: (id, name) => call('accounts:rename', { id, name }), remove: (id) => call('accounts:remove', { id }), setDefault: (kind, id) => call('accounts:default', { kind, id }), signin: (id) => call('accounts:signin', { id }), stopSignin: (id) => call('accounts:signin-stop', { id }), onChange: (fn) => on('accounts:changed', fn) },
   keys: { list: () => call('keys:list'), set: (id, key) => call('keys:set', { id, key }), remove: (id) => call('keys:remove', { id }), use: (id, agent, on) => call('keys:use', { id, agent, on }), check: (id) => call('keys:check', { id }) },
   siteIcon: (key) => call('site-icon', { key }),
   logins: { list: () => call('logins:list'), add: (login) => call('logins:add', login), remove: (base) => call('logins:remove', { base }) },

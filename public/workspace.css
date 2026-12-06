@@ -1752,3 +1752,8 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .file-step .icon-button { width: 26px; height: 26px; border-radius: 999px; }
 .file-step .icon-button .icon { width: 14px; height: 14px; }
 .file-pos { min-width: 5ch; text-align: center; }
+/* the model picker's foot: the account it runs on (Settings > Accounts) beside the permission mode */
+.mp-foot-gap { flex: 1; }
+.mp-foot .mp-acct { margin-left: 0; }
+.mp-accts { left: 10px; right: auto; }
+.mt-account { color: var(--color-accent-text, var(--color-muted)); }
