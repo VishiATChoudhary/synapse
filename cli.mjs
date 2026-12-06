@@ -33,6 +33,9 @@
 //                                      --branch opens (or makes) that worktree first
 //   synapse prompt <session> <text...> send a session a message, as if you typed it
 //   synapse close <session>            close a session
+//   synapse worktrees [--project p]    a project's worktrees (this folder's project by default)
+//   synapse worktree close <name|branch|path> [--project p] [--force]
+//                                      remove a worktree and end its sessions
 //   synapse browser [profile|off]      the Chrome profile this folder's workspace opens (Claude in Chrome, Codex); no argument lists them
 //
 // Multiplayer (agents on a friend's machine):
@@ -57,6 +60,7 @@
 //   synapse accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id>
 //                                      (accept lets their agent ask yours questions too, unless --no-talk)
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DATA, FILES, readJSON, agentForProcess, listAgents, localAgents, findAgent, renameAgent, projectOf, renameProject } from './lib.mjs';
 import * as ops from './ops.mjs';
@@ -326,9 +330,24 @@ try {
       break;
     }
     case 'close': { if (!words[0]) throw new Error('usage: synapse close <session>'); out = await app('close', { session: words[0] }); break; }
+    // synapse worktrees [--project p]: a project's worktrees (this folder's project by default)
+    case 'worktrees': {
+      const project = opt('--project');
+      out = project ? await app('worktrees', { project }) : await app('worktrees', { cwd: process.cwd() }).catch(() => app('worktrees', {}));
+      break;
+    }
+    // synapse worktree close <name|branch|path> [--project p] [--force]: removes it and ends its sessions. Uncommitted
+    // changes are kept on its branch when safe deletion is on; otherwise --force is needed to lose them
+    case 'worktree': {
+      const [sub, target] = words;
+      if (sub !== 'close' && sub !== 'remove' || !target) throw new Error('usage: synapse worktree close <name|branch|path> [--project p] [--force]');
+      const asPath = /^[~./]/.test(target) ? path.resolve(target.replace(/^~(?=$|\/)/, os.homedir())) : null;
+      out = await app('worktree-close', { worktree: asPath && fs.existsSync(asPath) ? fs.realpathSync(asPath) : target, project: opt('--project'), force: flags.has('--force'), exact: true });
+      break;
+    }
     case 'agents': out = listAgents().map(({ name, id, kind, cwd, status }) => ({ name, id, kind, cwd, status })); break;
     default:
-      console.log('usage: synapse ui | find <name> | projects | project add [folder|name]|new <name>|clone <url> | sessions | new [agent] [prompt] [--project p] [--worktree w] [--branch b] [--model m] | prompt <session> <text> | close <session> | peers [--all] | link <agent> [--in|--out] | unlink <agent> | read <agent> | send <agent> <msg> | inbox | ask <agent> <question> [--conversation id] | end <conversation> | talk <agent> on|off | saved [id | restore <id> | archive <file> [--keep]] | browser [profile|off] | agents | rename [agent] <name> | rename-project <project> <name> | invite | join <code> | friends | unfriend <friend> | sync | login | signup | logout | whoami | trust <who> | untrust <who> | people | request <person> [--target t] [--note n] | share-workspace <person> [folder] | workspaces | unshare-workspace <friend> [workspace] | requests | accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id> | rooms | room new|say|show|agent|drop|add|leave');
+      console.log('usage: synapse ui | find <name> | projects | project add [folder|name]|new <name>|clone <url> | sessions | new [agent] [prompt] [--project p] [--worktree w] [--branch b] [--model m] | prompt <session> <text> | worktrees [--project p] | worktree close <name|branch|path> [--project p] [--force] | close <session> | peers [--all] | link <agent> [--in|--out] | unlink <agent> | read <agent> | send <agent> <msg> | inbox | ask <agent> <question> [--conversation id] | end <conversation> | talk <agent> on|off | saved [id | restore <id> | archive <file> [--keep]] | browser [profile|off] | agents | rename [agent] <name> | rename-project <project> <name> | invite | join <code> | friends | unfriend <friend> | sync | login | signup | logout | whoami | trust <who> | untrust <who> | people | request <person> [--target t] [--note n] | share-workspace <person> [folder] | workspaces | unshare-workspace <friend> [workspace] | requests | accept <id> [--agents a,b] [--no-talk] | deny <id> | cancel <id> | rooms | room new|say|show|agent|drop|add|leave');
       process.exit(cmd ? 1 : 0);
   }
   if (cmd === 'ui') { /* server keeps running */ }
