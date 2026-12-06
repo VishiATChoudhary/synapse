@@ -509,3 +509,16 @@ body.gui-mode .modal-card:not([data-kind="settings"]) .modal-title { padding: 26
 
 /* a dialog never scrolls sideways (a list wider than the card used to push everything left) */
 .modal-card:not([data-kind="settings"]) { overflow-x: hidden; }
+/* Settings > Accounts: per agent, its accounts (this Mac's sign-in first), take turns, add a subscription or a key */
+.acct-agents { display: flex; flex-direction: column; }
+.acct-row .set-btn { flex: none; }
+.acct-row .set-btn.danger { color: var(--color-danger, #e5484d); border-color: color-mix(in srgb, var(--color-danger, #e5484d) 45%, transparent); }
+.acct-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font: 500 10.5px var(--font-body); color: var(--color-ink); background: var(--color-hover); vertical-align: 1px; }
+.acct-warn { color: var(--color-warning, #d29922); }
+.acct-rename { flex: 1; min-width: 0; height: 28px; }
+.acct-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px 12px; border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }
+.acct-rotate { display: flex; align-items: center; gap: 10px; flex: 1 1 260px; min-width: 0; font-size: 12.5px; color: var(--color-muted); cursor: pointer; }
+.acct-adds { display: flex; gap: 6px; margin-left: auto; }
+.acct-form { border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); }
+.acct-form-btns { display: flex; justify-content: flex-end; gap: 6px; align-self: end; }
+.acct-form > .login-note { grid-column: 1 / -1; padding: 0 0 8px; }
