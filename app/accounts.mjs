@@ -13,7 +13,6 @@ import { PROVIDERS } from './api-keys.mjs';
 export const KINDS = {
   claude: { label: 'Claude Code', login: { env: 'CLAUDE_CONFIG_DIR', home: () => path.join(os.homedir(), '.claude'), keep: ['.credentials.json', '.claude.json'] }, keys: ['anthropic'] },
   codex: { label: 'Codex', login: { env: 'CODEX_HOME', home: () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), keep: ['auth.json'] }, keys: ['openai'] },
-  gemini: { label: 'Gemini CLI', keys: ['google'] },
   opencode: { label: 'OpenCode', keys: ['anthropic', 'openai', 'google', 'openrouter', 'xai', 'groq', 'deepseek', 'mistral'] },
 };
 // ~/.claude.json keys that belong to one sign-in; everything else (MCP servers, trusted folders...) is shared
@@ -141,7 +140,6 @@ export function createAccounts({ file, dir, safeStorage, run = null }) {
     if (a.type === 'login') { link(a); return { env: { [KINDS[kind].login.env]: home(a) }, from: [], account: a.id }; }
     const key = open(a); if (!key) throw new Error(`This Mac could not unlock the ${a.name} key. Add it again in Settings > Accounts.`);
     const env = Object.fromEntries((providerOf(a.provider)?.env || []).map((v) => [v, key]));
-    if (kind === 'gemini') env.GEMINI_DEFAULT_AUTH_TYPE = 'gemini-api-key';
     return { env, from: [a.provider], account: a.id };
   }
 

@@ -504,7 +504,7 @@ function claudeAgents() {
   return out;
 }
 
-export const KINDS = ['claude', 'codex', 'amp', 'opencode', 'copilot', 'gemini', 'antigravity', 'cursor-agent', 'superset'];
+export const KINDS = ['claude', 'codex', 'amp', 'opencode', 'copilot', 'antigravity', 'cursor-agent', 'superset']; // no Gemini CLI: decommissioned, Antigravity replaced it
 const KIND_ALIASES = { agy: 'antigravity' }; // the program's name when it differs from the kind
 const RUNTIMES = new Set(['node', 'bun', 'deno', 'bash', 'sh', 'zsh', 'python', 'python3']);
 const SKIP_SUBCOMMANDS = new Set(['mcp', 'mcp-server', 'app-server', 'login', 'logout', 'daemon', 'host', 'serve', 'proto', '--version', '-v', 'update', 'completion']);

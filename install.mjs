@@ -36,7 +36,7 @@ function backup(file) {
 function editJSON(label, file, mutate) {
   let data = {};
   if (fs.existsSync(file)) {
-    try { data = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    try { const raw = fs.readFileSync(file, 'utf8'); data = raw.trim() ? JSON.parse(raw) : {}; } // agy leaves an empty mcp_config.json
     catch { report.push(`skip  ${label}: ${file} is not plain JSON (comments?), add the synapse MCP server by hand`); return; }
   }
   const before = JSON.stringify(data);
@@ -125,7 +125,8 @@ if (installed('codex mcp', CODEX)) {
   }
 }
 
-if (installed('gemini mcp', path.join(HOME, '.gemini'))) editJSON('gemini mcp', path.join(HOME, '.gemini', 'settings.json'), (d) => { (d.mcpServers ||= {}).synapse = { ...stdio, trust: true }; }); // trust: no confirmation per call
+// Antigravity (Google's agy, which replaced Gemini CLI) keeps its MCP servers in ~/.gemini/config/mcp_config.json
+if (installed('antigravity mcp', path.join(HOME, '.gemini', 'antigravity-cli'))) editJSON('antigravity mcp', path.join(HOME, '.gemini', 'config', 'mcp_config.json'), (d) => { (d.mcpServers ||= {}).synapse = { ...stdio, disabled: false }; });
 if (installed('cursor mcp', path.join(HOME, '.cursor'))) editJSON('cursor mcp', path.join(HOME, '.cursor', 'mcp.json'), (d) => { (d.mcpServers ||= {}).synapse = stdio; });
 if (installed('copilot mcp', path.join(HOME, '.copilot'))) editJSON('copilot mcp', path.join(HOME, '.copilot', 'mcp-config.json'), (d) => {
   (d.mcpServers ||= {}).synapse = { type: 'local', ...stdio, tools: ['*'] };

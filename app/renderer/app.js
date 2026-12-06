@@ -3085,7 +3085,7 @@ async function openSettings(start) {
     // ---- API keys: a provider's key for the agents that use it (app/api-keys.mjs). Encrypted on this Mac; new
     // sessions get it as an env var. Each agent can be turned off for a key, to keep a subscription login there.
     const keyList = el('div', 'key-list');
-    const agentLabel = (k) => M.profiles?.[k]?.label || ({ claude: 'Claude Code', codex: 'Codex', 'cursor-agent': 'Cursor Agent', opencode: 'OpenCode', gemini: 'Gemini CLI', amp: 'Amp' })[k] || k;
+    const agentLabel = (k) => M.profiles?.[k]?.label || ({ claude: 'Claude Code', codex: 'Codex', 'cursor-agent': 'Cursor Agent', opencode: 'OpenCode', amp: 'Amp' })[k] || k;
     const drawKeys = async (focus) => {
       let list = [];
       try { list = await synapse.keys.list(); } catch (e) { keyList.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
@@ -3195,7 +3195,7 @@ async function openSettings(start) {
         const g = group(spec.label, card(...parts)); g.dataset.kind = kind;
         return g;
       }));
-      if (!kinds.length) acctBox.replaceChildren(el('p', 'set-desc set-pad', 'No agent here can have more than one account yet. Install Claude Code, Codex, Gemini CLI or OpenCode.'));
+      if (!kinds.length) acctBox.replaceChildren(el('p', 'set-desc set-pad', 'No agent here can have more than one account yet. Install Claude Code, Codex or OpenCode.'));
     };
     const acctForm = (kind, spec, type) => {
       const f = el('form', 'login-form acct-form'); f.autocomplete = 'off';
