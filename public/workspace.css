@@ -1802,3 +1802,9 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .stop-divider time { color: var(--color-faint, var(--color-muted)); font-variant-numeric: tabular-nums; }
 .stop-divider[data-enter] span { animation: stop-in .28s cubic-bezier(.2, .9, .3, 1.2) both; }
 @keyframes stop-in { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
+
+/* the model picker's foot: the account it runs on (Settings > Accounts) beside the permission mode */
+.mp-foot-gap { flex: 1; }
+.mp-foot .mp-acct { margin-left: 0; }
+.mp-accts { left: 10px; right: auto; }
+.mt-account { color: var(--color-accent-text, var(--color-muted)); }

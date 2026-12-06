@@ -13,6 +13,7 @@ import { sweepRemoved, git, listChoices, listWorktrees, createWorktree, defaultB
 import * as saved from '../saved.mjs';
 import { findFolders } from '../folders.mjs';
 import { createApiKeys, withKeys } from './api-keys.mjs';
+import { createAccounts, KINDS as ACCOUNT_KINDS } from './accounts.mjs';
 import { linkTargets, openLink, validTarget } from './link-open.mjs';
 import { cleanPolicy, planCleanup, parkWorktree, DAY as GC_DAY, FINISHED_IDLE } from './worktree-gc.mjs';
 import { mergedInto, readSettings as wtSettings, saveSettings as wtSaveSettings, setupWorktree, baseRef, worktreeState, overlaps as wtOverlaps, lossReport, keepIgnored, catchUp, portOf, freePort } from './worktree-setup.mjs';
@@ -526,11 +527,14 @@ function browserEnvFor(cwd) { try { return browsers.browserEnv(cwd); } catch { r
 // runs `npm install -g` instead. Sessions started here skip that check; codex updates as you install it.
 const quietCodex = (kind, command) => (kind === 'codex' && command ? command.replace(/^(\S*codex(?:\.cmd)?)(?=\s|$)/, '$1 -c check_for_update_on_startup=false') : command);
 
-async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = {} }) {
+async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = {}, account }) {
   await integrationSetup;
   if (shellPath === undefined) await shellPathReady; // first launch ever: the PATH a terminal would have
   command = quietCodex(kind, command);
-  const keyed = withKeys(kind, command, apiKeys.envFor(kind)); // Settings > API keys
+  // Settings > Accounts: the account picked (undefined: the agent's default, which may take turns); an account
+  // replaces Settings > API keys for that session, '' is the agent's own sign-in on this Mac
+  const acct = command && Object.hasOwn(ACCOUNT_KINDS, kind) ? accounts.envFor(kind, account === undefined ? accounts.pick(kind) : String(account)) : null;
+  const keyed = acct ? (acct.from.length ? withKeys(kind, command, acct) : { command, env: acct.env }) : withKeys(kind, command, apiKeys.envFor(kind)); // Settings > API keys
   command = keyed.command;
   const id = String(nextPty++);
   const env = {
@@ -551,11 +555,12 @@ async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = 
     t.screen = new headless.Terminal({ cols, rows, scrollback: 1000, allowProposedApi: true });
     t.screen.onTitleChange((title) => { t.title = title; });
   }
+  t.account = acct?.account || '';
   ptys.set(id, t);
   savePtys();
   p.onData((data) => { t.at = Date.now(); t.screen?.write(data); win?.webContents.send('pty:data', { id, data }); });
   p.onExit(({ exitCode }) => { ptys.delete(id); t.screen?.dispose(); savePtys(); if (!quitting) win?.webContents.send('pty:exit', { id, code: exitCode }); });
-  return { id, pid: p.pid };
+  return { id, pid: p.pid, account: t.account };
 }
 
 // Windows only: which folder each terminal runs in, by pid, for agent discovery there (no lsof to ask)
@@ -582,7 +587,7 @@ function state() {
   const messages = readJSON(FILES.messages, []);
   const unread = {};
   for (const m of messages) if (!m.delivered) unread[m.to] = (unread[m.to] || 0) + 1;
-  return { projects: projects(), agents: byPty, edges, unread, talks: openTalks(), talkRequests: openTalkRequests(edges), profiles: config().profiles, autoSendFork: !!config().autoSendFork, safeWorktreeDelete: config().safeWorktreeDelete !== false, openWith: config().openWith || 'new', wakeAgents: config().wakeAgents !== false, orchestrator: orchestratorOut(config()), demo: DEMO };
+  return { projects: projects(), agents: byPty, edges, unread, talks: openTalks(), talkRequests: openTalkRequests(edges), profiles: config().profiles, autoSendFork: !!config().autoSendFork, safeWorktreeDelete: config().safeWorktreeDelete !== false, openWith: config().openWith || 'new', wakeAgents: config().wakeAgents !== false, orchestrator: orchestratorOut(config()), accounts: accounts.list(), demo: DEMO };
 }
 
 // ---------------------------------------------------------------- agent talk
@@ -831,7 +836,7 @@ async function spawnFork({ parentPty, question, requestId, cols, rows }) {
   if (DEMO && !agent) command = ''; // demo: fork a shell into another shell, so the tree can be tried without agents
   else if (!agent) throw new Error('that session is not a known agent (shells cannot fork)');
   else command = forkCommand(agent.kind, agent, config().autoSendFork ? question : '', config().profiles);
-  const r = await spawnPty({ cwd: t.cwd, kind: t.kind, command, cols, rows, extraEnv: { SYNAPSE_FORK_OF: agent?.synapseId || '', SYNAPSE_FORK_Q: question } }); // the renderer's size, not the 120x36 default
+  const r = await spawnPty({ cwd: t.cwd, kind: t.kind, command, cols, rows, extraEnv: { SYNAPSE_FORK_OF: agent?.synapseId || '', SYNAPSE_FORK_Q: question }, account: t.account || '' }); // a fork runs on its parent's account // the renderer's size, not the 120x36 default
   if (agent?.synapseId) try { recordFork(r.pid, agent.synapseId, question); } catch {} // the canvas draws the fork tree from this
   if (requestId) {
     const reqs = readJSON(FILES.forks, []);
@@ -1293,6 +1298,45 @@ handle('web:default', () => {
 // API keys for the agents (api-keys.mjs): encrypted like the logins, handed to new sessions as env vars
 const apiKeys = createApiKeys({ file: path.join(DATA, 'api-keys.json'), safeStorage: testCrypto || safeStorage, fetch: !app.isPackaged && process.env.SYNAPSE_KEYS_OFFLINE === '1' ? null : globalThis.fetch });
 handle('keys:list', () => apiKeys.list());
+// Settings > Accounts (accounts.mjs): more than one subscription or key per agent
+const accounts = createAccounts({
+  file: path.join(DATA, 'accounts.json'), dir: path.join(DATA, 'accounts'), safeStorage: testCrypto || safeStorage,
+  run: (kind, args, env) => new Promise((resolve, reject) => {
+    const bin = config().profiles?.[kind]?.command?.replace(/^exec\s+/, '').split(/\s+/)[0] || kind;
+    execFile(bin, args, { env: { ...cleanEnv(), ...env }, timeout: 15000, encoding: 'utf8' }, (err, out) => (err && !out ? reject(err) : resolve(out)));
+  }),
+});
+handle('accounts:list', () => accounts.list());
+handle('accounts:check', ({ ids } = {}) => accounts.check(Array.isArray(ids) ? ids.map(String) : null));
+handle('accounts:add', (a) => accounts.add({ kind: String(a?.kind || ''), type: String(a?.type || ''), name: String(a?.name || ''), key: String(a?.key || ''), provider: String(a?.provider || '') }));
+handle('accounts:rename', ({ id, name }) => accounts.rename(String(id || ''), String(name || '')));
+handle('accounts:remove', ({ id }) => accounts.remove(String(id || '')));
+handle('accounts:default', ({ kind, id }) => accounts.setDefault(String(kind || ''), String(id || '')));
+// a subscription signs in in the background: the agent's own login (`claude auth login`, `codex login`) opens the
+// browser and waits for it; when it ends the list asks who it is signed in as. The URL comes back in case no browser opened
+const accountSignins = new Map();
+handle('accounts:signin', ({ id }) => {
+  id = String(id || '');
+  const info = accounts.signin(id), env = accounts.envFor(info.kind, id)?.env || {};
+  accountSignins.get(id)?.kill();
+  const bin = config().profiles?.[info.kind]?.command?.replace(/^exec\s+/, '').split(/\s+/)[0] || info.kind;
+  const child = spawn(bin, info.args.split(' '), { cwd: info.cwd, env: { ...cleanEnv(), ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  accountSignins.set(id, child);
+  const timer = setTimeout(() => child.kill(), 10 * 60_000);
+  let out = '';
+  return new Promise((resolve) => {
+    const early = setTimeout(() => resolve({ url: '' }), 8000);
+    const read = (d) => { out += d; const m = out.match(/https:\/\/\S+/); if (m) { clearTimeout(early); resolve({ url: m[0] }); } };
+    child.stdout.on('data', read); child.stderr.on('data', read);
+    const end = () => {
+      clearTimeout(timer); clearTimeout(early); if (accountSignins.get(id) === child) accountSignins.delete(id);
+      resolve({ url: '' });
+      accounts.check([id]).then(() => win?.webContents.send('accounts:changed', { id })).catch(() => {});
+    };
+    child.on('exit', end); child.on('error', end);
+  });
+});
+handle('accounts:signin-stop', ({ id }) => { accountSignins.get(String(id || ''))?.kill(); });
 handle('keys:set', ({ id, key }) => apiKeys.set(String(id || ''), String(key || '')));
 handle('keys:remove', ({ id }) => apiKeys.remove(String(id || '')));
 handle('keys:use', ({ id, agent, on }) => apiKeys.use(String(id || ''), String(agent || ''), !!on));
@@ -1338,7 +1382,7 @@ handle('pty:spawn', async (a) => {
   // a liaison (⌘N, ask a friend): talks with friends' agents for the agent it names, see liaisonFor in ops.mjs
   const liaison = a.liaisonFor && typeof a.liaisonFor.id === 'string' ? { SYNAPSE_LIAISON_FOR: a.liaisonFor.id.slice(0, 200), SYNAPSE_LIAISON_NAME: String(a.liaisonFor.name || '').slice(0, 80) } : {};
   const m = (typeof a.model === 'string' && a.model) || a.tune ? withModel(a.kind, a.command, typeof a.model === 'string' ? a.model : '', a.tune || {}) : { command: a.command, env: {} };
-  const r = await spawnPty({ ...a, command: m.command, extraEnv: { ...m.env, ...liaison } });
+  const r = await spawnPty({ ...a, command: m.command, extraEnv: { ...m.env, ...liaison }, account: typeof a.account === 'string' ? a.account : undefined });
   if (a.phoneReq) { // a terminal the phone asked for: its first prompt goes in once the agent is ready
     phone.spawned(a.phoneReq, r.id);
     prefill(r.id, phonePrompts.get(a.phoneReq), true);
@@ -1378,18 +1422,19 @@ function foreground(id) {
 handle('pty:resize', ({ id, cols, rows }) => { try { ptys.get(id)?.p.resize(cols, rows); ptys.get(id)?.screen?.resize(cols, rows); } catch {} });
 handle('pty:kill', ({ id }) => { ptys.get(id)?.p.kill(); });
 handle('fork:spawn', (a) => spawnFork(a));
-handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune }) => {
+handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune, account }) => {
   if (!fs.existsSync(cwd)) throw new Error(`${cwd} is gone`);
+  account = typeof account === 'string' ? account : ''; // the account it ran on (an older saved session: the Mac's own sign-in)
   // a model switch in a thread: the same conversation, started again on the model picked (withModel)
-  if (model) { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env }); }
-  return spawnPty({ cwd, kind, command: resumeCommand(kind, resume, config().profiles), cols, rows });
+  if (model) { const m = withModel(kind, resumeCommand(kind, resume, config().profiles), String(model).slice(0, 160), tune || {}); return spawnPty({ cwd, kind, command: m.command, cols, rows, extraEnv: m.env, account }); }
+  return spawnPty({ cwd, kind, command: resumeCommand(kind, resume, config().profiles), cols, rows, account });
 });
 // the open sessions, so a restart (or a rebuilt app) can bring them back; the renderer owns the shape
 handle('sessions:load', () => readJSON(SESSIONS, null));
 handle('sessions:save', (data) => writeJSON(SESSIONS, data));
 const UI_STATE = path.join(DATA, 'workspace-ui.json');
 const UI_KEYS = new Set(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-new-kind', 'synapse-model-favs', 'synapse-notifs', 'synapse-notifs-hidden']);
-const uiKey = (key) => UI_KEYS.has(key) || /^synapse-new-(model|effort|mode):[\w-]{1,40}$/.test(key) || /^synapse-brain-(kind|model:[\w-]{1,40})$/.test(key); // the New session screen's model, effort and permissions, per agent; a new Brain chat's agent and model
+const uiKey = (key) => UI_KEYS.has(key) || /^synapse-new-(model|effort|mode|account):[\w-]{1,40}$/.test(key) || /^synapse-brain-(kind|model:[\w-]{1,40})$/.test(key); // the New session screen's model, effort and permissions, per agent; a new Brain chat's agent and model
 handle('workspace:load', () => readJSON(UI_STATE, {}));
 handle('workspace:save', ({ key, value }) => {
   if (!uiKey(key) || typeof value !== 'string' || value.length > 768 * 1024) throw new Error('Invalid workspace preference.');

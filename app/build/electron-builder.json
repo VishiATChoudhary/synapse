@@ -56,6 +56,7 @@
     "app/worktrees.mjs",
     "app/worktree-gc.mjs",
     "app/api-keys.mjs",
+    "app/accounts.mjs",
     "app/updater.mjs",
     "app/phone.mjs",
     "app/phone-share.mjs",

@@ -310,10 +310,11 @@ async function makeSession(s, { kind, title, question = null, parent = null, key
   fit.fit();
   if (!wasVisible) wrap.classList.remove('visible'); // renderStage() decides what is shown
   let pty, pid;
-  try { ({ id: pty, pid } = await spawn(term.cols, term.rows)); }
+  let account = '';
+  try { ({ id: pty, pid, account = '' } = await spawn(term.cols, term.rows)); }
   catch (error) { term.dispose(); wrap.remove(); throw error; }
   synapse.pty.resize(pty, term.cols, term.rows); // whatever the spawner defaulted to, the pty and the view agree from the first frame
-  const x = { id: nextId++, key: /^[\w-]{1,80}$/.test(key || '') ? key : crypto.randomUUID(), pty, pid, updatedAt: Date.now(), activeAt: Date.now(), kind, title, question, parent, exited: false, term, fit, search, el: wrap };
+  const x = { id: nextId++, key: /^[\w-]{1,80}$/.test(key || '') ? key : crypto.randomUUID(), pty, pid, account, updatedAt: Date.now(), activeAt: Date.now(), kind, title, question, parent, exited: false, term, fit, search, el: wrap };
   search.onDidChangeResults((r) => { if (finder?.x === x) finder.count(r); });
   // a terminal shown inside the GUI (docked) is already the one the page shows: clicking it selects nothing
   wrap.addEventListener('pointerdown', () => { if (M.focused !== s.id && !x.docked) selectSession(s, x.id); });
@@ -407,7 +408,7 @@ function sforkFilter(get) {
   };
 }
 
-async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resume = null, cwd = worktreePath, title = kind, prompt = null, liaisonFor = null, drawer = false, model = null, tune = null, quiet = false } = {}) {
+async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resume = null, cwd = worktreePath, title = kind, prompt = null, liaisonFor = null, drawer = false, model = null, tune = null, quiet = false, account, command = null } = {}) {
   closeCanvas();
   const prof = M.profiles[kind] || { command: kind };
   const s = { id: nextId++, worktree: worktreePath, sessions: [], path: [] };
@@ -419,7 +420,8 @@ async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resu
   try {
     const made = await makeSession(s, {
       kind, title,
-      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : prof.command, cols, rows, phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
+      // account: Settings > Accounts (undefined: the agent's default); command: a sign-in run instead of the agent
+      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, account: account ?? '', ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : command || prof.command, cols, rows, ...(account !== undefined && !split ? { account } : {}), phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
     });
     if (resume) made.resume = resume;
     if (drawer) { made.drawer = true; made.title = 'terminal'; }
@@ -558,11 +560,11 @@ const orchSessions = () => M.slots.flatMap((s) => s.sessions.filter((x) => x.orc
 const orchSession = () => orchSessions()[0] || null;
 // each chat runs on its own agent and model (like picking a model for a new ChatGPT chat); a new one is "New chat"
 // until its first message names it
-async function startBrain({ kind = M.orchestrator?.kind, model = null, resume = null, title = null, titled = false, key = null, at = null, prompt = null, tune = null } = {}) {
+async function startBrain({ kind = M.orchestrator?.kind, model = null, resume = null, title = null, titled = false, key = null, at = null, prompt = null, tune = null, account } = {}) {
   const dir = await synapse.orchestrator.folder();
   const name = title || 'New chat';
-  let s = resume ? await newSlot(dir, kind, null, null, { resume, title: name, quiet: true, model, tune }) : null;
-  s ||= await newSlot(dir, kind, null, null, { title: name, quiet: true, model, prompt, tune });
+  let s = resume ? await newSlot(dir, kind, null, null, { resume, title: name, quiet: true, model, tune, account }) : null;
+  s ||= await newSlot(dir, kind, null, null, { title: name, quiet: true, model, prompt, tune, account });
   const x = s?.sessions[0];
   if (!x) return null;
   x.orchestrator = true; x.title = name; x.brainModel = model || null; x.titled = !!titled;
@@ -595,7 +597,7 @@ function syncOrchestrator({ restart = false } = {}) {
     if (orchSessions().length || !want) return;
     // the saved chats come back, each on its own agent (an older save holds just one)
     const saved = [orchSaved].flat().filter((t) => t && M.profiles?.[t.kind]); orchSaved = null;
-    for (const t of saved) await startBrain({ kind: t.kind, model: t.model, resume: t.resume, title: t.title, titled: t.titled ?? true, key: t.key });
+    for (const t of saved) await startBrain({ kind: t.kind, model: t.model, resume: t.resume, title: t.title, titled: t.titled ?? true, key: t.key, account: t.account || '' });
     if (!orchSessions().length && M.profiles?.[kind]) await startBrain({ kind });
     render(); scheduleSave();
   })().finally(() => { orchBusy = null; });
@@ -609,13 +611,14 @@ async function brainChat(args = {}) {
   const kind = typeof args.kind === 'string' && args.kind !== 'shell' && M.profiles?.[args.kind] ? args.kind : M.orchestrator?.kind;
   if (!M.profiles?.[kind]) throw new Error('That agent is not installed. Pick another, or set one in Settings > Agents.');
   const model = typeof args.model === 'string' && args.model ? args.model.slice(0, 160) : null;
+  const account = typeof args.account === 'string' ? args.account.slice(0, 80) : undefined;
   let made;
-  if (op === 'new') made = await startBrain({ kind, model });
+  if (op === 'new') made = await startBrain({ kind, model, account });
   else if (op === 'clear') {
     const all = orchSessions();
     const old = all.find(({ x }) => `desktop-${x.key}` === id || x.key === id) || (id ? null : all.find(({ s }) => s.id === M.focused) || all[0]);
     if (!old) throw new Error('No such Brain chat.');
-    const at = M.slots.indexOf(old.s), { title, titled } = old.x, same = { kind: old.x.kind, model: old.x.brainModel };
+    const at = M.slots.indexOf(old.s), { title, titled } = old.x, same = { kind: old.x.kind, model: old.x.brainModel, account: old.x.account || '' };
     closeSession(old.s, old.x.id);
     made = await startBrain({ ...(M.profiles?.[same.kind] ? same : { kind }), title, titled, at });
   } else throw new Error('Choose new or clear.');
@@ -841,7 +844,7 @@ let persist = false, lastSaved = '', saveTimer = null;
 function snapshot() {
   const slots = [];
   const orchestrator = [];
-  for (const s of M.slots) for (const o of s.sessions.filter((x) => x.orchestrator)) { if (!o.exited) orchestrator.push({ kind: o.kind, model: o.brainModel || null, key: o.key, title: o.title, titled: !!o.titled, resume: o.resume || null }); }
+  for (const s of M.slots) for (const o of s.sessions.filter((x) => x.orchestrator)) { if (!o.exited) orchestrator.push({ kind: o.kind, model: o.brainModel || null, key: o.key, title: o.title, titled: !!o.titled, resume: o.resume || null, account: o.account || '' }); }
   for (const s of orderedSlots()) {
     if (s.sessions.some((x) => x.orchestrator)) continue;
     const index = new Map(), sessions = [];
@@ -850,7 +853,7 @@ function snapshot() {
       let p = x.parent;
       while (p != null && !index.has(p)) p = sess(s, p)?.parent;
       index.set(x.id, sessions.length);
-      sessions.push({ key: x.key, kind: x.kind, title: x.title, question: x.question, parent: p == null ? null : index.get(p), resume: x.resume || null });
+      sessions.push({ key: x.key, kind: x.kind, title: x.title, question: x.question, parent: p == null ? null : index.get(p), resume: x.resume || null, account: x.account || '' });
     }
     if (!sessions.length) continue;
     const t = [...s.path].reverse().find((id) => index.has(id));
@@ -883,7 +886,7 @@ async function restoreSessions(saved) {
       try {
         const made = await makeSession(s, {
           kind: x.kind, title: x.title, question: x.question, parent, key: x.key,
-          spawn: (cols, rows) => synapse.pty.restore({ cwd: sv.worktree, kind: x.kind, resume: x.resume, cols, rows }),
+          spawn: (cols, rows) => synapse.pty.restore({ cwd: sv.worktree, kind: x.kind, resume: x.resume, cols, rows, account: x.account || '' }),
         });
         made.resume = x.resume;
         ids[i] = made.id;
@@ -2695,7 +2698,7 @@ function logoBadge(key, letter) {
 }
 const SETTINGS_PANES = [ // key, label, glyph, the sidebar group it sits under (like T3 Code's settings)
   ['general', 'General', '◐', ''], ['appearance', 'Appearance', '◑', ''], ['notifications', 'Notifications', '◔', ''], ['shortcuts', 'Shortcuts', '⌘', ''],
-  ['agents', 'Agents', '✳', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
+  ['agents', 'Agents', '✳', 'Agents'], ['accounts', 'Accounts', '◉', 'Agents'], ['keys', 'API keys', '⚷', 'Agents'], ['browser', 'Browser', '◎', 'Agents'], ['connectors', 'Connectors', '⌁', 'Agents'], ['plugins', 'Plugins', '⧉', 'Agents'], ['logins', 'Logins', '⚿', 'Agents'],
   ['workspaces', 'Workspaces', '▤', 'Code'], ['cleanup', 'Cleanup', '♻', 'Code'],
   ['people', 'People & agent talk', '◎', 'People'], ['phone', 'Phone', '◫', 'People'],
 ];
@@ -2710,6 +2713,7 @@ const SET_ICONS = {
   plugins: '<path d="M10 3.5h4v3a2 2 0 1 0 4 0v-.5h2.5v14H17v-.5a2 2 0 1 0-4 0v.5H3.5V7H7v.5a2 2 0 1 0 4 0z"/>',
   browser: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.6 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.6-3.5-8.5s1-5.9 3.5-8.5"/>',
   keys: '<rect x="3.5" y="10" width="17" height="10.5" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><circle cx="12" cy="15.2" r="1.3"/>',
+  accounts: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M15.5 5.2a3.2 3.2 0 0 1 0 6.6M17.5 14.4c1.6.7 2.6 2.2 3 4.6"/>',
   logins: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2"/>',
   appearance: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
   shortcuts: '<path d="M9 6.5A2.5 2.5 0 1 0 6.5 9h11A2.5 2.5 0 1 0 15 6.5v11a2.5 2.5 0 1 0 2.5-2.5h-11A2.5 2.5 0 1 0 9 17.5z"/>',
@@ -2717,6 +2721,7 @@ const SET_ICONS = {
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.3M18 14.3c1.7.7 2.8 2.4 3 4.7"/>',
 };
 const setIcon = (key) => { const sp = el('span', 'set-glyph'); sp.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SET_ICONS[key] || ''}</svg>`; return sp; };
+let acctListenerOff = null; // Settings > Accounts: told when a sign-in ends
 async function openSettings(start) {
   let s = {};
   try { s = await synapse.settings.get(); } catch {}
@@ -3088,6 +3093,112 @@ async function openSettings(start) {
     drawKeys();
     pane('keys', 'Use your own API keys instead of an agent’s sign-in. Keys are encrypted on this Mac and handed to new sessions of the agents you pick; running sessions keep what they started with. An OpenAI or Gemini key also lets every agent make images and video.',
       group('Providers', card(keyList, el('p', 'login-note', 'Claude Code asks once whether to use the key. Codex bills the key instead of your ChatGPT plan. Turn an agent off here to keep its subscription.'))));
+
+    // ---- Accounts: more than one subscription or API key per agent (app/accounts.mjs). A subscription signs in in the
+    // browser and gets its own sign-in folder (history, settings and MCP servers stay shared); a key is encrypted
+    // here. Each agent picks the account new sessions use, or takes turns; a chat can move to another account.
+    const acctBox = el('div', 'acct-agents');
+    let acctOpen = null; // { kind, type } of the form showing
+    const signingIn = new Set();
+    const acctSub = (a) => a.type === 'key' ? `API key •••• ${a.last4} · ${a.provider}`
+      : a.signedIn ? [a.signedIn.email, a.signedIn.plan && a.signedIn.plan.replace(/_/g, ' ')].filter(Boolean).join(' · ') : signingIn.has(a.id) ? 'Signing in in your browser…' : 'Not signed in';
+    const drawAccounts = async () => {
+      let data;
+      try { data = await synapse.accounts.list(); } catch (e) { acctBox.replaceChildren(el('p', 'set-desc set-pad', e.message)); return; }
+      M.accounts = data;
+      const kinds = Object.entries(data.kinds).filter(([k]) => M.profiles?.[k]);
+      acctBox.replaceChildren(...kinds.map(([kind, spec]) => {
+        const mine = data.accounts.filter((a) => a.kind === kind), def = data.defaults[kind] || '';
+        const list = el('div', 'login-list acct-list');
+        const row = (a) => {
+          const r = el('div', 'login-row acct-row'); r.dataset.account = a ? a.id : '';
+          const text = el('div', 'login-text');
+          const name = el('div', 'login-site', a ? a.name : 'This Mac’s sign-in');
+          if ((a ? a.id : '') === def) name.append(el('span', 'acct-tag', 'Default'));
+          text.append(name, el('div', 'login-user' + (a && a.type === 'login' && !a.signedIn ? ' acct-warn' : ''), a ? acctSub(a) : `What ${spec.label} uses on its own`));
+          r.append(el('span', 'login-badge', a ? (a.type === 'key' ? '⚷' : (a.name[0] || '?').toUpperCase()) : '⌂'), text);
+          if ((a ? a.id : '') !== def) r.append(button('Make default', async () => { try { await synapse.accounts.setDefault(kind, a ? a.id : ''); drawAccounts(); } catch (e) { toast(e.message, true); } }));
+          if (a?.type === 'login') {
+            if (signingIn.has(a.id)) r.append(button('Cancel', async () => { await synapse.accounts.stopSignin(a.id).catch(() => {}); signingIn.delete(a.id); drawAccounts(); }));
+            else r.append(button(a.signedIn ? 'Sign in again' : 'Sign in', () => acctSignin(a), a.signedIn ? '' : 'primary'));
+          }
+          if (a) {
+            r.append(button('Rename', () => {
+              const input = el('input', 'set-input acct-rename'); input.value = a.name; input.setAttribute('aria-label', 'Account name');
+              name.replaceWith(input); input.focus(); input.select();
+              const done = async (save) => { if (save && input.value.trim() && input.value.trim() !== a.name) { try { await synapse.accounts.rename(a.id, input.value); } catch (e) { toast(e.message, true); } } drawAccounts(); };
+              input.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+              input.onblur = () => done(true);
+            }));
+            // a second click removes it (its sign-in goes; chats and settings stay)
+            const rm = button('Remove', async () => {
+              if (!rm.classList.contains('danger')) { rm.classList.add('danger'); rm.textContent = 'Remove for good?'; rm.title = a.type === 'login' ? 'Its sign-in goes; your chats and settings stay.' : 'The key is deleted from this Mac.'; setTimeout(() => { if (rm.isConnected) { rm.classList.remove('danger'); rm.textContent = 'Remove'; } }, 4000); return; }
+              try { await synapse.accounts.remove(a.id); drawAccounts(); } catch (e) { toast(e.message, true); }
+            });
+            rm.dataset.act = 'remove'; r.append(rm);
+          }
+          return r;
+        };
+        list.append(row(null), ...mine.map(row));
+        // new sessions: one account, or taking turns over all of them (several subscriptions' limits, stacked)
+        const turns = el('div', 'acct-foot');
+        if (mine.length) {
+          const rot = def === 'rotate';
+          const sw = toggle(rot, async (on) => { await synapse.accounts.setDefault(kind, on ? 'rotate' : ''); drawAccounts(); });
+          const l = el('label', 'acct-rotate'); l.append(sw, el('span', '', `Take turns: each new ${spec.label} session uses the next account`));
+          turns.append(l);
+        }
+        const adds = el('div', 'acct-adds');
+        if (spec.login) adds.append(button(kind === 'claude' ? 'Add a Claude subscription' : kind === 'codex' ? 'Add a ChatGPT subscription' : 'Add a subscription', () => { acctOpen = { kind, type: 'login' }; drawAccounts(); }));
+        if (spec.keys.length) adds.append(button('Add an API key', () => { acctOpen = { kind, type: 'key' }; drawAccounts(); }));
+        turns.append(adds);
+        const parts = [list, turns];
+        if (acctOpen?.kind === kind) parts.push(acctForm(kind, spec, acctOpen.type));
+        const g = group(spec.label, card(...parts)); g.dataset.kind = kind;
+        return g;
+      }));
+      if (!kinds.length) acctBox.replaceChildren(el('p', 'set-desc set-pad', 'No agent here can have more than one account yet. Install Claude Code, Codex, Gemini CLI or OpenCode.'));
+    };
+    const acctForm = (kind, spec, type) => {
+      const f = el('form', 'login-form acct-form'); f.autocomplete = 'off';
+      const field = (label, input) => { const w = el('label', 'login-field'); w.append(el('span', 'login-label', label), input); return w; };
+      const name = el('input', 'set-input'); name.placeholder = type === 'login' ? 'e.g. Work, Personal' : 'e.g. Team key'; name.maxLength = 40;
+      const parts = [field('Name', name)];
+      let provider = null, key = null;
+      if (type === 'key') {
+        if (spec.keys.length > 1) { provider = el('select', 'set-input'); for (const p of spec.keys) provider.append(new Option(p.label, p.id)); parts.push(field('Provider', provider)); }
+        key = el('input', 'set-input'); key.type = 'password'; key.placeholder = spec.keys[0]?.hint || 'Paste the key'; key.spellcheck = false;
+        provider?.addEventListener('change', () => { key.placeholder = spec.keys.find((p) => p.id === provider.value)?.hint || 'Paste the key'; });
+        parts.push(field('API key', key));
+      }
+      const save = el('button', 'set-btn primary', type === 'login' ? 'Add and sign in' : 'Save key'); save.type = 'submit';
+      const cancel = button('Cancel', () => { acctOpen = null; drawAccounts(); });
+      const btns = el('div', 'acct-form-btns'); btns.append(cancel, save);
+      f.append(...parts, btns);
+      if (type === 'login') f.append(el('p', 'login-note', `Your browser opens to sign in to another ${kind === 'codex' ? 'ChatGPT' : 'Claude'} account. Chats, settings, skills and MCP servers stay shared; only the sign-in is separate.`));
+      f.onsubmit = async (e) => {
+        e.preventDefault(); save.disabled = true;
+        try {
+          const a = await synapse.accounts.add({ kind, type, name: name.value, key: key?.value || '', provider: provider?.value || '' });
+          acctOpen = null;
+          if (type === 'login') await acctSignin(a, true); else drawAccounts();
+        } catch (err) { toast(err.message, true); save.disabled = false; }
+      };
+      requestAnimationFrame(() => name.focus());
+      return f;
+    };
+    const acctSignin = async (a, fresh = false) => {
+      signingIn.add(a.id); drawAccounts();
+      try {
+        const { url } = await synapse.accounts.signin(a.id);
+        if (!url) toast(`Could not start the ${a.name} sign-in. Try again.`, true);
+      } catch (e) { signingIn.delete(a.id); toast(e.message, true); drawAccounts(); }
+    };
+    acctListenerOff?.(); acctListenerOff = synapse.accounts.onChange?.(({ id }) => { signingIn.delete(id); if (acctBox.isConnected) drawAccounts(); });
+    drawAccounts();
+    synapse.accounts.check().then(() => { if (acctBox.isConnected) drawAccounts(); }).catch(() => {});
+    pane('accounts', 'Stack accounts: more than one Claude or ChatGPT subscription, or API keys, per agent. Pick which one new sessions use or let them take turns, and move a chat to another account from its menu when one runs out.',
+      acctBox);
 
     // ---- Connectors: MCP servers set up once for every agent (connectors.mjs). One connector is one account, so two
     // Linear workspaces are two connectors; agents get them under the connector's name.
@@ -3882,7 +3993,7 @@ async function refreshPullRequests() {
 }
 async function refresh() { apply(await synapse.state()); }
 function apply(st) {
-  M.projects = st.projects; M.agents = st.agents; M.unread = st.unread; M.profiles = st.profiles; M.edges = st.edges; M.demo = st.demo; M.autoSendFork = !!st.autoSendFork; M.safeDelete = st.safeWorktreeDelete !== false; M.openWith = st.openWith || 'shell'; M.wakeAgents = !!st.wakeAgents;
+  M.projects = st.projects; M.agents = st.agents; M.unread = st.unread; M.profiles = st.profiles; M.accounts = st.accounts || { accounts: [], defaults: {} }; M.edges = st.edges; M.demo = st.demo; M.autoSendFork = !!st.autoSendFork; M.safeDelete = st.safeWorktreeDelete !== false; M.openWith = st.openWith || 'shell'; M.wakeAgents = !!st.wakeAgents;
   const orch = JSON.stringify(st.orchestrator || null); if (orch !== M.orchSig) { M.orchSig = orch; M.orchestrator = st.orchestrator || null; syncOrchestrator(); }
   const talks = JSON.stringify([st.talks || [], st.talkRequests || []]);
   if (talks !== M.talksSig) { M.talksSig = talks; M.talks = st.talks || []; M.talkRequests = st.talkRequests || []; renderDot(); }
@@ -4900,7 +5011,7 @@ function workspaceState() {
   };
   const layout = M.layouts.find((node) => paneIds(node).includes(M.focused));
   return {
-    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, look: guiLook(), orchestrator: M.orchestrator || null,
+    projects: M.projects, profiles: M.profiles, theme: document.documentElement.dataset.theme, look: guiLook(), orchestrator: M.orchestrator || null, accounts: M.accounts || null,
     layout: layout == null ? null : pane(layout),
     active: top(focusedSlot()) ? `desktop-${top(focusedSlot()).key}` : null,
     sessions: M.slots.flatMap((s) => s.sessions.map((x) => ({
@@ -4909,7 +5020,7 @@ function workspaceState() {
       name: x.orchestrator ? x.title : M.agents[x.pty]?.name || x.title, kind: x.kind, cwd: s.worktree,
       projectKey: x.orchestrator ? 'synapse:orchestrator' : worktreeOf(s.worktree)?.project.key || s.worktree,
       project: x.orchestrator ? 'Brain' : worktreeOf(s.worktree)?.project.label || s.worktree.split('/').pop(),
-      orchestrator: !!x.orchestrator, ...(x.orchestrator ? { brainModel: x.brainModel || null } : {}),
+      orchestrator: !!x.orchestrator, ...(x.orchestrator ? { brainModel: x.brainModel || null } : {}), account: x.account || '',
       status: x.exited ? 'exited' : statusOf(x) === 'working' ? 'busy' : statusOf(x),
       lastActivity: x.updatedAt, parent: x.parent == null ? null : `desktop-${sess(s, x.parent)?.key}`,
       exited: x.exited, drawer: !!x.drawer,
@@ -5049,7 +5160,8 @@ async function desktopAction(action, args) {
       const model = typeof args.model === 'string' && args.model ? args.model.slice(0, 160) : null; // a model from the New session screen's list
       // effort and permission mode from the model picker; the app checks them against the agent's own choices
       const tune = { effort: typeof args.effort === 'string' ? args.effort.slice(0, 20) : '', mode: typeof args.mode === 'string' ? args.mode.slice(0, 30) : '' };
-      await newSlot(cwd, args.kind, null, null, { prompt, drawer: !!args.drawer, model, tune: tune.effort || tune.mode ? tune : null });
+      const account = typeof args.account === 'string' && !args.drawer ? args.account.slice(0, 80) : undefined; // Settings > Accounts ('' the Mac's own sign-in)
+      await newSlot(cwd, args.kind, null, null, { prompt, drawer: !!args.drawer, model, tune: tune.effort || tune.mode ? tune : null, account });
       const made = M.slots.find((s) => !before.has(s.id));
       if (!made?.sessions[0]) throw new Error('The session could not start. Check the agent command in Settings.');
       return { id: `desktop-${made.sessions[0].key}` };
@@ -5078,6 +5190,26 @@ async function desktopAction(action, args) {
       const { s, x } = ownSession(args.id), branch = sessionBranch(s, x.id);
       if (branch.some((id) => statusOf(sess(s, id)) === 'working')) return { closed: false };
       closeSession(s, x.id); render(); return { closed: true };
+    }
+    // another account for the same conversation (Settings > Accounts): it starts again resumed, signed in as that one.
+    // A subscription's sign-in folder shares the transcripts, so the chat goes on where it was
+    case 'account': {
+      const { s, x } = ownSession(args.id); if (x.exited) throw new Error('This session has ended.');
+      const account = typeof args.account === 'string' ? args.account.slice(0, 80) : '';
+      if ((x.account || '') === account) return { id: args.id };
+      if (account && !M.accounts?.accounts?.some((a) => a.id === account && a.kind === x.kind)) throw new Error('That account is not for this agent.');
+      if (statusOf(x) === 'working') throw new Error('It is working. Switch accounts when this turn is done (or stop it first).');
+      const resume = x.resume;
+      if (!resume?.transcript && x.kind !== 'opencode') throw new Error('Synapse has not found this conversation yet; send a first message, then switch.');
+      const wt = s.worktree, title = x.title, wasFocused = M.focused === s.id, brain = x.orchestrator ? { model: x.brainModel, titled: x.titled, key: x.key, at: M.slots.indexOf(s) } : null;
+      closeSession(s, x.id);
+      await new Promise((r) => setTimeout(r, 600)); // let the old process let go of its conversation
+      if (brain) { const made = await startBrain({ kind: x.kind, resume, title, account, ...brain }); if (!made) throw new Error('The Brain chat could not start on that account.'); render(); scheduleSave(); return { id: `desktop-${made.x.key}`, restarted: true }; }
+      const made = await newSlot(wt, x.kind, null, null, { resume, title, account, quiet: !wasFocused });
+      const n = made?.sessions[0];
+      if (!n) throw new Error('The session could not start on that account.');
+      scheduleSave();
+      return { id: `desktop-${n.key}`, restarted: true };
     }
     // a different model in the same thread: Claude Code switches in place (/model); the others start the
     // same conversation again on the new model (their resume flag plus the model's), in the same place
