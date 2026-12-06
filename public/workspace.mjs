@@ -480,7 +480,12 @@ function initialize() {
       const original = existing.get(s.backendId);
       return { ...original, ...s, owned: true, usedAt: original?.lastActivity || 0, lastActivity: Math.max(s.lastActivity || 0, original?.lastActivity || 0), preview: original?.preview || (s.exited ? 'Session ended' : 'Ready for your next prompt') };
     });
-    return { ...next, agents: [...owned, ...next.agents.filter((a) => !aliases.has(a.id))],
+    // the Brain's chats run in its own folder: whatever runs or ran there is the Brain, even one not yet matched to its
+    // chat (Codex and Antigravity are known by pid until then), so it never shows as an "orchestrator" project
+    const brainDirs = new Set([desktop.brainDir, ...desktop.sessions.filter((s) => s.orchestrator).map((s) => s.cwd)].filter(Boolean).map((d) => d.replace(/\/+$/, '')));
+    const ownPids = new Set(desktop.sessions.filter((s) => Number.isInteger(s.pid)).map((s) => s.pid));
+    const brainOf = (a) => brainDirs.has(String(a.cwd || '').replace(/\/+$/, '')) || (Number.isInteger(a.pid) && ownPids.has(a.pid));
+    return { ...next, agents: [...owned, ...next.agents.filter((a) => !aliases.has(a.id) && !brainOf(a))],
       edges: next.edges.map((e) => ({ ...e, from: aliases.get(e.from) || e.from, to: aliases.get(e.to) || e.to })) };
   }
   addEventListener('message', (event) => {
