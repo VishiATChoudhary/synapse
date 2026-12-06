@@ -329,7 +329,20 @@ try {
       out = await app('prompt', { session, text: text.join(' ') });
       break;
     }
-    case 'close': { if (!words[0]) throw new Error('usage: synapse close <session>'); out = await app('close', { session: words[0] }); break; }
+    // synapse close <session>: a session in the app closes there; an agent running in another terminal has its
+    // process ended (the terminal stays)
+    case 'close': {
+      const q = words.join(' ');
+      if (!q) throw new Error('usage: synapse close <session>');
+      let inApp = null;
+      try { out = await app('close', { session: q }); break; } catch (e) { inApp = e; }
+      if (!/No session matches|could not reach|not running|Is it open/i.test(inApp.message)) throw inApp; // the app found it but said no (the Brain itself)
+      const a = findAgent(listAgents(), q);
+      if (!a || a.remote || !Number.isInteger(a.pid) || a.pid <= 1 || a.pid === process.pid) throw inApp;
+      try { process.kill(a.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+      out = { closed: a.name, ended: `process ${a.pid}` };
+      break;
+    }
     // synapse worktrees [--project p]: a project's worktrees (this folder's project by default)
     case 'worktrees': {
       const project = opt('--project');

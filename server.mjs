@@ -396,7 +396,9 @@ async function handleRequest(req, res) {
     if (!ownPage(req)) return json(res, 403, { error: 'forbidden' });
     const a = agents().find((x) => x.id === endAgent[1]);
     if (!a || a.remote || !Number.isInteger(a.pid) || a.pid <= 1 || a.pid === process.pid) return json(res, 404, { error: 'gone' });
-    if (['busy', 'waiting', 'needs_input'].includes(a.status)) return json(res, 409, { error: 'That agent is working.' });
+    // tidying up skips a working agent; you closing it yourself (force) ends it whatever it is doing
+    const force = !!(await body(req).catch(() => ({})))?.force;
+    if (!force && ['busy', 'waiting', 'needs_input'].includes(a.status)) return json(res, 409, { error: 'That agent is working.' });
     try { process.kill(a.pid, 'SIGTERM'); } catch (e) { return json(res, e.code === 'ESRCH' ? 404 : 500, { error: e.code === 'ESRCH' ? 'gone' : e.message }); }
     await discovery.refresh().catch(() => {}); lastSig = ''; broadcast('state', state());
     return json(res, 200, { ok: true });
