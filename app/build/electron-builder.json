@@ -38,6 +38,7 @@
     "public/**",
     "app/main.mjs",
     "app/preload.cjs",
+    "app/quick-preload.cjs",
     "app/agent-browser.mjs",
     "app/link-open.mjs",
     "app/worktree-setup.mjs",

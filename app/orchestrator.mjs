@@ -123,5 +123,5 @@ export function createOrchestrator({ dataDir, getWin }) {
     if (next.join('\n') !== agents.join('\n')) { agents = next; save(); }
   }
 
-  return { start, stop, folder, reply, setAgent };
+  return { start, stop, folder, reply, setAgent, ask };
 }
