@@ -12,7 +12,10 @@ const root = path.resolve(__dirname, '../..');
 const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'synapse-codex-cmd-')));
 const state = path.join(fixture, 'state');
 fs.mkdirSync(state);
-fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [fixture], skipLogin: true, profiles: { codex: { command: 'cat -v', label: 'Codex' } } }));
+// the app adds Codex's own flags (a model, MCP config): the stand-in takes and ignores them
+const standIn = path.join(fixture, 'codex-cat');
+fs.writeFileSync(standIn, '#!/bin/sh\nexec cat -v\n', { mode: 0o755 });
+fs.writeFileSync(path.join(state, 'app.json'), JSON.stringify({ workspaces: [fixture], skipLogin: true, profiles: { codex: { command: standIn, label: 'Codex' } } }));
 fs.writeFileSync(path.join(state, 'seen.json'), JSON.stringify({ intro: true, onboarding: true }));
 Object.assign(process.env, { SYNAPSE_HOME: state, SYNAPSE_CLOUD: 'http://127.0.0.1:9', SYNAPSE_DESKTOP_VIEW: 'terminal', SHELL: '/bin/zsh' });
 for (const key of Object.keys(process.env)) if (key.startsWith('SYNAPSE_SHOT') || key === 'SYNAPSE_DEBUG' || key === 'SYNAPSE_DEMO' || key === 'SYNAPSE_FAKE_REQUESTS') delete process.env[key];
