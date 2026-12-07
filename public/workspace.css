@@ -2,6 +2,7 @@
  * orange kept for the logo and for agents that are working, so activity is the only colour on screen. */
 @import url('/tokens.css');
 :root {
+  --tag-panel: color-mix(in srgb, var(--color-ink) 4%, var(--color-raised));
   --color-paper: #ffffff;
   --color-sidebar: #fafafa;
   --color-panel: #f6f6f7;
@@ -44,8 +45,16 @@
   --sidebar-width: 264px;
   --inspector-width: 304px;
   --column: 760px;
+  /* tag colours: three soft hues at one lightness, so no tag type shouts over another */
+  --tag-agent: oklch(58% .07 45);
+  --tag-person: oklch(58% .07 250);
+  --tag-web: oklch(58% .07 160);
 }
 [data-theme='night'] {
+  --tag-panel: color-mix(in srgb, var(--color-ink) 5%, var(--color-raised));
+  --tag-agent: oklch(74% .07 45);
+  --tag-person: oklch(74% .07 250);
+  --tag-web: oklch(74% .07 160);
   --color-paper: #0b0b0c;
   --color-sidebar: #111113;
   --color-panel: #161618;
@@ -333,9 +342,9 @@ code .file-link { font: inherit; }
 .composer-mirror mark { color: transparent; border-radius: 4px; }
 .composer-mirror mark.slash { background: color-mix(in srgb, var(--color-focus) 18%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus) 18%, transparent); }
 /* tags while typing: the same colours as the pills, drawn behind the text (the mirror cannot add width) */
-.composer-mirror mark.mention { --tag: var(--color-accent); color: transparent; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--tag) 16%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag) 16%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--tag) 24%, transparent); }
-.composer-mirror mark.mention.person { --tag: var(--badge); }
-.composer-mirror mark.mention.web { --tag: #ff5a1f; }
+.composer-mirror mark.mention { --tag: var(--tag-agent); color: transparent; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--tag) 16%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag) 16%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--tag) 24%, transparent); }
+.composer-mirror mark.mention.person { --tag: var(--tag-person); }
+.composer-mirror mark.mention.web { --tag: var(--tag-web); }
 .composer-toolbar { display: flex; align-items: center; gap: 10px; padding-top: 8px; min-width: 0; }
 .provider-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 10px 0 5px; margin-inline-start: -6px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); font-size: var(--text-sm); font-weight: 500; color: var(--color-secondary); white-space: nowrap; }
 .provider-label:empty { display: none; }
@@ -355,8 +364,9 @@ code .file-link { font: inherit; }
 .jump-button .icon { width: 13px; height: 13px; }
 .slash-cmd { display: inline-block; padding: 1px 7px; margin-inline-end: 8px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--color-focus) 14%, transparent); color: color-mix(in srgb, var(--color-focus) 75%, var(--color-ink)); font: 500 .92em var(--font-mono); }
 .slash-head { margin-bottom: 4px; }
-/* a tag: a pill in the app's signal colour (agents), the person's own badge colour (people) or orange (browser tabs) */
-span.mention { --tag: var(--color-accent); display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline; padding: 0 7px 0 3px; margin: 0 1px; line-height: 1.55; border-radius: var(--radius-pill); font-weight: 550; font-size: .94em; color: color-mix(in oklch, var(--tag) 78%, var(--color-ink)); background: color-mix(in srgb, var(--tag) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag) 26%, transparent); white-space: nowrap; }
+/* a tag: a calm white pill; its icon, tinted in one of three muted hues, says what it is */
+span.mention { --tag: var(--tag-agent); display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline; padding: 0 8px 0 2px; margin: 0 1px; line-height: 1.55; border-radius: var(--radius-pill); font-weight: 550; font-size: .93em; color: var(--color-ink); background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); white-space: nowrap; transition: background .18s, box-shadow .18s, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+span.mention:hover { background: color-mix(in srgb, var(--tag) 12%, var(--color-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag) 22%, transparent); transform: translateY(-1px); }
 span.mention:not(:has(.tag-ico)) { padding-inline-start: 7px; }
 /* a long handle ends in … inside its pill; the card (hover) shows it whole */
 span.mention { max-width: min(260px, 100%); min-width: 0; vertical-align: bottom; }
@@ -368,58 +378,62 @@ span.mention .tag-text { min-width: 0; overflow: hidden; text-overflow: ellipsis
 .mention-main strong { flex: 0 1 auto; }
 .mention-option small { max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the tag card */
-.tag-card { position: fixed; z-index: 1000; width: 300px; padding: 10px; background: var(--color-raised); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); pointer-events: none; font-size: var(--text-sm);
+.tag-card { position: fixed; z-index: 1000; width: 304px; padding: 6px; background: var(--color-raised); border-radius: 22px; box-shadow: 0 0 0 1px var(--color-border), 0 18px 40px -8px rgb(0 0 0 / .18), 0 4px 10px rgb(0 0 0 / .04); pointer-events: none; font-size: var(--text-sm);
   /* only opacity and transform move: the compositor draws it, so it stays smooth while the page is busy */
-  opacity: 0; transform: translateY(4px) scale(.98); transform-origin: 50% 100%; will-change: opacity, transform;
-  transition: opacity .14s cubic-bezier(.2, .8, .2, 1), transform .16s cubic-bezier(.2, .8, .2, 1); }
+  opacity: 0; transform: translateY(8px) scale(.94); transform-origin: 50% 100%; will-change: opacity, transform;
+  transition: opacity .16s ease-out, transform .38s cubic-bezier(.34, 1.45, .64, 1); }
 .tag-card.on { opacity: 1; transform: none; }
-.tag-card.moving { transition: opacity .14s cubic-bezier(.2, .8, .2, 1), transform .16s cubic-bezier(.2, .8, .2, 1), left .16s cubic-bezier(.2, .8, .2, 1), top .16s cubic-bezier(.2, .8, .2, 1); }
+.tag-card.moving { transition: opacity .14s ease-out, transform .3s cubic-bezier(.34, 1.45, .64, 1), left .28s cubic-bezier(.34, 1.3, .64, 1), top .28s cubic-bezier(.34, 1.3, .64, 1); }
 .tag-card-shot img { animation: tag-shot-in .18s ease-out; }
 @keyframes tag-shot-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .tag-card, .tag-card.moving { transition: opacity .1s linear; transform: none; } .tag-card-shot img { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .tag-card, .tag-card.moving { transition: opacity .1s linear; transform: none; } .tag-card-shot img, .tag-card-state::before { animation: none; } span.mention:hover { transform: none; } }
 .tag-card[data-kind='web'] { width: 320px; }
-.tag-card-shot { position: relative; aspect-ratio: 16 / 10; margin: -4px -4px 10px; border-radius: calc(var(--radius-md) - 4px); overflow: hidden; background: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper)); display: grid; place-items: center; }
+[data-theme='night'] .tag-card { box-shadow: 0 0 0 1px var(--color-border), 0 24px 48px -10px rgb(0 0 0 / .7); }
+.tag-card-shot { position: relative; aspect-ratio: 16 / 10; margin: 0 0 2px; border-radius: 16px; overflow: hidden; background: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper)); display: grid; place-items: center; }
 .tag-card-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 .tag-card-shot:not(.has-shot):not(.asleep)::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-ink) 6%, transparent), transparent); transform: translateX(-100%); animation: tag-shot-wait 1.2s cubic-bezier(.4, 0, .2, 1) infinite; will-change: transform; }
 @keyframes tag-shot-wait { to { transform: translateX(100%); } }
 .tag-card-shot-empty { opacity: .5; transform: scale(1.6); }
 .tag-card-shot.asleep::after { content: 'Asleep: open it to see the page'; position: absolute; margin-top: 64px; font-size: var(--text-xs); color: var(--color-muted); }
-.tag-card-body { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tag-card-body { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; }
 .tag-card-text { display: grid; min-width: 0; flex: 1; }
 .tag-card-text strong { font-weight: 550; color: var(--color-ink); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
 .tag-card-text span { color: var(--color-muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag-card-fav { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; color: #ff5a1f; }
+.tag-card-fav { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; color: var(--tag-web); }
 .tag-card-fav img { width: 16px; height: 16px; border-radius: 3px; }
 .tag-card-fav .icon { width: 15px; height: 15px; }
-.tag-card .tag-ico.big { width: 30px; height: 30px; }
+.tag-card .tag-ico.big { width: 32px; height: 32px; border-radius: 11px; }
+.tag-card-body > .tag-card-fav { width: 32px; height: 32px; border-radius: 11px; background: color-mix(in srgb, var(--tag-web) 16%, var(--color-paper)); }
 .tag-card .tag-ico.big[data-logo] { background-size: 18px; -webkit-mask-size: 18px; mask-size: 18px; }
 .tag-card .tag-ico.big.person { font-size: 11px; }
-.tag-card-state { flex: none; font-size: var(--text-xs); padding: 1px 7px; border-radius: var(--radius-pill); color: var(--color-muted); background: var(--color-hover); }
-.tag-card-state[data-state='busy'] { color: var(--color-accent-text); background: var(--color-accent-soft); }
+.tag-card-state { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; padding: 2px 8px; border-radius: var(--radius-pill); color: var(--color-muted); background: var(--tag-panel); }
+.tag-card-state[data-state='busy'] { color: var(--color-ink); }
+.tag-card-state[data-state='busy']::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent); animation: tag-busy 1.4s ease-in-out infinite; }
+@keyframes tag-busy { 50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 10%, transparent); } }
 .tag-card-state[data-state='waiting'], .tag-card-state[data-state='needs_input'] { color: var(--color-ink); background: color-mix(in srgb, #f5a524 22%, transparent); }
-.tag-card-preview { margin: 9px 0 0; color: var(--color-secondary); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tag-card-foot { margin: 6px 0 0; font-size: var(--text-xs); color: var(--color-muted); }
-.tag-card-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.tag-card-preview { margin: 0; padding: 10px 12px; border-radius: 16px; background: var(--tag-panel); color: var(--color-secondary); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tag-card-foot { margin: 4px 0 0; padding: 7px 12px; border-radius: 14px; background: var(--tag-panel); font-size: var(--text-xs); color: var(--color-muted); }
+.tag-card-list { list-style: none; margin: 0; padding: 8px 10px; border-radius: 16px; background: var(--tag-panel); display: grid; gap: 4px; }
 .tag-card-list li { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--color-secondary); }
 .tag-card-list li span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-card-list li.more { color: var(--color-muted); font-size: var(--text-xs); padding-left: 26px; }
 
-.mention.person { --tag: var(--badge); }
-.mention.web { --tag: #ff5a1f; }
-.tag-ico { width: 15px; height: 15px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; background-color: var(--color-paper); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tag, var(--color-accent)) 30%, transparent); color: var(--color-ink); }
+.mention.person { --tag: var(--tag-person); }
+.mention.web { --tag: var(--tag-web); }
+.tag-ico { width: 16px; height: 16px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; background-color: color-mix(in srgb, var(--tag, var(--tag-agent)) 16%, var(--color-paper)); box-shadow: none; color: var(--tag, var(--tag-agent)); }
 .tag-ico[data-logo] { background-size: 10px; -webkit-mask-size: 10px; mask-size: 10px; }
-.tag-ico[data-logo='codex'], .tag-ico[data-logo='copilot'], .tag-ico[data-logo='cursor-agent'], .tag-ico[data-logo='opencode'], .tag-ico[data-logo='shell'] { box-shadow: none; color: color-mix(in oklch, var(--tag, var(--color-accent)) 78%, var(--color-ink)); }
-.tag-ico[data-logo=''] { background: var(--color-accent); box-shadow: none; }
-.tag-ico.person { font-size: 7px; font-weight: 750; letter-spacing: -.02em; color: var(--color-paper); background: color-mix(in oklch, var(--badge) 88%, var(--color-ink)); box-shadow: none; }
-.tag-ico.web { color: #ff5a1f; }
+.tag-ico[data-logo='codex'], .tag-ico[data-logo='copilot'], .tag-ico[data-logo='cursor-agent'], .tag-ico[data-logo='opencode'], .tag-ico[data-logo='shell'] { box-shadow: none; color: var(--tag, var(--tag-agent)); }
+.tag-ico[data-logo=''] { background: var(--tag, var(--tag-agent)); box-shadow: none; }
+.tag-ico.person { font-size: 7px; font-weight: 750; letter-spacing: -.02em; color: var(--tag, var(--tag-person)); background: color-mix(in srgb, var(--tag, var(--tag-person)) 16%, var(--color-paper)); box-shadow: none; }
+.tag-ico.web { color: var(--tag, var(--tag-web)); }
 .tag-ico.web .icon { width: 11px; height: 11px; stroke-width: 2; }
 .mention-pop { position: absolute; left: 24px; right: 24px; bottom: calc(100% - 2px); z-index: 5; max-width: 440px; max-height: min(360px, 60vh); overflow-y: auto; padding: 6px; background: var(--color-raised); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); }
 .mention-head { margin: 6px 8px 4px; font-size: var(--text-xs); font-weight: 500; color: var(--color-muted); }
 .mention-head:not(:first-child) { margin-top: 10px; }
 .mention-foot { margin: 8px 8px 4px; font-size: var(--text-xs); color: var(--color-muted); }
-.mention-option { --tag: var(--color-accent); position: relative; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-sm); text-align: start; }
-.mention-option.person { --tag: var(--badge); }
-.mention-option.web { --tag: #ff5a1f; }
+.mention-option { --tag: var(--tag-agent); position: relative; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-sm); text-align: start; }
+.mention-option.person { --tag: var(--tag-person); }
+.mention-option.web { --tag: var(--tag-web); }
 .mention-option .tag-ico { width: 24px; height: 24px; }
 .mention-option .tag-ico[data-logo] { background-size: 14px; -webkit-mask-size: 14px; mask-size: 14px; }
 .mention-option .tag-ico.person { font-size: 9px; }
@@ -1060,8 +1074,8 @@ body:not(.sidebar-sorting) .project-group.folded:not(.hover-off):is(:hover, :has
 .attach-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / 0.65); color: #fff; opacity: 0; transition: opacity var(--dur-micro); }
 .attach-thumb:hover .attach-remove, .attach-remove:focus-visible { opacity: 1; }
 .attach-remove svg { width: 12px; height: 12px; }
-.attach-file { position: relative; margin: 0; display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 240px; padding: 0 28px 0 10px; border-radius: 10px; border: 1px solid var(--color-border-strong); background: var(--color-panel); font-size: var(--text-sm); color: var(--color-ink); align-self: flex-end; }
-.attach-file > svg { width: 15px; height: 15px; flex: none; color: var(--color-muted); }
+.attach-file { position: relative; margin: 0; display: inline-flex; align-items: center; gap: 8px; height: 36px; max-width: 240px; padding: 0 28px 0 5px; border-radius: 12px; border: 1px solid var(--color-border); background: var(--color-raised); font-size: var(--text-sm); color: var(--color-ink); align-self: flex-end; }
+.attach-file > svg { width: 26px; height: 26px; padding: 6px; border-radius: 8px; flex: none; color: var(--color-secondary); background: var(--tag-panel); }
 .attach-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-file .attach-remove { top: 50%; right: 5px; transform: translateY(-50%); background: transparent; color: var(--color-muted); opacity: 1; }
 .attach-file .attach-remove:hover { color: var(--color-ink); background: var(--color-hover); }
@@ -1162,8 +1176,8 @@ body.sorting .session-row .row-actions { display: none; }
 
 /* files you attached to a sent prompt: chips with their name, under the pictures, opening the file */
 .message-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; max-width: min(78%, 640px); }
-.message-files .attach-file { cursor: pointer; border: 1px solid var(--color-border-strong); }
-.message-files .attach-file:hover { border-color: color-mix(in srgb, var(--color-ink) 30%, transparent); }
+.message-files .attach-file { cursor: pointer; border: 1px solid var(--color-border); transition: background .18s, border-color .18s; }
+.message-files .attach-file:hover { border-color: var(--color-border-strong); background: var(--color-hover); }
 
 /* ---------------------------------------------------------------- the side panels slide
    Left: the sidebar's column grows and shrinks while the sidebar, pinned to the column's right edge, slides with it

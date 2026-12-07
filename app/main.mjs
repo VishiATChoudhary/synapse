@@ -1506,7 +1506,7 @@ handle('pty:restore', ({ cwd, kind, resume, cols, rows, model, tune, account }) 
 handle('sessions:load', () => readJSON(SESSIONS, null));
 handle('sessions:save', (data) => writeJSON(SESSIONS, data));
 const UI_STATE = path.join(DATA, 'workspace-ui.json');
-const UI_KEYS = new Set(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-new-kind', 'synapse-model-favs', 'synapse-notifs', 'synapse-notifs-hidden']);
+const UI_KEYS = new Set(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-panel-width-slim', 'synapse-new-kind', 'synapse-model-favs', 'synapse-notifs', 'synapse-notifs-hidden']);
 const uiKey = (key) => UI_KEYS.has(key) || /^synapse-new-(model|effort|mode|account):[\w-]{1,40}$/.test(key) || /^synapse-brain-(kind|model:[\w-]{1,40})$/.test(key); // the New session screen's model, effort and permissions, per agent; a new Brain chat's agent and model
 handle('workspace:load', () => readJSON(UI_STATE, {}));
 handle('workspace:save', ({ key, value }) => {
