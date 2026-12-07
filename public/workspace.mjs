@@ -4525,26 +4525,53 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const above = r.top - hgt - 8 >= 8;
     tagCardEl.style.left = `${left}px`; tagCardEl.style.top = `${above ? r.top - hgt - 8 : Math.min(innerHeight - hgt - 8, r.bottom + 8)}px`;
   }
+  // a tab's picture is asked for the moment the pointer lands on its tag, so it is usually there when the card shows
+  const shotAsks = new Map(); // tab id -> pending desktopCall
+  const askShot = (id) => {
+    if (!id || !embedded) return null;
+    if (!shotAsks.has(id)) { const p = desktopCall('browser-shot', { id }).catch(() => null); shotAsks.set(id, p); p.finally(() => setTimeout(() => shotAsks.delete(id), 15000)); }
+    return shotAsks.get(id);
+  };
+  const tagCardShown = () => tagCardEl.classList.contains('on');
   async function showTagCard(anchor) {
     const handle = anchor.dataset.tag, card = handle && tagCardHtml(handle);
     if (!card || !liveTag(anchor)) return;
     tagCardFor = anchor;
+    clearTimeout(tagCardFade);
+    const moving = tagCardShown(); // from one tag to the next: the card glides there instead of popping again
     tagCardEl.innerHTML = card.html; tagCardEl.dataset.kind = card.shot ? 'web' : 'plain'; tagCardEl.hidden = false;
+    tagCardEl.classList.toggle('moving', moving);
     placeTagCard(anchor);
+    if (!moving) { void tagCardEl.offsetWidth; }
+    tagCardEl.classList.add('on');
     if (!card.shot || !embedded) return;
-    const r = await desktopCall('browser-shot', { id: card.shot }).catch(() => null);
+    const r = await askShot(card.shot);
     const box = tagCardEl.querySelector(`[data-shot="${CSS.escape(card.shot)}"]`);
     if (tagCardFor !== anchor || !box) return;
-    if (r?.image) { box.innerHTML = `<img src="${r.image}" alt="">`; box.classList.add('has-shot'); }
-    else box.classList.add('asleep');
-    placeTagCard(anchor);
+    if (r?.image) {
+      const img = new Image(); img.alt = ''; img.src = r.image;
+      await img.decode().catch(() => {}); // decoded off the main thread, so showing it costs no frame
+      if (tagCardFor !== anchor || !box.isConnected) return;
+      box.replaceChildren(img); box.classList.add('has-shot');
+    } else box.classList.add('asleep');
   }
-  function hideTagCard() { clearTimeout(tagCardTimer); tagCardFor = null; tagCardEl.hidden = true; }
+  let tagCardFade = 0;
+  function hideTagCard() {
+    clearTimeout(tagCardTimer); clearTimeout(tagCardHide); tagCardFor = null;
+    if (!tagCardShown()) { tagCardEl.hidden = true; return; }
+    tagCardEl.classList.remove('on', 'moving');
+    clearTimeout(tagCardFade); tagCardFade = setTimeout(() => { if (!tagCardShown()) tagCardEl.hidden = true; }, 140);
+  }
   document.addEventListener('mouseover', (event) => {
     const tag = event.target.closest?.('[data-tag]');
-    if (!tag || tag === tagCardFor || (!tagCardEl.hidden && tag.dataset.tag === tagCardFor?.dataset.tag)) { clearTimeout(tagCardHide); return; }
+    // off every tag: the card goes. The thread redraws while agents work, so the tag under the pointer can be a new
+    // element that never sends mouseout; waiting for one left the card stuck on screen
+    if (!tag) { if (tagCardFor || tagCardShown()) { clearTimeout(tagCardTimer); clearTimeout(tagCardHide); tagCardHide = setTimeout(hideTagCard, 120); } else clearTimeout(tagCardTimer); return; }
+    if (tag === tagCardFor || (tagCardShown() && tag.dataset.tag === tagCardFor?.dataset.tag)) { tagCardFor = tag; clearTimeout(tagCardHide); return; }
     clearTimeout(tagCardTimer); clearTimeout(tagCardHide);
-    tagCardTimer = setTimeout(() => showTagCard(tag), tagCardEl.hidden ? 280 : 60); // one card open: the next shows at once
+    const web = [...webHandles()].find(([k]) => k.toLowerCase() === tag.dataset.tag.toLowerCase())?.[1];
+    askShot(web?.type === 'tab' ? web.tab.id : web?.type === 'group' ? web.tabs[0]?.id : null);
+    tagCardTimer = setTimeout(() => showTagCard(tag), tagCardShown() ? 60 : 280); // one card open: the next shows at once
   });
   document.addEventListener('mouseout', (event) => {
     const tag = event.target.closest?.('[data-tag]');
