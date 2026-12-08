@@ -563,9 +563,9 @@ function initialize() {
     // the open agent opened a page: show its browser (Settings > Agents > Browser turns this off, in the app)
     if (message?.type === 'synapse:browser-show') {
       const selected = byId.get(selectedId);
-      if (!paneKey && selected && browserKey(selected) === message.agent && view === 'session' && (inspectorTab !== 'browser' || !inspectorOpen || $('inspector').hidden)) {
-        inspectorTab = 'browser'; setStorage('synapse-inspector-tab', 'browser'); inspectorOpen = true; syncInspector();
-      }
+      if (paneKey) return;
+      if (selected && browserKey(selected) === message.agent && view === 'session') showBrowserPanel();
+      else browserWanted.add(message.agent); // shown when you open that agent
       return;
     }
     if (message?.type === 'synapse:browser-cover') { browserCovered = !!message.covered; placeBrowser(); return; }
@@ -670,7 +670,13 @@ function initialize() {
   let holdId = null; // a chat mid-handover (its agent or model restarting): the view stays on it while it is briefly gone
   let view = 'session', selectedId = getStorage('synapse-selected') || null, tab = 'conversation', filter = 'all';
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
-  let inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open';
+  // the panel starts collapsed every time; it opens on ⌘L, its button, or when an agent starts its browser
+  let inspectorOpen = false;
+  const browserWanted = new Set(); // agents that opened their browser while another chat was showing
+  function showBrowserPanel() {
+    if (inspectorTab === 'browser' && inspectorOpen && !$('inspector').hidden) return;
+    inspectorTab = 'browser'; setStorage('synapse-inspector-tab', 'browser'); inspectorOpen = true; syncInspector();
+  }
   // the panel's tabs: Details (the session) or Browser (the agent browser, agent-browser.mjs in the app)
   const PANEL_TABS = ['details', 'files', 'browser', 'notes'];
   let inspectorTab = [...PANEL_TABS, 'chats'].includes(getStorage('synapse-inspector-tab', 'details')) ? getStorage('synapse-inspector-tab', 'details') : 'details';
@@ -1807,6 +1813,8 @@ function initialize() {
     }
     if (narrow.matches) setSidebar(false, false);
     renderSidebar(); renderMain(true); resizeComposer();
+    const key = nextView === 'session' && (byId.get(id)?.backendId || id);
+    if (key && browserWanted.delete(key)) showBrowserPanel();
     if (nextView === 'session' && byId.get(id)?.owned) desktopCall('select', { id }).catch((e) => toast(e.message));
   }
 
@@ -5077,7 +5085,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (!getStorage('synapse-mode')) { document.documentElement.dataset.theme = event.matches ? 'night' : 'signal'; updateThemeButton(); }
   });
   narrow.addEventListener('change', () => setSidebar(!narrow.matches && getStorage('synapse-sidebar', 'open') === 'open', false));
-  wide.addEventListener('change', () => { inspectorOpen = wide.matches && getStorage('synapse-inspector', 'open') === 'open'; syncInspector(); });
+  wide.addEventListener('change', () => { if (!wide.matches) { inspectorOpen = false; syncInspector(); } });
   $('search-input').addEventListener('input', () => { searchIndex = 0; renderSearch(); });
   $('search-input').addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); searchIndex = Math.max(0, Math.min(searchHits.length - 1, searchIndex + (event.key === 'ArrowDown' ? 1 : -1))); renderSearch(); }
