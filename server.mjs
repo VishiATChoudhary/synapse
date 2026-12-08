@@ -7,7 +7,7 @@ import os from 'node:os';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { exec, execFile } from 'node:child_process';
-import { FILES, readJSON, writeJSON, readAgentMessages, renameAgent, renameProject, listAgents, postMessage, ownerFromRemote } from './lib.mjs';
+import { DATA, FILES, readJSON, writeJSON, readAgentMessages, renameAgent, renameProject, listAgents, postMessage, ownerFromRemote } from './lib.mjs';
 import { createEdge, removeEdge, setMode, endTalk, allowTalkRequest, dismissTalkRequest } from './ops.mjs';
 import { createDiscovery } from './discovery.mjs';
 import { slashItems } from './commands.mjs';
@@ -45,6 +45,38 @@ function githubOwner(dir) {
   const owner = new Promise((resolve) => execFile('git', ['-C', dir, 'config', '--get', 'remote.origin.url'], { timeout: 3000 }, (err, out) => resolve(err ? null : ownerFromRemote(out))));
   owners.set(dir, { at: Date.now(), owner });
   return owner;
+}
+// GitHub owner pictures, fetched once and kept in memory and on disk (~/.synapse/avatars), so the sidebar shows
+// them at once instead of a redirect to github.com on every load; refreshed in the background after a week.
+// github.com/<owner>.png leads to the picture by account id; the by-name avatar address shows the default for some orgs
+const AVATARS = path.join(DATA, 'avatars'), avatars = new Map();
+function fetchAvatar(owner, file) {
+  const got = fetch(`https://github.com/${encodeURIComponent(owner)}.png?size=96`, { signal: AbortSignal.timeout(8000) })
+    .then(async (r) => {
+      if (!r.ok) throw new Error(String(r.status));
+      const buf = Buffer.from(await r.arrayBuffer()), type = (r.headers.get('content-type') || 'image/png').split(';')[0];
+      if (!buf.length || !type.startsWith('image/')) throw new Error('no image');
+      fs.mkdirSync(AVATARS, { recursive: true }); fs.writeFileSync(file, buf);
+      return { buf, type, at: Date.now() };
+    })
+    .catch(() => null);
+  return got;
+}
+function ownerAvatar(owner) {
+  if (!owner || !/^[\w.-]{1,39}$/.test(owner)) return null;
+  const hit = avatars.get(owner);
+  if (hit) return hit;
+  const file = path.join(AVATARS, `${owner.toLowerCase()}.img`);
+  let st = null; try { st = fs.statSync(file); } catch {}
+  if (st) {
+    const pic = { buf: fs.readFileSync(file), type: 'image/png', at: st.mtimeMs };
+    avatars.set(owner, pic);
+    if (Date.now() - st.mtimeMs > 7 * 86400_000) fetchAvatar(owner, file).then((p) => { if (p) avatars.set(owner, p); });
+    return pic;
+  }
+  const pending = fetchAvatar(owner, file).then((p) => { if (p) avatars.set(owner, p); else setTimeout(() => avatars.delete(owner), 600_000); return p; });
+  avatars.set(owner, pending);
+  return pending;
 }
 const STATIC = new Map([
   ['/', ['public/workspace.html', 'text/html']],
@@ -257,11 +289,10 @@ async function handleRequest(req, res) {
     } catch (e) { return json(res, 400, { error: e.message }); }
   }
   if (p === '/api/avatar' && req.method === 'GET') { // a project's GitHub owner picture, like T3 shows; 404 if none
-    const owner = await githubOwner(url.searchParams.get('dir') || '');
-    if (!owner) { res.writeHead(404, { 'cache-control': 'max-age=600' }); return res.end(); }
-    // github.com/<owner>.png leads to the picture by account id; the by-name avatar address shows the default for some orgs
-    res.writeHead(302, { location: `https://github.com/${encodeURIComponent(owner)}.png?size=96`, 'cache-control': 'max-age=86400' });
-    return res.end();
+    const pic = await ownerAvatar(await githubOwner(url.searchParams.get('dir') || ''));
+    if (!pic) { res.writeHead(404, { 'cache-control': 'max-age=600' }); return res.end(); }
+    res.writeHead(200, { 'content-type': pic.type, 'content-length': pic.buf.length, 'cache-control': 'max-age=604800' });
+    return res.end(pic.buf);
   }
   if (p === '/api/plans' && req.method === 'POST') { // a shared plan from the GUI, as synapse_plan_start would
     const { from, agents: with_ = [], goal } = await body(req);
