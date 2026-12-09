@@ -142,6 +142,21 @@
     .comments .c-acts button { padding: 4px; border: 0; border-radius: 6px; }
     .comments .c-acts button[data-act='send-one']:hover { color: var(--color-accent-text); }
     @media (prefers-reduced-motion: reduce) { .comment-chip.in, .comment-pop.in, .comments li { animation: none; } .comments, .comments li { transition: none; } }
+    /* ⌘F: the find box under the bar, the matches marked in the text */
+    .find { position: fixed; top: 46px; right: 14px; z-index: 30; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; background: var(--color-panel); border: 1px solid var(--color-border); border-radius: 8px; box-shadow: 0 10px 28px -14px rgb(0 0 0 / .45); font-size: var(--text-xs); color: var(--color-muted); }
+    .find input { all: unset; width: 170px; color: var(--color-ink); font-size: var(--text-sm); }
+    .find.none input { color: var(--color-accent-text); }
+    .find .find-count { min-width: 3ch; padding: 0 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .find button { all: unset; cursor: pointer; padding: 3px 7px; border-radius: 4px; }
+    .find button:hover { background: var(--color-hover); color: var(--color-ink); }
+    ::highlight(find-hit) { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+    ::highlight(find-on) { background: color-mix(in srgb, var(--color-accent) 55%, transparent); }
+    .ed { position: relative; }
+    .ed textarea { position: relative; z-index: 1; }
+    .ed-hits { position: absolute; overflow: hidden; pointer-events: none; z-index: 0; }
+    .ed-hits pre { margin: 0; padding: 12px 16px 40px 6px; font: inherit; white-space: pre; tab-size: 4; color: transparent; will-change: transform; }
+    .ed-hits mark { color: transparent; background: color-mix(in srgb, var(--color-accent) 22%, transparent); border-radius: 2px; }
+    .ed-hits mark.on { background: color-mix(in srgb, var(--color-accent) 55%, transparent); }
   </style>
   <script type="module" src="/file.mjs"></script>
 </head>

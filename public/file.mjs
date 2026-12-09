@@ -19,6 +19,7 @@ addEventListener('message', (ev) => {
   if (ev.source !== parent) return;
   if (ev.data?.type === 'synapse:theme') setTheme(ev.data.theme);
   if (ev.data?.type === 'synapse:file-wide') { wide = !!ev.data.wide; drawBar(); }
+  if (ev.data?.type === 'synapse:file-find') openFind();
 });
 
 const FINDER = /Windows/.test(navigator.userAgent) ? 'Explorer' : /Mac/.test(navigator.userAgent) ? 'Finder' : 'the file manager';
@@ -74,6 +75,7 @@ function draw() {
   else if (mode === 'preview') mountPreview();
   else { main.className = 'full'; mountEditor(); }
   drawBar(); drawComments();
+  if (find.el && !find.el.hidden) runFind(0, true);
 }
 
 // ---- The preview edits in place. The markdown is cut into blocks (a heading, a paragraph, a list, a fence...);
@@ -341,10 +343,14 @@ async function mountPdf(raw) {
     pdf.lib ||= await import('/pdfjs/build/pdf.mjs');
     globalThis.pdfjsLib = pdf.lib; // pdf_viewer.mjs reads the library from here
     pdf.lib.GlobalWorkerOptions.workerSrc = '/pdfjs/build/pdf.worker.mjs';
-    const { EventBus, PDFViewer, PDFLinkService } = await import('/pdfjs/web/pdf_viewer.mjs');
+    const { EventBus, PDFViewer, PDFLinkService, PDFFindController } = await import('/pdfjs/web/pdf_viewer.mjs');
     const lib = pdf.lib, eventBus = new EventBus(), linkService = new PDFLinkService({ eventBus });
+    const findController = new PDFFindController({ linkService, eventBus, updateMatchesCountOnProgress: false });
+    pdf.bus = eventBus;
+    eventBus.on('updatefindmatchescount', ({ matchesCount }) => findCount(matchesCount));
+    eventBus.on('updatefindcontrolstate', ({ matchesCount }) => findCount(matchesCount));
     pdf.viewer = new PDFViewer({
-      container: $('pdf-scroll'), eventBus, linkService, textLayerMode: 1,
+      container: $('pdf-scroll'), eventBus, linkService, findController, textLayerMode: 1,
       annotationMode: lib.AnnotationMode.ENABLE_FORMS, annotationEditorMode: lib.AnnotationEditorType.NONE,
       annotationEditorHighlightColors: 'yellow=#FFFF98,green=#53FFBC,blue=#80EBFF,pink=#FFCBE6,red=#FF4F5F',
     });
@@ -576,12 +582,119 @@ addEventListener('pagehide', () => {
   fetch('/api/file/save', { method: 'POST', keepalive: true, body: JSON.stringify({ path: f.path, text, mtime }) }).catch(() => {});
 });
 
+// ⌘F: find in the file. The editor marks every match on a layer under its text (a textarea draws no marks of its
+// own, nor its selection once the find box has the keyboard), the preview and folders mark them in place, a PDF
+// uses pdf.js's own find. ↩ next, ⇧↩ previous, esc closes.
+const find = { el: null, input: null, count: null, at: -1, query: '' };
+const FIND_MAX = 5000;
+function openFind() {
+  if (!find.el) {
+    find.el = document.createElement('div'); find.el.className = 'find'; find.el.hidden = true;
+    find.el.innerHTML = '<input placeholder="Find in file" spellcheck="false" aria-label="Find in file"><span class="find-count"></span><button data-find="prev" title="Previous  ⇧↩" aria-label="Previous match">↑</button><button data-find="next" title="Next  ↩" aria-label="Next match">↓</button><button data-find="close" title="Close  esc" aria-label="Close find">✕</button>';
+    document.body.append(find.el);
+    find.input = find.el.querySelector('input'); find.count = find.el.querySelector('.find-count');
+    find.input.addEventListener('input', () => runFind(0, true));
+    find.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runFind(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+    });
+    find.el.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-find]')?.dataset.find;
+      if (act === 'close') closeFind(); else if (act) { runFind(act === 'prev' ? -1 : 1); find.input.focus(); }
+    });
+  }
+  const ta = $('main').querySelector('.ed textarea');
+  const picked = ta && document.activeElement === ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : String(getSelection() || '');
+  if (picked && !picked.includes('\n') && picked.length < 200) find.input.value = picked;
+  find.el.hidden = false;
+  find.input.focus(); find.input.select();
+  if (find.input.value) runFind(0, true);
+}
+function closeFind() {
+  find.el.hidden = true; find.at = -1;
+  clearMarks();
+  if (pdf.bus) pdf.bus.dispatch('findbarclose', { source: find });
+  const ta = $('main').querySelector('.ed textarea');
+  if (ta) ta.focus();
+}
+function clearMarks() {
+  try { CSS.highlights.delete('find-hit'); CSS.highlights.delete('find-on'); } catch {}
+  $('main').querySelector('.ed-hits')?.remove();
+}
+function findCount({ current = 0, total = 0 } = {}) {
+  if (!find.count) return;
+  find.count.textContent = !find.input.value ? '' : total ? `${current || 1}/${total}${total >= FIND_MAX ? '+' : ''}` : 'no matches';
+  find.el.classList.toggle('none', !!find.input.value && !total);
+}
+// every place the words sit in a text, ignoring case
+function matchesIn(hay, query) {
+  const out = [], h = hay.toLowerCase(), n = query.toLowerCase();
+  for (let i = h.indexOf(n); i >= 0 && out.length < FIND_MAX; i = h.indexOf(n, i + n.length)) out.push(i);
+  return out;
+}
+function runFind(step, fresh = false) {
+  const query = find.input?.value || '';
+  if (!find.el || find.el.hidden) return;
+  if (pdf.bus) {
+    pdf.bus.dispatch('find', { source: find, type: fresh ? '' : 'again', query, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: step < 0, matchDiacritics: false });
+    if (!query) findCount();
+    return;
+  }
+  clearMarks();
+  if (!query) { find.at = -1; findCount(); return; }
+  const ta = $('main').querySelector('.ed textarea');
+  if (ta) return findInEditor(ta, query, step, fresh);
+  // the preview, a folder, a note: mark the words in the page itself
+  const ranges = [], walker = document.createTreeWalker($('main'), NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && ranges.length < FIND_MAX; node = walker.nextNode()) {
+    for (const i of matchesIn(node.data, query)) { const r = new Range(); r.setStart(node, i); r.setEnd(node, i + query.length); ranges.push(r); }
+  }
+  if (!ranges.length) { find.at = -1; findCount(); return; }
+  if (fresh) {
+    // from where you are reading: the first match on screen or below it
+    const top = $('main').getBoundingClientRect().top;
+    find.at = Math.max(0, ranges.findIndex((r) => r.getBoundingClientRect().bottom >= top));
+  } else find.at = (find.at + step + ranges.length) % ranges.length;
+  try { CSS.highlights.set('find-hit', new Highlight(...ranges)); CSS.highlights.set('find-on', new Highlight(ranges[find.at])); } catch {}
+  const box = ranges[find.at].getBoundingClientRect(), main = $('main').getBoundingClientRect();
+  if (box.top < main.top + 20 || box.bottom > main.bottom - 20) ranges[find.at].startContainer.parentElement?.scrollIntoView({ block: 'center' });
+  findCount({ current: find.at + 1, total: ranges.length });
+}
+// the editor: the same text laid out under the textarea, with the matches marked, scrolled along with it
+function findInEditor(ta, query, step, fresh) {
+  const hits = matchesIn(ta.value, query);
+  if (!hits.length) { find.at = -1; findCount(); return; }
+  if (fresh) { const from = find.query === query && find.at >= 0 ? hits[find.at] ?? 0 : ta.selectionStart; find.at = Math.max(0, hits.findIndex((i) => i >= from)); }
+  else find.at = (find.at + step + hits.length) % hits.length;
+  find.query = query;
+  const layer = document.createElement('div'); layer.className = 'ed-hits'; layer.setAttribute('aria-hidden', 'true');
+  const pre = document.createElement('pre'); layer.append(pre);
+  let html = '', last = 0;
+  hits.forEach((i, k) => { html += `${escapeHtml(ta.value.slice(last, i))}<mark${k === find.at ? ' class="on"' : ''}>${escapeHtml(ta.value.slice(i, i + query.length))}</mark>`; last = i + query.length; });
+  pre.innerHTML = html + escapeHtml(ta.value.slice(last)) + '\n';
+  Object.assign(layer.style, { left: `${ta.offsetLeft}px`, top: `${ta.offsetTop}px`, width: `${ta.clientWidth}px`, height: `${ta.clientHeight}px` });
+  ta.before(layer);
+  const on = pre.querySelector('mark.on'), cs = getComputedStyle(ta);
+  const padTop = parseFloat(cs.paddingTop), padLeft = parseFloat(cs.paddingLeft);
+  if (on.offsetTop < ta.scrollTop + padTop || on.offsetTop + on.offsetHeight > ta.scrollTop + ta.clientHeight - 20) ta.scrollTop = Math.max(0, on.offsetTop - ta.clientHeight / 3);
+  if (on.offsetLeft < ta.scrollLeft + padLeft || on.offsetLeft + on.offsetWidth > ta.scrollLeft + ta.clientWidth - 20) ta.scrollLeft = Math.max(0, on.offsetLeft - ta.clientWidth / 2);
+  const follow = () => { pre.style.transform = `translate(${-ta.scrollLeft}px, ${-ta.scrollTop}px)`; };
+  follow();
+  // typing changes where the words are: mark them again
+  const redo = () => { if (!find.el.hidden) runFind(0, true); };
+  if (find.ta) { find.ta.removeEventListener('scroll', find.follow); find.ta.removeEventListener('input', find.redo); }
+  Object.assign(find, { ta, follow, redo });
+  ta.addEventListener('scroll', follow); ta.addEventListener('input', redo);
+  findCount({ current: find.at + 1, total: hits.length });
+}
+
 const close = async () => { await save(); if (popped) window.close(); else parent.postMessage({ type: 'synapse:file-close' }, '*'); };
 addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && document.querySelector('.comment-pop')) return;
   if (ev.key === 'Escape' && !embed && !popped) close();
   if (popped && (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'w') { ev.preventDefault(); close(); return; }
   const mod = ev.metaKey || ev.ctrlKey, k = ev.key.toLowerCase();
+  if (mod && !ev.altKey && (k === 'f' || ev.code === 'KeyF') && !ev.shiftKey) { ev.preventDefault(); openFind(); return; }
   if (mod && !ev.shiftKey && !ev.altKey && k === 's') { ev.preventDefault(); save(); }
   if (mod && ev.altKey && (k === 'm' || ev.code === 'KeyM') && isText()) { ev.preventDefault(); openComment(); return; }
   if (isText() && mod && !ev.altKey && ['=', '+', '-', '0'].includes(ev.key)) { ev.preventDefault(); setZoom(ev.key === '0' ? 1 : zoom * (ev.key === '-' ? 1 / 1.1 : 1.1)); return; }

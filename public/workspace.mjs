@@ -5197,6 +5197,9 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const key = /^[a-z0-9]$/.test(named) || named === 'tab' || named === ',' ? named
       : /^(Key|Digit)/.test(event.code) ? event.code.slice(-1).toLowerCase() : { BracketLeft: '[', BracketRight: ']', Comma: ',' }[event.code] || named;
     const mod = event.metaKey || event.ctrlKey;
+    // ⌘F while a file is open in the Files tab finds in that file (⌘K still searches everything)
+    const fileFrame = mod && key === 'f' && !event.shiftKey && !event.altKey && inspectorOpen && inspectorTab === 'files' && $('inspector').querySelector('iframe.file-frame');
+    if (fileFrame) { event.preventDefault(); fileFrame.focus(); fileFrame.contentWindow?.postMessage({ type: 'synapse:file-find' }, '*'); return; }
     if (paneKey && ((mod && ['b', 'k', 'g', 'l'].includes(key)) || (mod && key === 'f' && !event.shiftKey) || (event.ctrlKey && key === 'tab'))) {
       event.preventDefault(); parent.postMessage({ type: 'synapse:pane-command', command: key === 'b' ? 'sidebar' : key === 'l' ? 'inspector' : ['g', 'tab'].includes(key) ? 'canvas' : 'search' }, location.origin); return;
     }
