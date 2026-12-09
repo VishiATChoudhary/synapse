@@ -38,6 +38,7 @@ import * as vault from './vault.mjs';
 import * as connectors from '../connectors.mjs';
 import { createLogins } from './logins.mjs';
 import { createSiteIcons } from './site-icons.mjs';
+import { spawnAcp, ACP_KINDS } from './acp.mjs';
 import headless from '@xterm/headless';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -536,6 +537,8 @@ function browserEnvFor(cwd) { try { return browsers.browserEnv(cwd); } catch { r
 // runs `npm install -g` instead. Sessions started here skip that check; codex updates as you install it.
 const quietCodex = (kind, command) => (kind === 'codex' && command ? command.replace(/^(\S*codex(?:\.cmd)?)(?=\s|$)/, '$1 -c check_for_update_on_startup=false') : command);
 
+const useAcp = (kind, command) => (config().acp === true || process.env.SYNAPSE_ACP === '1') && !WIN && ACP_KINDS.includes(kind)
+  && path.basename(String(command || '').trim().split(/\s+/)[0] || '') === kind;
 async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = {}, account }) {
   await integrationSetup;
   if (shellPath === undefined) await shellPathReady; // first launch ever: the PATH a terminal would have
@@ -554,7 +557,9 @@ async function spawnPty({ cwd, kind, command, cols = 120, rows = 36, extraEnv = 
   { const k = WIN ? Object.keys(env).find((x) => x.toUpperCase() === 'PATH') || 'Path' : 'PATH'; if (!String(env[k] || '').split(path.delimiter).includes(CLI_BIN)) env[k] = [CLI_BIN, env[k]].filter(Boolean).join(path.delimiter); }
   // exec so the pty's pid is the agent's own pid, which is how Synapse identifies it. Windows has no exec:
   // the agent is a child of cmd.exe there, matched back to this terminal through ptys.json (lib.mjs hostPid)
-  const p = WIN
+  // Settings > Agents > ACP (beta): Claude and OpenCode run over the Agent Client Protocol instead of a TUI (app/acp.mjs)
+  const p = useAcp(kind, command) ? spawnAcp({ kind, cwd, command, env, cols, dataDir: DATA })
+    : WIN
     ? (command ? pty.spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', command], { name: 'xterm-256color', cols, rows, cwd, env, useConpty: true })
       : pty.spawn(SHELL, ['-NoLogo'], { name: 'xterm-256color', cols, rows, cwd, env, useConpty: true }))
     : pty.spawn(SHELL, command ? ['-lc', `exec ${command}`] : ['-l'], { name: 'xterm-256color', cols, rows, cwd, env });
@@ -879,6 +884,7 @@ const plain = (s) => s.replace(/\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x
 function prefill(id, text, send = false) {
   const t = ptys.get(id);
   if (!t || !text) return;
+  if (t.p.acp) { if (send) t.p.prompt(text); else t.p.write(`\x1b[200~${text}\x1b[201~`); return; } // no screen to wait on
   let quiet = null, seen = false, burst = '', cap = null, asked = false;
   const stop = () => { clearTimeout(quiet); clearTimeout(cap); sub.dispose(); };
   const done = () => {
@@ -899,6 +905,7 @@ function prefill(id, text, send = false) {
 function submit(id, text) {
   const t = ptys.get(id);
   if (!t) return;
+  if (t.p.acp) return void t.p.prompt(text); // ACP: a turn, not keystrokes
   t.p.write(`\x1b[200~${text}\x1b[201~`);
   setTimeout(() => { if (ptys.get(id) === t) t.p.write('\r'); }, 400);
 }
@@ -1696,7 +1703,7 @@ handle('project:rename', ({ key, name }) => {
   if (name && all.some((p) => p.key !== key && p.label.toLowerCase() === name.toLowerCase())) throw new Error('another workspace already has that name');
   return renameProject(key, name);
 });
-const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, synapseBrowserOnly: c.synapseBrowserOnly !== false, linkOpen: c.linkOpen || 'default', browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
+const settingsOut = (c) => ({ profiles: c.profiles, openAtLogin: loginOpen(), autoSymlink: !!c.autoSymlink, autoSendFork: !!c.autoSendFork, safeWorktreeDelete: c.safeWorktreeDelete !== false, openWith: c.openWith || 'new', showBrowser: c.showBrowser !== false, acp: c.acp === true, synapseBrowserOnly: c.synapseBrowserOnly !== false, linkOpen: c.linkOpen || 'default', browserAskSites: c.browserAskSites === true, notifyDone: c.notifyDone !== false, doneSound: DONE_SOUNDS.includes(c.doneSound) ? c.doneSound : 'bubbleTap', errorSound: c.errorSound !== false, talkPerHour: talkPerHour(), talkModel: talkModel(), look: c.look || {}, themes: c.themes || {}, shortcuts: Array.isArray(c.shortcuts) ? c.shortcuts : [], worktreeGc: cleanPolicy(c.worktreeGc), tidy: readTidy(), orchestrator: orchestratorOut(c), web: webOpts(c), defaultBrowser: isDefaultBrowser() });
 // how agents are tidied (Done to Idle, Archived, ended): the GUI keeps it with its other preferences
 const TIDY_DEFAULT = { idle: GC_DAY, archive: 3 * GC_DAY, close: 7 * GC_DAY };
 const cleanTidy = (t = {}) => Object.fromEntries(Object.entries(TIDY_DEFAULT).map(([k, d]) => { const n = Number(t?.[k]); return [k, Number.isFinite(n) && n >= 0 && n <= 365 * GC_DAY ? n : d]; }));
@@ -1781,6 +1788,7 @@ handle('settings:set', (patch) => {
   if ('autoSymlink' in patch) c.autoSymlink = !!patch.autoSymlink;
   if ('autoSendFork' in patch) c.autoSendFork = !!patch.autoSendFork;
   if ('showBrowser' in patch) c.showBrowser = !!patch.showBrowser;
+  if ('acp' in patch) c.acp = !!patch.acp;
   if (patch.web && typeof patch.web === 'object') { c.web = webOpts({ web: { ...(c.web || {}), ...patch.web } }); }
   if ('browserAskSites' in patch) c.browserAskSites = !!patch.browserAskSites;
   if ('synapseBrowserOnly' in patch) c.synapseBrowserOnly = !!patch.synapseBrowserOnly;

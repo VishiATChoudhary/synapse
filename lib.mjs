@@ -507,7 +507,7 @@ function claudeAgents() {
 export const KINDS = ['claude', 'codex', 'amp', 'opencode', 'copilot', 'antigravity', 'cursor-agent', 'superset']; // no Gemini CLI: decommissioned, Antigravity replaced it
 const KIND_ALIASES = { agy: 'antigravity' }; // the program's name when it differs from the kind
 const RUNTIMES = new Set(['node', 'bun', 'deno', 'bash', 'sh', 'zsh', 'python', 'python3']);
-const SKIP_SUBCOMMANDS = new Set(['mcp', 'mcp-server', 'app-server', 'login', 'logout', 'daemon', 'host', 'serve', 'proto', '--version', '-v', 'update', 'completion']);
+const SKIP_SUBCOMMANDS = new Set(['acp', 'mcp', 'mcp-server', 'app-server', 'login', 'logout', 'daemon', 'host', 'serve', 'proto', '--version', '-v', 'update', 'completion']);
 
 // one ps per moment: a discovery pass asks more than once, and each ps blocks the server
 let psTable = { at: 0, rows: [] };
@@ -907,9 +907,31 @@ export function externalForks() {
   return { sessions, pids };
 }
 
+// agents the app runs over ACP (app/acp.mjs): each lists itself in ~/.synapse/acp/<session>.json with its exact
+// status; the chat is read from the agent's own log, as for one in a terminal
+const ACP_DIR = path.join(DATA, 'acp');
+function acpAgents() {
+  let names = [];
+  try { names = fs.readdirSync(ACP_DIR).filter((n) => n.endsWith('.json')); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const s = readJSON(path.join(ACP_DIR, n), null);
+    if (!s?.sessionId || !s.pid || !s.cwd) continue;
+    if (!alive(s.pid)) { try { fs.unlinkSync(path.join(ACP_DIR, n)); } catch {} continue; }
+    const transcript = s.kind === 'claude' ? claudeTranscript(s.sessionId, s.cwd)
+      : s.kind === 'opencode' ? `${path.join(process.env.XDG_DATA_HOME || path.join(HOME, '.local', 'share'), 'opencode', 'opencode.db')}#${s.sessionId}` : null;
+    out.push({
+      id: s.sessionId, pid: s.pid, kind: s.kind, cwd: s.cwd, name: `${s.kind}-${path.basename(s.cwd)}`.toLowerCase(), generated: true,
+      status: s.status || 'idle', startedAt: s.startedAt, updatedAt: s.updatedAt, transcript, format: s.kind, transport: 'acp',
+    });
+  }
+  return out;
+}
+
 export function localAgents() {
   const ext = externalForks();
-  const found = (DEMO ? DEMO.demoAgents() : [...claudeAgents(), ...processAgents()])
+  const acp = DEMO ? [] : acpAgents(), acpIds = new Set(acp.map((a) => a.id));
+  const found = (DEMO ? DEMO.demoAgents() : [...claudeAgents().filter((a) => !acpIds.has(a.id)), ...processAgents(), ...acp])
     .filter((a) => !ext.sessions.has(a.id) && !ext.pids.has(a.pid));
   if (!DEMO) carryOver(found);
   // generated names are <kind>-<folder>; a second agent of a kind in one folder is <kind>-<folder>-2, and so on,

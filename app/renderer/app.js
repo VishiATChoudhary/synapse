@@ -2867,6 +2867,7 @@ async function openSettings(start) {
         row('New chats on', 'Which agent a new Brain chat runs on. Each chat can pick its own agent and model when you start it.', orchKind)),
       group('Integrations', card(row('Agent integrations', 'Add Synapse tools and prompt hooks to your agents’ settings. Existing files are backed up.', setupButton), setupReport)),
       group('Commands', el('p', 'set-desc set-pad', 'The command each agent starts with. New sessions use these; running ones keep theirs.'), commands),
+      group('Agent engine', row('Run Claude and OpenCode over ACP (beta)', 'New chats talk to the agent through the Agent Client Protocol instead of its terminal screen: exact working status, a real Stop, permission requests as buttons. Chats already open keep their terminal.', toggle(s.acp === true, async (on) => { await synapse.settings.set({ acp: on }); toast(on ? 'New Claude and OpenCode chats run over ACP' : 'New chats run in a terminal again'); }))),
       group('Forks', row('Send forks right away', 'Send a fork’s question at once, instead of leaving it in the child’s prompt for you to send.', toggle(!!s.autoSendFork, async (on) => { M.autoSendFork = (await synapse.settings.set({ autoSendFork: on })).autoSendFork; toast(on ? 'Forks send their question right away' : 'A fork’s question waits in its prompt for you'); }))));
 
     // ---- Browser: Synapse Browser (your own, ⇧⌘B) and the browser inside Synapse that agents drive
