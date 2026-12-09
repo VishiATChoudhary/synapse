@@ -564,8 +564,8 @@ function initialize() {
     if (message?.type === 'synapse:browser-show') {
       const selected = byId.get(selectedId);
       if (paneKey) return;
-      if (selected && browserKey(selected) === message.agent && view === 'session') showBrowserPanel();
-      else browserWanted.add(message.agent); // shown when you open that agent
+      // only for the chat you are in, and not again once you closed the panel there
+      if (selected && browserKey(selected) === message.agent && view === 'session' && panelDismissed !== selectedId) showBrowserPanel();
       return;
     }
     if (message?.type === 'synapse:browser-cover') { browserCovered = !!message.covered; placeBrowser(); return; }
@@ -672,7 +672,7 @@ function initialize() {
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
   // the panel starts collapsed every time; it opens on ⌘L, its button, or when an agent starts its browser
   let inspectorOpen = false;
-  const browserWanted = new Set(); // agents that opened their browser while another chat was showing
+  let panelDismissed = null; // the chat where you closed the panel: its agent's browser does not reopen it
   function showBrowserPanel() {
     if (inspectorTab === 'browser' && inspectorOpen && !$('inspector').hidden) return;
     inspectorTab = 'browser'; setStorage('synapse-inspector-tab', 'browser'); inspectorOpen = true; syncInspector();
@@ -1813,8 +1813,7 @@ function initialize() {
     }
     if (narrow.matches) setSidebar(false, false);
     renderSidebar(); renderMain(true); resizeComposer();
-    const key = nextView === 'session' && (byId.get(id)?.backendId || id);
-    if (key && browserWanted.delete(key)) showBrowserPanel();
+    if (nextView !== 'session' || id !== panelDismissed) panelDismissed = null;
     if (nextView === 'session' && byId.get(id)?.owned) desktopCall('select', { id }).catch((e) => toast(e.message));
   }
 
@@ -4719,7 +4718,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('sidebar-toggle').onclick = () => { setSidebar(!sidebarOpen); if (narrow.matches && sidebarOpen) $('sidebar-close').focus(); };
   $('sidebar-close').onclick = $('sidebar-scrim').onclick = () => { setSidebar(false); $('sidebar-toggle').focus(); };
   // the panel on the right: its button, or ⌘L
-  function toggleInspector() { inspectorOpen = !inspectorOpen; setStorage('synapse-inspector', inspectorOpen ? 'open' : 'closed'); syncInspector(); }
+  function toggleInspector() { inspectorOpen = !inspectorOpen; panelDismissed = inspectorOpen ? null : selectedId; setStorage('synapse-inspector', inspectorOpen ? 'open' : 'closed'); syncInspector(); }
   $('context-toggle').onclick = toggleInspector;
   $('connect-agent').onclick = connectAgent;
   const runDesktop = (action, args = {}) => desktopCall(action, args).then(async (result) => {
@@ -5185,7 +5184,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (action === 'friend-connection') addConnection('share');
     if (action === 'friends-sign-in') { if ($('action-dialog').open) $('action-dialog').close(); desktopCall('sign-in').catch((e) => toast(e.message)); }
     if (action === 'panel-full') { setPanelFull(!panelFull); return; }
-    if (action === 'close-inspector') { inspectorOpen = false; setStorage('synapse-inspector', 'closed'); syncInspector(); $('context-toggle').focus(); }
+    if (action === 'close-inspector') { inspectorOpen = false; panelDismissed = selectedId; setStorage('synapse-inspector', 'closed'); syncInspector(); $('context-toggle').focus(); }
     if (action === 'show-messages') { persistDraft(); tab = 'messages'; renderMain(true); }
     if (action === 'show-all') { filter = 'all'; renderOverview(); }
     if (action === 'retry-conversation') loadRecent(true);
@@ -5229,7 +5228,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (event.key === 'Escape' && !$('action-dialog').open && !$('search-dialog').open) {
       if (view === 'activity' || view === 'canvas') navigate(byId.has(selectedId) ? 'session' : 'overview', selectedId);
       else if (narrow.matches && sidebarOpen) { setSidebar(false, false); $('sidebar-toggle').focus(); }
-      else if (inspectorOpen) { inspectorOpen = false; syncInspector(); $('context-toggle').focus(); }
+      else if (inspectorOpen) { inspectorOpen = false; panelDismissed = selectedId; syncInspector(); $('context-toggle').focus(); }
     }
     if (event.target.matches('[role="tab"]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
       event.preventDefault(); persistDraft();
