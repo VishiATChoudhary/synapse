@@ -66,7 +66,7 @@ export function createAgentBrowser({ dataDir, getWin, agentName, root, vault = n
     const cookies = (await s.cookies.get({})).filter((c) => { const d = c.domain.replace(/^\./, ''); return d === site || d.endsWith(`.${site}`); });
     await Promise.all(cookies.map((c) => s.cookies.remove(`http${c.secure ? 's' : ''}://${c.domain.replace(/^\./, '')}${c.path}`, c.name).catch(() => {})));
     const origins = new Set([u.origin, `https://${site}`, `https://www.${site}`]);
-    for (const a of agents.values()) for (const t of a.tabs) { const o = originOf(t.view.webContents.getURL()); if (o && siteOf(new URL(o).hostname) === site) origins.add(o); }
+    for (const a of agents.values()) for (const t of a.tabs.filter(alive)) { const o = originOf(t.view.webContents.getURL()); if (o && siteOf(new URL(o).hostname) === site) origins.add(o); }
     await Promise.all([...origins].map((origin) => s.clearStorageData({ origin, storages: ['localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'websql', 'filesystem', 'shadercache'] }).catch(() => {})));
     await s.clearCache();
     return { site, cookies: cookies.length };

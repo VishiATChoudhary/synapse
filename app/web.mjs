@@ -37,7 +37,8 @@ export function createWeb({ root, dataDir, signIns, cards, settings, openSetting
   const ses = () => electronSession.fromPartition(PARTITION);
   const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
   const originOf = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.origin : null; } catch { return null; } };
-  const alive = (t) => !!t?.view && !t.view.webContents.isDestroyed();
+  // a view whose page was destroyed (closed tab, crashed page) has no webContents left: not alive
+  const alive = (t) => !!t?.view?.webContents && !t.view.webContents.isDestroyed();
   const wcOf = (t) => (alive(t) ? t.view.webContents : null);
 
   const isDark = () => opt().theme === 'dark' || (opt().theme !== 'light' && nativeTheme.shouldUseDarkColors);
