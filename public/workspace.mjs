@@ -1545,7 +1545,9 @@ function initialize() {
         // an agent reorders only among those in its own folder, since its process runs there
         syncChildren(node.firstElementChild, keep.map(({ entry, path }) => { const n = sessionNode(entry); n.dataset.sortGroup = path; return n; }));
         syncChildren(section.lastElementChild, [node]);
-        section.hidden = !!hits && !keep.length;
+        // a project with no active agents left (all settled, snoozed or archived) leaves the sidebar; it comes back
+        // with its next session, and its old chats stay on the shelves below
+        section.hidden = !keep.length;
         section.classList.toggle('empty', !keep.length);
         desired.push(section);
       }
