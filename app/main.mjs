@@ -947,14 +947,24 @@ function startPhone() { phone.start(phoneHost); }
 // The canvas is Synapse's own web UI, served by this checkout's server on a port of its own: a server started
 // from another checkout would serve a canvas that does not know how to talk to the app.
 const CANVAS_PORT = Number(process.env.SYNAPSE_APP_PORT || 0);
-let canvasProc = null, canvasStart = null;
+let canvasProc = null, canvasStart = null, canvasPort = CANVAS_PORT, canvasUp = false;
+// if the server stops on its own, it starts again on the same port, so the open GUI reconnects by itself (its event
+// stream retries); a few restarts a minute at most. What it printed to stderr goes to ~/.synapse/server.log
+const canvasRestarts = [];
+const SERVER_LOG = path.join(DATA, 'server.log');
+function serverLog(text) {
+  try {
+    if ((fs.statSync(SERVER_LOG, { throwIfNoEntry: false })?.size || 0) > 1_000_000) fs.renameSync(SERVER_LOG, `${SERVER_LOG}.1`);
+    fs.appendFileSync(SERVER_LOG, text);
+  } catch {}
+}
 async function ensureCanvas() {
   if (canvasStart) return canvasStart;
   // the user's PATH, not launchd's: Rooms and agent talk run `claude` from this server, and an app started from the
   // Dock would not find it in ~/.local/bin ("Claude Code is not installed here")
   canvasStart = (shellPath === undefined ? shellPathReady : Promise.resolve()).then(() => new Promise((resolve, reject) => {
     canvasProc = spawn(process.execPath, [path.join(ROOT, '..', 'server.mjs')], {
-      env: { ...cleanEnv(), SYNAPSE_HOME: DATA, ELECTRON_RUN_AS_NODE: '1', PORT: String(CANVAS_PORT), NO_OPEN: '1', SYNAPSE_APP_PID: String(process.pid) },
+      env: { ...cleanEnv(), SYNAPSE_HOME: DATA, ELECTRON_RUN_AS_NODE: '1', PORT: String(canvasPort), NO_OPEN: '1', SYNAPSE_APP_PID: String(process.pid) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const timer = setTimeout(() => { canvasProc?.kill(); reject(new Error('The local Synapse server did not start.')); }, 15000);
@@ -962,11 +972,21 @@ async function ensureCanvas() {
     canvasProc.stdout.on('data', (data) => {
       output += data;
       const port = output.match(/synapse running at http:\/\/localhost:(\d+)/)?.[1];
-      if (port) { clearTimeout(timer); resolve(`http://127.0.0.1:${port}/`); }
+      if (port) { clearTimeout(timer); canvasPort = Number(port); canvasUp = true; resolve(`http://127.0.0.1:${port}/`); }
     });
-    canvasProc.stderr.on('data', (data) => { if (process.env.SYNAPSE_DEBUG) console.error(String(data)); });
+    canvasProc.stderr.on('data', (data) => { if (process.env.SYNAPSE_DEBUG) console.error(String(data)); serverLog(String(data)); });
     canvasProc.on('error', (error) => { clearTimeout(timer); reject(error); });
-    canvasProc.on('exit', () => { clearTimeout(timer); canvasProc = null; canvasStart = null; reject(new Error('The local Synapse server stopped.')); });
+    canvasProc.on('exit', (code, signal) => {
+      clearTimeout(timer); canvasProc = null; canvasStart = null; reject(new Error('The local Synapse server stopped.'));
+      const wasUp = canvasUp; canvasUp = false;
+      if (quitting || !wasUp) return;
+      serverLog(`[${new Date().toISOString()}] server stopped (code ${code}, signal ${signal}); starting it again on port ${canvasPort}\n`);
+      const now = Date.now();
+      while (canvasRestarts.length && now - canvasRestarts[0] > 60_000) canvasRestarts.shift();
+      if (canvasRestarts.length >= 5) return;
+      canvasRestarts.push(now);
+      setTimeout(() => { if (!quitting) ensureCanvas().catch(() => {}); }, 1000);
+    });
   })).catch((error) => { canvasStart = null; throw error; });
   return canvasStart;
 }
@@ -1142,6 +1162,7 @@ app.on('before-quit', (e) => {
   media.stop();
   discovery.close();
   phone.stopShares(); // no tunnel outlives the app
+  canvasUp = false; // stopped on purpose: no restart
   try { canvasProc?.kill(); } catch {}
   if (updater.state.state === 'ready') updater.install({ relaunch: false, open: UPDATE_OPEN }); // swaps in once we are gone
   if (quitting || !ptys.size) return;
