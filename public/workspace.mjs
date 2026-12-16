@@ -713,7 +713,7 @@ function initialize() {
   const seenLive = new Set(), goneSince = new Map(); // agents seen running, and when one stopped being listed
   let modalSubmit = null, modalVersion = 0, searchHits = [], searchIndex = 0, renderedMessages = new Map();
   let overviewSignature = '', connectionsSignature = '', inspectorSignature = '';
-  const chatModels = new Map(), modelLists = new Map(); // a chat's model picked in its picker (agent id -> { model, effort }); each agent's model list
+  const chatModels = new Map(), modelLists = new Map(), modelsAt = new Map(); // a chat's model picked in its picker (agent id -> { model, effort }); each agent's model list
 
   function readRoute() {
     const route = location.hash.slice(1);
@@ -3658,8 +3658,18 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   const PICKER_KINDS = ['claude', 'codex', 'opencode', 'antigravity'];
   function loadModels(kind) {
     if (!PICKER_KINDS.includes(kind)) return Promise.resolve({ models: [] });
-    if (!modelLists.has(kind)) modelLists.set(kind, desktopCall('models', { kind }).catch(() => ({ models: [] })).then((r) => { modelLists.set(kind, r); if (newDraft.kind === kind) renderModel(); return r; }));
+    if (!modelLists.has(kind)) { modelsAt.set(kind, Date.now()); modelLists.set(kind, desktopCall('models', { kind }).catch(() => ({ models: [] })).then((r) => { modelLists.set(kind, r); if (newDraft.kind === kind) renderModel(); return r; })); }
     return Promise.resolve(modelLists.get(kind));
+  }
+  // agents add models while the app runs (Codex rewrites its models cache), so an open picker re-reads the list
+  // when it is older than 15 s, shows the old one meanwhile, and repaints only if something changed
+  function refreshModels(kind, changed) {
+    if (!PICKER_KINDS.includes(kind) || !knownModels(kind) || Date.now() - (modelsAt.get(kind) || 0) < 15_000) return;
+    modelsAt.set(kind, Date.now());
+    desktopCall('models', { kind }).then((r) => {
+      if (!r?.models?.length || JSON.stringify(r) === JSON.stringify(knownModels(kind))) return;
+      modelLists.set(kind, r); changed?.();
+    }).catch(() => {});
   }
   function knownModels(kind) { const l = modelLists.get(kind); return l && !(l instanceof Promise) ? l : null; }
   // the effort that applies: the one picked, if this model has it; else nothing (the model's own default)
@@ -3726,6 +3736,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       if (!PICKER_KINDS.includes(kind)) middle = `<div class="mp-empty">${kind === 'shell' ? 'A shell in this folder.' : `${escapeHtml(profile.label || kind)} starts with its own model.`}</div>`;
       else if (!list) { loadModels(kind).then(() => { if (openMenu?.el === el) paint(); }); middle = '<div class="mp-empty">Loading models…</div>'; }
       else {
+        refreshModels(kind, () => { if (openMenu?.el === el) paint(); });
         const groups = rows(list), flat = groups.flatMap(([, ms]) => ms), picked = pickedModel(kind), favs = favorites();
         if (active < 0) active = Math.max(0, flat.findIndex((m) => m.id === picked));
         active = Math.max(0, Math.min(active, flat.length - 1));
