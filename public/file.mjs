@@ -2,7 +2,8 @@
 // /file?path=src/x.ts:12&cwd=/repo&theme=night&wide=1. Text files edit in place and save themselves a moment after
 // typing stops (⌘S saves now); a change an agent makes meanwhile is never overwritten without asking.
 // Links inside (folders) navigate this page, so Back is history.
-import { escapeHtml, renderMarkdown } from './workspace.mjs';
+import { escapeHtml, renderMarkdown, graphicDoc } from './workspace.mjs';
+import { parseNotebook, renderNotebook, wireNotebooks } from './notebook.mjs';
 
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
@@ -35,8 +36,9 @@ const from = lm ? +(lm[1] || lm[3]) : 0, to = lm ? +(lm[2] || lm[4] || from) : 0
 let f = await load(target);
 let text = f.text ?? '', mtime = f.mtime || 0, mode = '', state = '', warn = false;
 let dirty = false, conflict = false, saving = null, timer = 0;
-const isText = () => f.type === 'text', isMd = () => isText() && /^(md|markdown|mdx)$/.test(f.ext);
-mode = ['edit', 'preview'].includes(q.get('mode')) && isMd() ? q.get('mode') : isMd() && !from ? 'preview' : 'edit';
+const isText = () => f.type === 'text', isMd = () => isText() && /^(md|markdown|mdx)$/.test(f.ext), isNb = () => isText() && f.ext === 'ipynb';
+const viewable = () => isMd() || isNb(); // a formatted view next to the source
+mode = ['edit', 'preview'].includes(q.get('mode')) && viewable() ? q.get('mode') : viewable() && !from ? 'preview' : 'edit';
 
 function facts() {
   warn = false;
@@ -54,6 +56,7 @@ function drawBar() {
     + (conflict ? '<button data-act="reload" title="Load the version on disk, dropping your edits">Reload</button><button data-act="overwrite" title="Save your version over it">Keep mine</button>' : '')
     + (isText() ? '<button data-act="smaller" title="Smaller text  ⌘−">A−</button><button data-act="bigger" title="Bigger text  ⌘+">A+</button>' : '')
     + (isMd() ? `<button data-act="mode" title="${mode === 'edit' ? 'Show it formatted (you can edit there too)' : 'Edit the markdown source'}">${mode === 'edit' ? 'Preview' : 'Source'}</button>` : '')
+    + (isNb() ? `<button data-act="mode" title="${mode === 'edit' ? 'Show the notebook' : 'Edit the notebook JSON'}">${mode === 'edit' ? 'Notebook' : 'Source'}</button>` : '')
     + (zoomable() ? `<span class="zoom"><button data-act="zoom-out" title="Zoom out  ⌘−">−</button><button data-act="zoom-fit" class="pct" title="${fitted() ? 'Actual size' : 'Fit'}  ⌘0">${Math.round(zoomNow() * 100)}%</button><button data-act="zoom-in" title="Zoom in  ⌘+">+</button></span>` : '')
     + (pdf.tools ? Object.keys(PDF_TOOLS).map((t) => `<button data-tool="${t}" aria-pressed="${pdf.tool === t}" title="${PDF_TOOLS[t].title}">${t}</button>`).join('') : '')
     + (f.error || embed ? '' : `<button data-act="reveal" title="Show it in ${FINDER}">${FINDER === 'Finder' ? 'Finder' : 'Folder'}</button><button data-act="open" title="Open in its own app">Open ↗</button>`)
@@ -72,11 +75,38 @@ function draw() {
   else if (f.type === 'video' || f.type === 'audio') { main.className = 'full'; main.innerHTML = `<div class="stage"><${f.type} src="${raw}" controls></${f.type}></div>`; }
   else if (f.type === 'pdf') mountPdf(raw);
   else if (f.type === 'binary') main.innerHTML = '<p class="note">Binary file. Open it in its own app instead.</p>';
+  else if (mode === 'preview' && isNb()) mountNotebook();
   else if (mode === 'preview') mountPreview();
   else { main.className = 'full'; mountEditor(); }
   drawBar(); drawComments();
   if (find.el && !find.el.hidden) runFind(0, true);
 }
+
+// ---- A notebook draws as cells (public/notebook.mjs). A big one is read whole from the raw route, since the text
+// the viewer gets stops at 1 MB; its html outputs run in sandboxed frames, its local images load next to it.
+wireNotebooks();
+async function mountNotebook() {
+  const main = $('main'), dark = document.documentElement.dataset.theme === 'night';
+  const src = f.truncated ? await fetch(`/api/file/raw?${new URLSearchParams({ path: f.path })}`).then((r) => r.text()).catch(() => '') : text;
+  const nb = parseNotebook(src);
+  if (!nb) { main.innerHTML = '<p class="note">This notebook is not valid JSON. Showing its source.</p>'; mode = 'edit'; setTimeout(draw, 1200); return; }
+  main.className = 'nb-page';
+  main.innerHTML = renderNotebook(nb, renderMarkdown);
+  const dir = (f.path || '').replace(/\/[^/]*$/, '');
+  for (const img of main.querySelectorAll('img[data-local-src]')) img.src = `/api/file/raw?${new URLSearchParams({ path: img.dataset.localSrc, cwd: dir })}`;
+  for (const view of main.querySelectorAll('[data-graphic="html"] .graphic-view[data-pending]')) {
+    const frame = document.createElement('iframe');
+    frame.className = 'graphic-frame'; frame.title = 'Output'; frame.setAttribute('sandbox', 'allow-scripts');
+    frame.srcdoc = graphicDoc(view.parentElement.querySelector('pre code').textContent, dark);
+    view.replaceChildren(frame); delete view.dataset.pending;
+  }
+  if (find.el && !find.el.hidden) runFind(0, true);
+}
+addEventListener('message', (event) => { // an html output says how tall it is
+  if (!event.data?.synapseGraphic) return;
+  const frame = [...document.querySelectorAll('iframe.graphic-frame')].find((x) => x.contentWindow === event.source);
+  if (frame) frame.style.height = `${Math.min(1400, Math.max(40, Number(event.data.height) || 0))}px`;
+});
 
 // ---- The preview edits in place. The markdown is cut into blocks (a heading, a paragraph, a list, a fence...);
 // each shows as a box of its own, and only a box you change is written back as markdown, so the rest of the file

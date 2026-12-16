@@ -1,5 +1,6 @@
 // The workspace uses one event stream. Only the selected conversation is fetched and rendered.
 import { createActivityView } from './activity.mjs';
+import { parseNotebook, renderNotebook, wireNotebooks } from './notebook.mjs';
 export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 // A slash command at the start of a message: `/goal`, `//goal` (Claude Code), `/ultrafast` (Codex). Paths such as
@@ -43,12 +44,16 @@ export const MENTION = /(^|[\s(])@([A-Za-z0-9][\w-]{1,31})\b/g;
 
 // Graphics in the chat, as in Claude and T3: ```svg and ```mermaid draw in place; ```html (or ```html preview)
 // shows a page in a sandbox. Each keeps its source one click away. A fence still being written stays code.
-const GRAPHIC = { svg: 'svg', mermaid: 'mermaid', html: 'html', 'html preview': 'html', visual: 'html' };
+const GRAPHIC = { svg: 'svg', mermaid: 'mermaid', html: 'html', 'html preview': 'html', visual: 'html', notebook: 'notebook', ipynb: 'notebook', jupyter: 'notebook' };
 function codeBlock(language, code, closed) {
   const kind = closed && GRAPHIC[language.toLowerCase()], copy = '<button type="button" data-copy-code>Copy code</button>';
   const pre = (hidden) => `<pre${hidden ? ' hidden' : ''}><code>${escapeHtml(code)}</code></pre>`;
   if (kind === 'svg' && /<svg[\s>]/i.test(code)) // as an image an svg can never run script
     return `<div class="code-block graphic" data-graphic="svg"><div class="code-label"><span>svg</span><span class="code-actions"><button type="button" data-graphic-toggle>Code</button>${copy}</span></div><div class="graphic-view"><img alt="" src="data:image/svg+xml;charset=utf-8,${escapeHtml(encodeURIComponent(code))}"></div>${pre(true)}</div>`;
+  // ```notebook: cells as JSON (a whole .ipynb, or cells with outputs: table, chart, stats...), drawn as notebook cells.
+  // The source comes first so Code/Copy find it before the cells' own code.
+  const nb = kind === 'notebook' && parseNotebook(code);
+  if (nb) return `<div class="code-block graphic" data-graphic="notebook"><div class="code-label"><span>notebook</span><span class="code-actions"><button type="button" data-graphic-toggle>Code</button>${copy}</span></div>${pre(true)}<div class="graphic-view">${renderNotebook(nb, renderMarkdown)}</div></div>`;
   if (kind === 'mermaid')
     return `<div class="code-block graphic" data-graphic="mermaid"><div class="code-label"><span>mermaid</span><span class="code-actions"><button type="button" data-graphic-toggle>Code</button>${copy}</span></div><div class="graphic-view" data-pending></div>${pre(true)}</div>`;
   if (kind === 'html') {
@@ -424,6 +429,7 @@ const relativeTime = (time) => {
 const hash = (text) => { let value = 0; for (let i = 0; i < text.length; i++) value = ((value << 5) - value + text.charCodeAt(i)) | 0; return value.toString(36); };
 
 function initialize() {
+  wireNotebooks();
   const embedded = parent !== window && new URLSearchParams(location.search).get('desktop') === '1';
   const paneKey = embedded ? new URLSearchParams(location.search).get('pane') : null;
   const parentOrigin = paneKey ? location.origin : 'null';

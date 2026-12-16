@@ -42,7 +42,10 @@ fs.writeFileSync(path.join(fixture, 'reply.md'), [
   'The logo:', '', FENCE + 'svg', '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" rx="8" fill="#3b82f6"/></svg>', FENCE, '',
   'A chart:', '', FENCE + 'html preview', '<canvas id="c" width="300" height="220"></canvas>',
   "<script>const g = document.getElementById('c').getContext('2d'); [40, 90, 60, 150].forEach((v, i) => { g.fillStyle = '#10b981'; g.fillRect(20 + i * 70, 210 - v, 50, v); }); fetch('http://127.0.0.1:1/').catch(() => {});</script>", FENCE, '',
-  'The screenshot: ![shot](shot.png)', '', 'And a snippet:', '', FENCE + 'html', '<div class="nav"></div>', FENCE,
+  'The screenshot: ![shot](shot.png)', '', 'And a snippet:', '', FENCE + 'html', '<div class="nav"></div>', FENCE, '',
+  'What I ran:', '', FENCE + 'notebook', JSON.stringify({ cells: [{ n: 3, language: 'python', duration: '0.4s', source: 'df.plot(x="month", y="signups")', outputs: [
+    { type: 'chart', x: 'month', y: 'signups', data: [{ month: 'Jan', signups: 1200 }, { month: 'Feb', signups: 1340 }, { month: 'Mar', signups: 990 }] },
+    { type: 'table', data: [{ month: 'Jan', signups: 1200 }, { month: 'Feb', signups: 1340 }, { month: 'Mar', signups: 990 }] }] }] }), FENCE,
 ].join('\n'));
 // a 2x2 png the reply points at
 fs.writeFileSync(path.join(fixture, 'shot.png'), require('electron').nativeImage.createFromBitmap(Buffer.alloc(16, 200), { width: 2, height: 2 }).toPNG());
@@ -103,6 +106,19 @@ const set = (slot, status) => fs.writeFileSync(path.join(ctl, `state-${slot}`), 
   assert.match(await ui(`document.querySelector('[data-graphic="mermaid"] pre').textContent`), /Phone-->Relay/);
   await ui(`document.querySelector('[data-graphic="mermaid"] [data-graphic-toggle]').click()`);
   console.log('PASS Code and Preview switch a graphic and its source');
+
+  // a ```notebook block draws as a cell: [n], its code, tabs for a chart and a table that sorts
+  const nb = `document.querySelector('[data-graphic="notebook"]')`;
+  await until(() => ui(`!!${nb}?.querySelector('.nb-cell .nb-chart svg circle')`), 'the notebook draws its cell and chart');
+  assert.equal(await ui(`${nb}.querySelector('.nb-badge').textContent`), '[3]');
+  assert.match(await ui(`${nb}.querySelector('.nb-code').textContent`), /df\.plot/);
+  await ui(`${nb}.querySelectorAll('[data-nb-tab]')[1].click()`);
+  await until(() => ui(`!${nb}.querySelectorAll('[data-nb-pane]')[1].hidden`), 'the Table tab shows the table');
+  await ui(`${nb}.querySelectorAll('th')[1].click()`);
+  assert.equal(await ui(`${nb}.querySelector('tbody td').textContent`), 'Mar', 'sorting by signups puts the smallest first');
+  await ui(`${nb}.querySelector('[data-nb-act="fold"]').click()`);
+  assert.equal(await ui(`getComputedStyle(${nb}.querySelector('.nb-code')).display`), 'none', 'fold hides the code');
+  console.log('PASS a notebook block draws as cells: chart, sortable table, foldable code');
 
   if (process.env.GRAPHICS_SHOT) { await sleep(800); fs.writeFileSync(process.env.GRAPHICS_SHOT, (await win.webContents.capturePage()).toPNG()); }
   assert.deepEqual(errors.filter((e) => !/Autofill|favicon|127\.0\.0\.1:1|Content Security Policy/i.test(e)), []);
