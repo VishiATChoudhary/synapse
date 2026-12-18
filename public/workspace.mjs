@@ -4897,25 +4897,42 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     return list?.models.find((m) => name && (name.startsWith(m.label.toLowerCase()) || name.includes(m.id.toLowerCase()) || m.label.toLowerCase().startsWith(name.split(' ')[0]) && agent.kind === 'claude'))?.id || '';
   }
   // while an agent or model takes over a thread (the old one ends, the new one starts), a calm loading screen covers
-  // the chat instead of it flickering through an ended session and an empty one. done() fades it out
-  function handover(text, id) {
-    holdId = id;
-    const area = $('thread-view'), r = area.getBoundingClientRect();
+  // the chat instead of it flickering through an ended session and an empty one: the old agent's logo hands off to
+  // the new one's. It runs in the background: the rest of Synapse stays usable, the screen only shows while you are
+  // on that chat, and leaving it never pulls you back. done() fades it out
+  let handing = null; // { from, to }: the chat mid-handover, under its old id and (once known) its new one
+  function handover(text, agent, to) {
+    holdId = agent.id;
+    const job = handing = { from: agent.id, to: null };
+    const end = (a, label) => `<div class="ho-end"><span class="boot-mark"><span class="boot-ring" aria-hidden="true"></span><span class="boot-tile">${avatar(a)}</span></span><small>${escapeHtml(label)}</small></div>`;
     const box = document.createElement('div'); box.className = 'handover';
-    box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
-    box.innerHTML = `<div class="handover-card"><span class="spinner"></span><p></p><small>The conversation so far comes along.</small></div>`;
-    box.querySelector('p').textContent = text;
-    document.body.append(box); requestAnimationFrame(() => box.classList.add('on'));
+    box.innerHTML = `<div class="handover-card"><div class="ho-pair" data-step="0">${end(agent, to.fromLabel)}<div class="ho-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>${end({ ...agent, kind: to.kind }, to.label)}</div><p class="ho-title"></p><p class="ho-sub"><span></span><span class="boot-dots" aria-hidden="true"><i></i><i></i><i></i></span></p><small class="ho-note">The conversation so far comes along. Other chats keep working meanwhile.</small></div>`;
+    box.querySelector('.ho-title').textContent = text;
+    document.body.append(box);
+    // over the chat area only, and only while that chat is the one on screen
+    const place = () => {
+      const r = $('thread-view').getBoundingClientRect();
+      box.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      box.classList.toggle('on', here());
+    };
+    const here = () => view === 'session' && (selectedId === job.from || selectedId === job.to);
+    place(); const timer = setInterval(place, 120);
     const started = Date.now();
-    return (ready = () => true) => new Promise((resolve) => {
-      const close = () => { holdId = null; box.classList.remove('on'); setTimeout(() => box.remove(), 260); resolve(); };
-      const wait = () => (ready() || Date.now() - started > 12000 ? setTimeout(close, Math.max(0, 700 - (Date.now() - started))) : setTimeout(wait, 150));
+    const done = (ready = () => true) => new Promise((resolve) => {
+      const close = () => { clearInterval(timer); if (handing === job) { handing = null; holdId = null; } box.classList.remove('on'); setTimeout(() => box.remove(), 300); resolve(); };
+      const wait = () => (ready() || Date.now() - started > 15000 ? setTimeout(close, Math.max(0, 900 - (Date.now() - started))) : setTimeout(wait, 150));
       wait();
     });
+    // the step it is on, under the title: the new agent's tile lights up once it runs
+    const step = (sub, n) => {
+      const was = box.querySelector('.ho-sub span'), line = was.cloneNode(); line.textContent = sub; was.replaceWith(line); // a fresh node, so it eases in again
+      if (n != null) box.querySelector('.ho-pair').dataset.step = n;
+    };
+    return { done, step, here, job };
   }
   // the restart takes the chat away for a moment (the view falls back elsewhere): once it is back, show it again,
-  // still under the loading screen
-  const back = (id) => { if (!byId.has(id)) return false; if (selectedId !== id || view !== 'session') navigate('session', id); return true; };
+  // still under the loading screen. Only when you are still on that chat: never pulled back from another one
+  const back = (h, id) => { if (!byId.has(id)) return false; if (h.here() && (selectedId !== id || view !== 'session')) navigate('session', id); return true; };
   // the conversation is on screen again (not the empty chat look): only waited for when there was one before
   const hadTalk = () => !!$('thread-view').querySelector('.message-list .message, .message-list .tool-message');
   // the old agent's messages stay up until the new one's state arrives, so it waits to see the thread clear and fill
@@ -4930,19 +4947,31 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       return gap || Date.now() - since > 3000;
     };
   };
+  // the new session is up (and, when you are watching, its conversation is on screen)
+  const settled = (h, id, had, shown, kind) => () => {
+    const a = byId.get(id);
+    if (!a || a.exited || (kind && a.kind !== kind)) return false;
+    return !h.here() || (back(h, id) && shown(had));
+  };
+  // finished while you were in another chat: say so, with a way there
+  const finished = (h, id, text) => (h.here() ? toast(text) : toast(text, () => navigate('session', id), 'Open'));
   async function switchModel(agent, model, effort = '') {
     const label = knownModels(agent.kind)?.models.find((m) => m.id === model)?.label || model;
     try {
-      const restarts = agent.kind !== 'claude', had = hadTalk(), shown = shownAfter(), done = restarts ? handover(`Moving this conversation to ${label}…`, agent.id) : null;
+      const restarts = agent.kind !== 'claude', had = hadTalk(), shown = shownAfter();
+      const h = restarts ? handover(`Moving to ${label}`, agent, { kind: agent.kind, label, fromLabel: agent.modelName || kindName(agent) }) : null;
+      h?.step(`Restarting ${kindName(agent)}`, 0);
       try {
         const r = await desktopCall('model', { id: agent.id, model, effort });
         chatModels.set(r?.id || agent.id, { model, effort });
         agent.modelName = label; renderMain();
-        if (r?.restarted && r.id) { desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
-        await done?.(() => back(r?.id) && !byId.get(r.id).exited && shown(had));
-        if (r?.restarted) toast(`${kindName(agent)} continues this conversation on ${label}`);
-      } catch (e) { await done?.(); throw e; }
-    } catch (e) { toast(e.message, true); }
+        if (h && r?.id) h.job.to = r.id;
+        h?.step('Loading the conversation', 1);
+        if (r?.restarted && r.id) { desktop = await desktopCall('state'); applyState(rawState); if (h?.here()) navigate('session', r.id); }
+        await h?.done(settled(h, r?.id, had, shown));
+        if (r?.restarted) finished(h, r.id, `${kindName(agent)} continues this conversation on ${label}`);
+      } catch (e) { await h?.done(); throw e; }
+    } catch (e) { toast(e.message); }
   }
   // another agent takes over the thread: the server writes the conversation so far (handoff.mjs), the desktop closes
   // this session and starts the new agent in the same place with a first prompt that points at it
@@ -4950,16 +4979,21 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const label = desktop.profiles[kind]?.label || kind;
     try {
       // a session Synapse has not read a conversation from yet (404) has nothing to hand over: the new agent just starts
-      const had = hadTalk(), shown = shownAfter(), done = handover(`Handing this conversation to ${label}…`, agent.id);
+      const had = hadTalk(), shown = shownAfter();
+      const h = handover(`Handing over to ${label}`, agent, { kind, label, fromLabel: kindName(agent) });
+      h.step('Writing up the conversation so far', 0);
       try {
-        const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
-        const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: h.prompt });
+        const hand = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+        h.step(`Starting ${label}`, 1);
+        const r = await desktopCall('model', { id: agent.id, kind, model, effort: '', prompt: hand.prompt });
+        h.job.to = r.id;
         chatModels.set(r.id, { model, effort: '' });
-        desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id);
-        await done(() => back(r.id) && byId.get(r.id).kind === kind && !byId.get(r.id).exited && shown(had || !!h.prompt));
-        toast(h.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
-      } catch (e) { await done(); throw e; }
-    } catch (e) { toast(e.message, true); }
+        desktop = await desktopCall('state'); applyState(rawState); if (h.here()) navigate('session', r.id);
+        h.step(`${label} is reading in`, 2);
+        await h.done(settled(h, r.id, had || !!hand.prompt, shown, kind));
+        finished(h, r.id, hand.prompt ? `${label} takes over this conversation` : `${label} starts here instead`);
+      } catch (e) { await h.done(); throw e; }
+    } catch (e) { toast(e.message); }
   }
   function chatPicker(agent) {
     return {
@@ -4986,7 +5020,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     try {
       const r = await desktopCall('account', { id: agent.id, account });
       if (r?.restarted && r.id) { toast(`${kindName(agent)} continues this conversation on ${label}`); desktop = await desktopCall('state'); applyState(rawState); navigate('session', r.id); }
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toast(e.message); }
   }
   $('provider-label').addEventListener('click', () => {
     const agent = byId.get(selectedId); if (!embedded || !agent?.owned || !SWITCHABLE.includes(agent.kind)) return;

@@ -1845,14 +1845,36 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .ws-head { margin: 10px 10px 4px; color: var(--color-faint); font-size: 11px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
 
 /* a tagged Synapse Browser tab or tab group in the composer (the brand orange, like the browser's mark) */
-/* an agent or model taking over a thread: a loading screen over the chat while the old one ends and the new starts */
-.handover { position: fixed; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--color-paper, var(--color-panel)) 86%, transparent); backdrop-filter: blur(6px); opacity: 0; transition: opacity .25s ease; pointer-events: none; }
-.handover.on { opacity: 1; pointer-events: auto; }
-.handover-card { display: grid; justify-items: center; gap: 10px; text-align: center; transform: translateY(6px) scale(.98); transition: transform .35s cubic-bezier(.22, 1, .36, 1); }
-.handover.on .handover-card { transform: none; }
-.handover-card .spinner { width: 22px; height: 22px; border-width: 2px; }
-.handover-card p { margin: 0; font-size: var(--text-md, 15px); font-weight: 600; color: var(--color-ink); }
-.handover-card small { color: var(--color-muted); font-size: var(--text-xs, 12px); }
+/* an agent or model taking over a thread: a loading screen over that chat while the old one ends and the new starts.
+   The old agent's tile hands off to the new one's along a track of moving dots; the step it is on sits underneath */
+.handover { position: fixed; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--color-paper, var(--color-panel)) 90%, transparent); backdrop-filter: blur(8px) saturate(1.1); opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s; pointer-events: none; }
+.handover.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .3s ease; }
+.handover-card { display: grid; justify-items: center; text-align: center; padding: 0 16px; transform: translateY(8px) scale(.98); filter: blur(3px); transition: transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease; }
+.handover.on .handover-card { transform: none; filter: none; }
+.ho-pair { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 22px; }
+.ho-end { display: grid; justify-items: center; gap: 8px; width: 96px; }
+.ho-end small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs, 12px); color: var(--color-muted); transition: color .3s; }
+.ho-end .boot-mark { margin: 0; }
+/* step 0: the old agent is busy (its ring runs); from step 1 the new one takes the ring and the old one fades back */
+.ho-end .boot-ring, .ho-end .boot-mark::after { opacity: 0; transition: opacity .4s ease; }
+.ho-end .boot-tile { animation: none; transition: opacity .4s ease, transform .4s cubic-bezier(.22, 1, .36, 1); }
+.ho-pair[data-step='0'] .ho-end:first-child .boot-ring, .ho-pair[data-step='0'] .ho-end:first-child .boot-mark::after,
+.ho-pair:not([data-step='0']) .ho-end:last-child .boot-ring, .ho-pair:not([data-step='0']) .ho-end:last-child .boot-mark::after { opacity: 1; }
+.ho-pair:not([data-step='0']) .ho-end:first-child .boot-tile { opacity: .45; transform: scale(.92); }
+.ho-pair[data-step='0'] .ho-end:last-child .boot-tile { opacity: .55; transform: scale(.94); }
+.ho-pair:not([data-step='0']) .ho-end:last-child small, .ho-pair[data-step='0'] .ho-end:first-child small { color: var(--color-ink); }
+.ho-pair:not([data-step='0']) .ho-end:last-child .boot-tile { animation: boot-breathe 2.4s ease-in-out infinite; }
+.ho-track { position: relative; width: 56px; height: 70px; flex: none; }
+.ho-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed var(--color-border); }
+.ho-track i { position: absolute; top: calc(50% - 2.5px); left: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--color-accent); opacity: 0; animation: ho-flow 1.6s cubic-bezier(.45, 0, .55, 1) infinite; }
+.ho-track i:nth-child(2) { animation-delay: .4s; } .ho-track i:nth-child(3) { animation-delay: .8s; } .ho-track i:nth-child(4) { animation-delay: 1.2s; }
+@keyframes ho-flow { 0% { opacity: 0; transform: translateX(0) scale(.6); } 20% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(51px) scale(.6); } }
+.ho-title { margin: 0 0 6px; font-size: var(--text-xl, 20px); font-weight: 600; letter-spacing: -.01em; background: linear-gradient(90deg, var(--color-ink) 0%, var(--color-ink) 40%, var(--color-muted) 50%, var(--color-ink) 60%, var(--color-ink) 100%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: work-shimmer 2.4s linear infinite; }
+.ho-sub { margin: 0; min-height: 1.4em; display: inline-flex; align-items: baseline; gap: 2px; font-size: var(--text-base, 14px); color: var(--color-muted); }
+.ho-sub span:first-child { animation: ho-step .35s ease both; }
+@keyframes ho-step { from { opacity: 0; transform: translateY(3px); } }
+.ho-note { margin-top: 22px; color: var(--color-faint); font-size: var(--text-xs, 12px); }
+@media (prefers-reduced-motion: reduce) { .ho-track i, .ho-title, .ho-end .boot-ring, .ho-end .boot-tile { animation: none !important; } .ho-track i:first-child { opacity: 1; left: 25px; } }
 
 /* a file open in the Files tab: under the panel's tabs, it scrolls in the tab's body */
 .inspector.file-mode .inspector-body { overflow: auto; }
