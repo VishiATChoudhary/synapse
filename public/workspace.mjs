@@ -1408,6 +1408,14 @@ function initialize() {
     const snoozedTree = (entry) => !hits && isSnoozed(entry.agent) && entry.children.every((c) => isSnoozed(c.agent) || settledTree(c));
     const archivedTree = (entry) => !hits && isArchived(entry.agent) && entry.children.every((c) => isArchived(c.agent) || archivedTree(c));
     const archivedRoots = [];
+    // a fork settled, snoozed or archived on its own leaves its parent's tree for that shelf (before, only a whole
+    // tree moved, so a fork you settled or archived under a working parent just stayed put)
+    const peel = (entry, place) => ({ ...entry, children: entry.children.filter((c) => {
+      if (archivedTree(c)) { archivedRoots.push({ entry: c, place }); return false; }
+      if (snoozedTree(c)) { snoozedRoots.push({ entry: c, place }); return false; }
+      if (settledTree(c)) { settledRoots.push({ entry: c, place }); return false; }
+      return true;
+    }).map((c) => peel(c, place)) });
     const sessionNode = ({ agent, children }, depth = 0, place = '') => {
       live.add(agent.id);
       let node = sessionElements.get(agent.id);
@@ -1545,7 +1553,7 @@ function initialize() {
             if (archivedTree(entry)) archivedRoots.push({ entry, place: group.name });
             else if (snoozedTree(entry)) snoozedRoots.push({ entry, place: group.name });
             else if (settledTree(entry)) settledRoots.push({ entry, place: group.name });
-            else keep.push({ entry, path: worktree.path });
+            else keep.push({ entry: peel(entry, group.name), path: worktree.path });
           }
         }
         // an agent reorders only among those in its own folder, since its process runs there
@@ -1974,7 +1982,7 @@ function initialize() {
       $('provider-label').title = `${agent.name} runs ${kindName(agent)} in ${agent.cwd || agent.project}`;
       if (embedded) {
         for (const id of ['open-terminal']) $(id).hidden = !agent.owned;
-        $('fork-session').disabled = !['claude', 'codex'].includes(agent.kind) && !state.demo;
+        $('fork-session').disabled = !['claude', 'codex', 'opencode', 'antigravity'].includes(agent.kind) && !state.demo;
       }
       $('delivery-note').textContent = agent.owned ? 'Sent straight to this session; while it works, prompts wait in line and go in order. Its questions show up here.' : 'Delivered on the agent’s next prompt or inbox check.';
       if (tab === 'terminal' && !(embedded && agent.owned)) tab = 'conversation';
@@ -4071,7 +4079,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     if (agent) {
       add(`Rename "${titleOf(agent)}"`, 'edit', renameAgent);
       if (agent.owned) {
-        if (['claude', 'codex'].includes(agent.kind)) add('Fork this conversation', 'branch', forkSession);
+        if (['claude', 'codex', 'opencode', 'antigravity'].includes(agent.kind)) add('Fork this conversation', 'branch', forkSession);
         add('Split side by side', 'panel-right', () => runDesktop('split', { id: agent.id, direction: 'right' }), '⌘D');
         add('Close this session', 'x', () => runDesktop('close', { id: agent.id }));
       }
@@ -4752,12 +4760,57 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('desktop-account').onclick = () => runDesktop('account');
   $('open-terminal').onclick = () => toggleDrawer();
   $('term-drawer-close').onclick = () => toggleDrawer(false);
+  // Fork: a child that starts with this conversation, the parent keeps running. Same agent, same folder: the agent's
+  // own fork (Claude Code, Codex). Another agent or model, or its own worktree: it starts from the conversation's
+  // write-up (handoff.mjs). What to explore is optional: without it the fork just opens, ready for you
+  const FORK_KINDS = ['claude', 'codex', 'opencode', 'antigravity'];
+  const nativeFork = (kind) => ['claude', 'codex'].includes(kind);
   function forkSession() {
     const agent = byId.get(selectedId); if (!agent?.owned) return;
-    openModal('Fork conversation', `<p class="dialog-copy">Create a child session with this agent’s context. The parent keeps running.</p><label class="field-label" for="fork-question">Explore in the fork</label><textarea class="field" id="fork-question" rows="4" maxlength="12000" required placeholder="What should the fork work on?"></textarea>`, 'Create fork', async () => {
-      const result = await desktopCall('fork', { id: agent.id, question: $('fork-question').value });
+    const kinds = [agent.kind, ...FORK_KINDS.filter((k) => k !== agent.kind && desktop?.profiles?.[k])].filter((k) => FORK_KINDS.includes(k) || state.demo);
+    const opt = (v, label, on) => `<option value="${escapeHtml(v)}"${on ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    openModal('Fork conversation', `<p class="dialog-copy">A child session that starts with this conversation. The parent keeps running.</p>
+      <div class="fork-grid">
+        <div><label class="field-label" for="fork-kind">Agent</label><select class="field" id="fork-kind">${kinds.map((k) => opt(k, desktop?.profiles?.[k]?.label || kindName({ ...agent, kind: k }), k === agent.kind)).join('')}</select></div>
+        <div><label class="field-label" for="fork-model">Model</label><select class="field" id="fork-model">${opt('', 'Default', true)}</select></div>
+      </div>
+      <label class="field-label">Where it works</label>
+      <div class="fork-where" role="radiogroup">
+        <label class="fork-choice"><input type="radio" name="fork-where" value="here" checked><span><b>This folder</b><small>Same files as the parent</small></span></label>
+        <label class="fork-choice"><input type="radio" name="fork-where" value="worktree"><span><b>New worktree</b><small>Its own branch from the parent's commit, so its edits stay apart</small></span></label>
+      </div>
+      <label class="field-label" for="fork-question">Explore in the fork <span class="field-optional">optional</span></label>
+      <textarea class="field" id="fork-question" rows="3" maxlength="12000" placeholder="What should the fork work on? Leave empty to just open it."></textarea>
+      <p class="field-hint" id="fork-how"></p>`, 'Create fork', async () => {
+      const kind = $('fork-kind').value, model = $('fork-model').value, where = document.querySelector('input[name="fork-where"]:checked')?.value || 'here';
+      const question = $('fork-question').value.trim();
+      const args = { id: agent.id, question, kind, model, where };
+      if (!(kind === agent.kind && where === 'here' && !model && (nativeFork(kind) || state.demo))) {
+        // the conversation so far, written up for whoever takes it (nothing yet: it just starts)
+        const h = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/handoff`, { method: 'POST', body: JSON.stringify({ to: kind, model }) }).catch((e) => { if (e.status === 404) return { prompt: '' }; throw e; });
+        args.prompt = h.prompt || '';
+      }
+      const result = await desktopCall('fork', args);
       desktop = await desktopCall('state'); applyState(rawState); navigate('session', result.id);
+      if (where === 'worktree') toast('The fork works in its own worktree');
     });
+    const how = () => {
+      const kind = $('fork-kind').value, where = document.querySelector('input[name="fork-where"]:checked')?.value;
+      const native = kind === agent.kind && where === 'here' && !$('fork-model').value && nativeFork(kind);
+      $('fork-how').textContent = native ? `${kindName(agent)} forks its own conversation: the child has everything so far.`
+        : `${desktop?.profiles?.[kind]?.label || kind} starts from a write-up of the conversation so far${where === 'worktree' ? ', in a new worktree' : ''}.`;
+    };
+    const models = (kind) => loadModels(kind).then(() => {
+      if ($('fork-kind')?.value !== kind) return;
+      const list = knownModels(kind)?.models || [];
+      $('fork-model').innerHTML = opt('', 'Default', true) + list.map((m) => opt(m.id, m.label, false)).join('');
+      how();
+    }).catch(() => {});
+    $('fork-kind').onchange = () => { $('fork-model').innerHTML = opt('', 'Default', true); how(); models($('fork-kind').value); };
+    $('fork-model').onchange = how;
+    document.querySelectorAll('input[name="fork-where"]').forEach((r) => { r.onchange = how; });
+    how(); models(agent.kind);
+    $('fork-question').focus();
   }
   $('fork-session').onclick = forkSession;
   // a small dropdown under a button, like a native menu: arrow keys move, Escape or a click outside closes it
@@ -4832,7 +4885,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('session-menu').onclick = () => {
     const agent = byId.get(selectedId); if (!agent) return;
     const desk = (action, args = {}) => () => runDesktop(action, { id: agent.id, ...args });
-    const forkable = ['claude', 'codex'].includes(agent.kind) || state.demo;
+    const forkable = ['claude', 'codex', 'opencode', 'antigravity'].includes(agent.kind) || state.demo;
     dropdown($('session-menu'), [
       { label: 'Rename', icon: 'edit', run: renameAgent },
       ...sessionActions(agent).filter((item) => item !== '-' && !item.heading && /^(Snooze|Wake|Mark|Archive|Unarchive|Link|Send a message|Start a plan)/.test(item.label)),

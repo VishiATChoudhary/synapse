@@ -1490,6 +1490,12 @@ handle('pty:spawn', async (a) => {
     phonePrompts.delete(a.phoneReq);
   }
   if (typeof a.prompt === 'string' && a.prompt.trim()) prefill(r.id, a.prompt.slice(0, 12000), true); // a shortcut's first prompt
+  // a fork that starts from the conversation's write-up (another agent, or its own worktree): the fork tree still
+  // shows it under its parent
+  if (typeof a.forkOfPty === 'string' || typeof a.forkOfPty === 'number') {
+    const parent = agentsByPty()[a.forkOfPty];
+    if (parent?.synapseId) try { recordFork(r.pid, parent.synapseId, String(a.forkQ || '').slice(0, 12000)); } catch {}
+  }
   return r;
 });
 handle('phone:devices', () => phone.devices());
@@ -1834,7 +1840,8 @@ handle('settings:set', (patch) => {
   if (patch.web) web.applySettings();
   return settingsOut(c);
 });
-handle('worktree:add', ({ repo, name, base }) => addWorktree(repo, name, base));
+// from: a folder whose current commit the new branch starts at (a fork into its own worktree starts where its parent is)
+handle('worktree:add', ({ repo, name, base, from }) => addWorktree(repo, name, typeof from === 'string' && from ? git(from, ['rev-parse', 'HEAD']) : base));
 handle('worktree:board', ({ repo }) => worktreeBoard(repo));
 handle('worktree:merged', ({ force } = {}) => mergedWorktrees(!!force));
 // keep working on a merged worktree: its merged mark goes until the branch moves again (new commits, merged again)

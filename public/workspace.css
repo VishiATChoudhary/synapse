@@ -1983,3 +1983,14 @@ select.field { appearance: none; -webkit-appearance: none; padding-right: 38px; 
 .nb-note { color: var(--color-muted); margin: 0; }
 main.nb-page { overflow: auto; }
 main.nb-page > .nb { box-sizing: border-box; max-width: 62rem; margin: 0 auto; padding: 22px clamp(14px, 4%, 40px) 80px; zoom: var(--file-zoom, 1); }
+
+/* the Fork dialog: agent and model side by side, where it works as two choices, what to explore last */
+.fork-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+.fork-where { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.fork-choice { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--color-border); cursor: pointer; transition: border-color .15s, background-color .15s; }
+.fork-choice:has(input:checked) { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 7%, transparent); }
+.fork-choice input { margin: 3px 0 0; accent-color: var(--color-accent); }
+.fork-choice span { display: grid; gap: 2px; }
+.fork-choice b { font-weight: 600; font-size: var(--text-sm, 13px); color: var(--color-ink); }
+.fork-choice small { font-size: var(--text-xs, 12px); color: var(--color-muted); line-height: 1.35; }
+.field-optional { font-weight: 400; color: var(--color-faint); margin-left: 4px; }

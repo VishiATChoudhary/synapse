@@ -408,7 +408,7 @@ function sforkFilter(get) {
   };
 }
 
-async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resume = null, cwd = worktreePath, title = kind, prompt = null, liaisonFor = null, drawer = false, model = null, tune = null, quiet = false, account, command = null } = {}) {
+async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resume = null, cwd = worktreePath, title = kind, prompt = null, liaisonFor = null, drawer = false, model = null, tune = null, quiet = false, account, command = null, forkOfPty = null, forkQ = '' } = {}) {
   closeCanvas();
   const prof = M.profiles[kind] || { command: kind };
   const s = { id: nextId++, worktree: worktreePath, sessions: [], path: [] };
@@ -421,7 +421,7 @@ async function newSlot(worktreePath, kind, split = null, phoneReq = null, { resu
     const made = await makeSession(s, {
       kind, title,
       // account: Settings > Accounts (undefined: the agent's default); command: a sign-in run instead of the agent
-      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, account: account ?? '', ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : command || prof.command, cols, rows, ...(account !== undefined && !split ? { account } : {}), phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}) })),
+      spawn: (cols, rows) => (resume ? synapse.pty.restore({ cwd, kind, resume, cols, rows, account: account ?? '', ...(model ? { model, tune } : {}) }) : synapse.pty.spawn({ cwd: worktreePath, kind, command: split ? '' : command || prof.command, cols, rows, ...(account !== undefined && !split ? { account } : {}), phoneReq, ...(prompt ? { prompt } : {}), ...(model && !split ? { model } : {}), ...(tune && !split ? { tune } : {}), ...(liaisonFor ? { liaisonFor } : {}), ...(forkOfPty != null ? { forkOfPty, forkQ } : {}) })),
     });
     if (resume) made.resume = resume;
     if (drawer) { made.drawer = true; made.title = 'terminal'; }
@@ -479,7 +479,7 @@ async function fork(question, { requestId = null, parentPty = null } = {}) {
     child.named = false; // the agent takes the tab's name once it registers with synapse
     if (parent.orchestrator) { child.orchestrator = true; child.brainModel = parent.brainModel || null; child.titled = true; } // a Brain chat's fork stays with the Brain
     selectSession(s, child.id);
-    toast(M.autoSendFork ? `⑂ forked: ${child.title}` : `⑂ forked: ${child.title} · press ↵ in the child to send`);
+    toast(M.autoSendFork || !question ? `⑂ forked: ${child.title}` : `⑂ forked: ${child.title} · press ↵ in the child to send`);
   } catch (e) { toast(e.message, true); }
   render();
 }
@@ -5346,9 +5346,40 @@ async function desktopAction(action, args) {
     }
     case 'fork': {
       const { s, x } = ownSession(args.id), before = s.sessions.length;
-      if (typeof args.question !== 'string' || !args.question.trim() || args.question.length > 12000) throw new Error('Write a question for the fork.');
+      const question = typeof args.question === 'string' ? args.question.trim() : '';
+      if (question.length > 12000) throw new Error('That is too long for a fork.');
+      const kind = typeof args.kind === 'string' && args.kind ? args.kind : x.kind, where = args.where === 'worktree' ? 'worktree' : 'here';
+      const model = typeof args.model === 'string' && /^[\w.:@/#+\[\]-]{1,160}$/.test(args.model) ? args.model : null;
+      // another agent, or its own worktree: it starts from the conversation's write-up (the GUI made it, the prompt
+      // says where), with what to explore after it. The fork tree still shows it under its parent
+      if (kind !== x.kind || where === 'worktree' || model || typeof args.prompt === 'string') {
+        if (!['claude', 'codex', 'opencode', 'antigravity'].includes(kind) || !M.profiles[kind]) throw new Error('That agent cannot take a fork.');
+        const handed = typeof args.prompt === 'string' ? args.prompt.trim().slice(0, 10000) : '';
+        const prompt = [handed, question && (handed ? `In this fork, work on: ${question}` : question)].filter(Boolean).join('\n\n') || null;
+        const title = question ? forkTitle(question) : `fork · ${M.profiles[kind]?.label || kind}`;
+        if (where === 'worktree') {
+          const home = worktreeOf(s.worktree);
+          if (!home) throw new Error('This session is not in a project Synapse knows, so it cannot get a worktree.');
+          const name = branchName(`fork-${(question || kind).toLowerCase().split(/\s+/).slice(0, 4).join('-')}`).slice(0, 40).replace(/[-./]+$/, '') + `-${Date.now().toString(36).slice(-4)}`;
+          const dir = await synapse.worktree.add({ repo: home.project.path, name, from: s.worktree });
+          await refresh(); M.open.add(home.project.key);
+          await synapse.worktree.setup({ repo: home.project.path, dir, choose: {} }).catch(() => {});
+          const made = await newSlot(dir, kind, null, null, { title, prompt, model, forkOfPty: x.pty, forkQ: question });
+          const n = made?.sessions[0];
+          if (!n) throw new Error('The fork could not start.');
+          return { id: `desktop-${n.key}` };
+        }
+        const prof = M.profiles[kind];
+        const child = await makeSession(s, {
+          kind, title, question, parent: x.id,
+          spawn: (cols, rows) => synapse.pty.spawn({ cwd: s.worktree, kind, command: prof.command, cols, rows, prompt, ...(model ? { model } : {}), forkOfPty: x.pty, forkQ: question }),
+        });
+        child.injected = false; child.named = false;
+        selectSession(s, child.id); render();
+        return { id: `desktop-${child.key}` };
+      }
       if (!M.demo && !['claude', 'codex'].includes(x.kind)) throw new Error('Native conversation forks are supported for Claude Code and Codex.');
-      await fork(args.question.trim(), { parentPty: x.pty });
+      await fork(question, { parentPty: x.pty });
       if (s.sessions.length === before) throw new Error('The agent is not ready to fork yet. Send its first prompt, then try again.');
       return { id: `desktop-${top(s).key}` };
     }
