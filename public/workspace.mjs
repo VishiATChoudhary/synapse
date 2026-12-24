@@ -3129,7 +3129,13 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       // message not in the transcript yet (just sent). This turn stays as it was and the live line follows it.
       const since = busySince.get(agent.id) || 0, lastTime = t.items.at(-1)?.message.time || t.start || 0;
       const pending = last && working && answerAt >= 0 && since && lastTime && since > lastTime + 1000;
-      if (last && working && !pending) { result.push(liveLine(`live:${t.at}`, t.items, t.start)); return; }
+      // still working: its steps fold into the live line, but an answer it already wrote after its last step shows
+      // below it (when the status lags behind, or the agent waits on you after answering, the reply was hidden)
+      if (last && working && !pending) {
+        const shown = answerAt >= 0 && t.items.slice(answerAt).every((item) => !item.message.tool) ? answerAt : t.items.length;
+        result.push(liveLine(`live:${t.at}`, t.items.slice(0, shown), t.start), ...t.items.slice(shown).map((item) => item.element));
+        return;
+      }
       if (pending) { emitFinished(t, answerAt); result.push(liveLine('live:next', [], since)); return; }
       emitFinished(t, answerAt);
     };
