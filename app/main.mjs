@@ -1483,13 +1483,19 @@ handle('pty:spawn', async (a) => {
   // a liaison (⌘N, ask a friend): talks with friends' agents for the agent it names, see liaisonFor in ops.mjs
   const liaison = a.liaisonFor && typeof a.liaisonFor.id === 'string' ? { SYNAPSE_LIAISON_FOR: a.liaisonFor.id.slice(0, 200), SYNAPSE_LIAISON_NAME: String(a.liaisonFor.name || '').slice(0, 80) } : {};
   const m = (typeof a.model === 'string' && a.model) || a.tune || a.kind === 'codex' ? withModel(a.kind, a.command, typeof a.model === 'string' ? a.model : '', a.tune || {}) : { command: a.command, env: {} };
+  // Antigravity takes its first prompt on the command line (-i: run it, then stay open). Typed into its screen
+  // instead, it could land while agy was still signing in or redrawing and vanish, so a handoff arrived without
+  // the conversation
+  const first = typeof a.prompt === 'string' && a.prompt.trim() ? a.prompt.slice(0, 12000) : '';
+  const inline = first && a.kind === 'antigravity' && m.command;
+  if (inline) m.command += ` -i ${WIN ? '"' + first.replace(/\r?\n/g, ' ').replace(/"/g, '""') + '"' : "'" + first.replace(/'/g, "'\\''") + "'"}`;
   const r = await spawnPty({ ...a, command: m.command, extraEnv: { ...m.env, ...liaison }, account: typeof a.account === 'string' ? a.account : undefined });
   if (a.phoneReq) { // a terminal the phone asked for: its first prompt goes in once the agent is ready
     phone.spawned(a.phoneReq, r.id);
     prefill(r.id, phonePrompts.get(a.phoneReq), true);
     phonePrompts.delete(a.phoneReq);
   }
-  if (typeof a.prompt === 'string' && a.prompt.trim()) prefill(r.id, a.prompt.slice(0, 12000), true); // a shortcut's first prompt
+  if (first && !inline) prefill(r.id, first, true); // a shortcut's first prompt
   // a fork that starts from the conversation's write-up (another agent, or its own worktree): the fork tree still
   // shows it under its parent
   if (typeof a.forkOfPty === 'string' || typeof a.forkOfPty === 'number') {
