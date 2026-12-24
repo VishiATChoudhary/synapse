@@ -287,7 +287,8 @@ function openDb(file) {
 // Antigravity (Google's agy CLI) keeps each conversation as SQLite of protobuf steps:
 // ~/.gemini/antigravity-cli/conversations/<id>.db. A running agy holds presence/<id>.lock for its conversation.
 // Steps used: 14 is your prompt (text at 19.2), 15 the model's turn (reply at 20.1, tool calls at 20.7: name 2,
-// JSON arguments 3); a step's metadata has its time at 1.1 (seconds) and status 3 once it finished.
+// JSON arguments 3); a step's metadata has its time at 1.1 (seconds). A step's status: 2 running, 3 finished,
+// 6 interrupted, 7 failed.
 export const AGY_HOME = path.join(HOME, '.gemini', 'antigravity-cli');
 function pbFields(buf) { // the fields of one protobuf message: [field, value] with value a Buffer (length-delimited) or a number
   const out = []; let i = 0;
@@ -801,7 +802,8 @@ export function turnBusy(src) {
       // written, the model not yet answering) the newest step is finished too, and the turn is still going
       try {
         const last = db?.prepare('SELECT step_type, status, step_payload FROM steps ORDER BY idx DESC LIMIT 1').get();
-        busy = !last ? null : !(last.step_type === 15 && last.status === 3 && !pbAt(Buffer.from(last.step_payload || []), 20, 7).length);
+        // status 6 is a step you interrupted (Esc), 7 one that failed: either way the turn is over, not still going
+        busy = !last ? null : [6, 7].includes(last.status) ? false : !(last.step_type === 15 && last.status === 3 && !pbAt(Buffer.from(last.step_payload || []), 20, 7).length);
       }
       finally { try { db?.close(); } catch {} }
     } else {
