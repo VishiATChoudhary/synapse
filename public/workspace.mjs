@@ -500,7 +500,7 @@ function initialize() {
       const message = event.data;
       const owns = (id) => desktop?.sessions.some((s) => s.id === id && s.pane === pane.dataset.paneKey);
       if (message?.type === 'synapse:desktop-bootstrap') {
-        const preferences = Object.fromEntries(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-panel-width-slim', 'synapse-notifs', 'synapse-notifs-hidden'].map((key) => [key, getStorage(key, null)]));
+        const preferences = Object.fromEntries(['synapse-mode', 'synapse-selected', 'synapse-sidebar', 'synapse-inspector', 'synapse-drafts', 'synapse-collapsed', 'synapse-group', 'synapse-snoozed', 'synapse-done', 'synapse-archived', 'synapse-tidy', 'synapse-kept', 'synapse-queue', 'synapse-update-later', 'synapse-settled', 'synapse-status-projects', 'synapse-inspector-tab', 'synapse-panel-width', 'synapse-panel-width-slim', 'synapse-notifs', 'synapse-notifs-hidden'].map((key) => [key, getStorage(key, null)]));
         pane.contentWindow.postMessage({ type: 'synapse:desktop-bootstrap', preferences }, location.origin);
       }
       if (message?.type === 'synapse:desktop-ready') sendPaneState(pane);
@@ -884,6 +884,8 @@ function initialize() {
   // done keeps the time it finished (older saves kept a list: those count from now)
   const doneSaved = readJSON('synapse-done', {});
   let snoozed = readJSON('synapse-snoozed', {}), archived = readJSON('synapse-archived', {});
+  // status and recent mode: the projects picked above the list (none picked: all of them)
+  let statusProjects = new Set(readJSON('synapse-status-projects', []));
   const doneSet = new Map(Array.isArray(doneSaved) ? doneSaved.map((id) => [id, Date.now()]) : Object.entries(doneSaved).filter(([, t]) => Number.isFinite(t)));
   const lastStatus = new Map(), missingSince = new Map(), busySince = new Map(); // busySince: when an agent last turned busy
   const saveMarks = () => { setStorage('synapse-snoozed', JSON.stringify(snoozed)); setStorage('synapse-done', JSON.stringify(Object.fromEntries(doneSet))); setStorage('synapse-archived', JSON.stringify(archived)); setStorage('synapse-kept', JSON.stringify(unarchivedAt)); setStorage('synapse-settled', JSON.stringify(settledAt)); };
@@ -1362,6 +1364,29 @@ function initialize() {
     syncChildren(el.lastElementChild, entries.map(nodeOf));
     return el;
   }
+  // the project chips above the status list: All, then each project with sessions (its badge, name and count)
+  let chipsEl = null;
+  function projectChips(choices, picked) {
+    if (!chipsEl) {
+      chipsEl = document.createElement('div'); chipsEl.className = 'status-projects'; chipsEl.setAttribute('role', 'toolbar'); chipsEl.setAttribute('aria-label', 'Show projects');
+      chipsEl.addEventListener('click', (event) => {
+        const b = event.target.closest('[data-status-project]'); if (!b) return;
+        const key = b.dataset.statusProject;
+        if (!key) statusProjects.clear();
+        else if (event.metaKey || event.shiftKey) { if (statusProjects.has(key)) statusProjects.delete(key); else statusProjects.add(key); } // ⌘ or ⇧: several
+        else statusProjects = statusProjects.size === 1 && statusProjects.has(key) ? new Set() : new Set([key]);
+        setStorage('synapse-status-projects', JSON.stringify([...statusProjects]));
+        renderSidebar();
+      });
+    }
+    const sig = JSON.stringify([choices.map((g) => [g.key, g.name, g.agents.length]), [...picked]]);
+    if (chipsEl.dataset.sig !== sig) {
+      chipsEl.dataset.sig = sig;
+      const chip = (key, label, n, on) => `<button type="button" class="sp-chip" data-status-project="${escapeHtml(key)}" aria-pressed="${on}" title="${key ? `${escapeHtml(label)} · ⌘-click to pick several` : 'Every project'}">${key ? `<span class="sp-dot" style="background-image:${escapeHtml(gradientOf(key))}"></span>` : ''}<span class="sp-name">${escapeHtml(label)}</span>${n != null ? `<span class="sp-count">${n}</span>` : ''}</button>`;
+      chipsEl.innerHTML = chip('', 'All', null, !picked.size) + choices.map((g) => chip(g.key, g.name, g.agents.length, picked.has(g.key))).join('');
+    }
+    return chipsEl;
+  }
   function flatSection(key, label, nodes, count = nodes.length) {
     let el = flatSections.get(key);
     if (!el) {
@@ -1566,8 +1591,12 @@ function initialize() {
         desired.push(section);
       }
     } else {
-      // every agent on its own row, forks included, by state or by time
-      const agents = groups.flatMap((g) => g.agents.map((a) => ({ a, place: g.name }))).filter(({ a }) => !hits || hits.has(a.id));
+      // every agent on its own row, forks included, by state or by time; the project chips on top narrow it to the
+      // projects you pick (none picked: all)
+      const choices = groups.filter((g) => g.agents.length);
+      const picked = new Set([...statusProjects].filter((k) => choices.some((g) => g.key === k)));
+      if (choices.length > 1) desired.push(projectChips(choices, picked));
+      const agents = groups.filter((g) => !picked.size || picked.has(g.key)).flatMap((g) => g.agents.map((a) => ({ a, place: g.name }))).filter(({ a }) => !hits || hits.has(a.id));
       const rows = [];
       for (const item of agents) {
         const entry = { agent: item.a, children: [] };

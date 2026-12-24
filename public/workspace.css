@@ -1994,3 +1994,12 @@ main.nb-page > .nb { box-sizing: border-box; max-width: 62rem; margin: 0 auto; p
 .fork-choice b { font-weight: 600; font-size: var(--text-sm, 13px); color: var(--color-ink); }
 .fork-choice small { font-size: var(--text-xs, 12px); color: var(--color-muted); line-height: 1.35; }
 .field-optional { font-weight: 400; color: var(--color-faint); margin-left: 4px; }
+
+/* status and recent mode: project chips above the list narrow it to the projects you pick */
+.status-projects { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px; }
+.sp-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--color-border); color: var(--color-muted); font-size: var(--text-xs, 12px); background: transparent; transition: background-color .15s, color .15s, border-color .15s; }
+.sp-chip:hover { color: var(--color-ink); background: var(--color-hover, color-mix(in srgb, var(--color-ink) 6%, transparent)); }
+.sp-chip[aria-pressed="true"] { color: var(--color-ink); border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-border)); background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+.sp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background-size: cover; }
+.sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
+.sp-count { color: var(--color-faint); font-variant-numeric: tabular-nums; }
