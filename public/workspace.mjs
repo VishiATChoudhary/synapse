@@ -593,7 +593,7 @@ function initialize() {
       applyLook(desktop.look);
       updateThemeButton();
       if (desktopActive) {
-        const follow = view === 'session' && !holdId && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
+        const follow = view === 'session' && !holdId && !brainStay && followSelection && desktop.active && desktop.active !== previous && desktop.sessions.some((s) => s.id === desktop.active);
         if (follow) { persistDraft(); selectedId = desktop.active; $('message-input').value = drafts[selectedId] || ''; }
         applyState(rawState);
         if (follow) navigate('session', desktop.active);
@@ -673,6 +673,9 @@ function initialize() {
   const narrow = matchMedia('(max-width: 899px)');
   const wide = matchMedia('(min-width: 1280px)');
   let state = { agents: [], edges: [], messageRevision: 0, demo: false }, byId = new Map(), ready = false, connected = false;
+  // a Brain chat just deleted: until then the view stays with the Brain (the next Brain chat, or the fresh one that
+  // replaces the last), never wherever the desktop's focus fell
+  let brainStay = null; // { id, until }
   let holdId = null; // a chat mid-handover (its agent or model restarting): the view stays on it while it is briefly gone
   let view = 'session', selectedId = getStorage('synapse-selected') || null, tab = 'conversation', filter = 'all';
   let sidebarOpen = !narrow.matches && getStorage('synapse-sidebar', 'open') === 'open';
@@ -1252,6 +1255,9 @@ function initialize() {
       await runDesktop('brain-chat', { op: 'clear', id: agent.id }); forget(agent.id);
     });
   }
+  function brainDelete(id) { brainStay = { id, until: Date.now() + 120_000 }; return runDesktop('close', { id }); }
+  // the Brain chat to show after one is deleted: the one used last
+  const nextBrain = (agents, gone) => agents.filter((a) => a.orchestrator && a.id !== gone && !a.exited).sort((a, b) => usedAt(b) - usedAt(a))[0];
   function brainActions(agent) {
     return [
       { label: 'Open', icon: 'arrow-right', run: () => navigate('session', agent.id) },
@@ -1260,7 +1266,7 @@ function initialize() {
       { label: 'Clear this chat…', icon: 'refresh', run: () => brainClear(agent) },
       ...accountItems(agent),
       '-',
-      { label: 'Delete chat', danger: true, run: () => runDesktop('close', { id: agent.id }) },
+      { label: 'Delete chat', danger: true, run: () => brainDelete(agent.id) },
     ];
   }
   // Settings > Accounts: move a running chat to another account (each one listed, the one in use checked)
@@ -4332,7 +4338,18 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
       selectedId = merged.id; setStorage('synapse-selected', selectedId);
       history.replaceState({ ...(history.state || {}), view: 'session', id: selectedId }, '', `#agent=${encodeURIComponent(selectedId)}`);
     }
-    if (view === 'session' && !byId.has(selectedId) && !(holdId && selectedId === holdId)) {
+    // a Brain chat was deleted: stay with the Brain. The open chat gone, the next Brain chat takes its place; none
+    // left, the view holds until the fresh chat that replaces the last one arrives, then opens it
+    let brainWait = false;
+    if (brainStay) {
+      const live = brainStay.until > Date.now();
+      if (live && view === 'session' && !byId.has(selectedId)) {
+        const b = nextBrain(next.agents, brainStay.id);
+        if (b) { brainStay = null; selectedId = b.id; setStorage('synapse-selected', b.id); history.replaceState({ ...(history.state || {}), view: 'session', id: b.id }, '', `#agent=${encodeURIComponent(b.id)}`); }
+        else brainWait = true;
+      } else if (!live || !byId.has(brainStay.id)) brainStay = null; // gone while you were in another chat: nothing to do
+    }
+    if (view === 'session' && !byId.has(selectedId) && !(holdId && selectedId === holdId) && !brainWait) {
       if (first && !selectedId && next.agents.length) {
         selectedId = next.agents.find((agent) => agent.transcript)?.id || next.agents[0].id;
         $('message-input').value = drafts[selectedId] || '';
@@ -4940,7 +4957,7 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
   $('inspector').addEventListener('click', (event) => {
     const add = event.target.closest('.brain-new-chat'); if (add) return brainNew(add);
     const del = event.target.closest('[data-brain-del]');
-    if (del) { event.stopPropagation(); return runDesktop('close', { id: del.dataset.brainDel }); }
+    if (del) { event.stopPropagation(); return brainDelete(del.dataset.brainDel); }
     const chat = event.target.closest('[data-brain-chat]'); if (chat) navigate('session', chat.dataset.brainChat);
   });
   $('inspector').addEventListener('keydown', (event) => {
