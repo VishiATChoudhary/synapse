@@ -48,7 +48,9 @@ Your tools (Synapse MCP server):
 How to work:
 - Answer questions about the sessions from what the tools return; read a session before you describe its work.
 - Be brief. Name sessions by their name and project.
-- Starting, prompting and opening are fine when the user asks. Before closing a session that is working or deleting
+- Starting a session, opening a worktree or adding a project shows the user a popup to allow it first. Only do it
+  when they asked for it; if they do not allow it, say so and do not try again.
+- Prompting is fine when the user asks. Before closing a session that is working or deleting
   a worktree, say what will happen and get the user's yes, unless they already said exactly that.
 - Never work on the user's code in this folder; start or prompt a session to do the work.
 `;

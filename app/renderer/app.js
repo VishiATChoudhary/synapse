@@ -861,12 +861,57 @@ async function orchAct(action, args) {
 // Quick chat (⌥S, app/main.mjs): where a prompt can go, the models, and sending it
 const QUICK_ACTIONS = new Set(['quick-data', 'quick-models', 'quick-send']);
 const CLI_ACTIONS = new Set(['sessions', 'start', 'prompt', 'close', 'worktree-open', 'worktrees', 'worktree-close', 'project-add', 'project-create', 'project-clone']);
+// the Brain asks before it makes something new (a project, a session, a worktree): a popup says what it wants, and
+// nothing happens until you allow it. "Allow for this chat" stops the asking for that Brain chat until it closes.
+const BRAIN_ASKS = new Set(['start', 'project-add', 'project-create', 'project-clone', 'worktree-open']);
+const brainAllowed = new Set();
+let brainAsking = Promise.resolve();
+function brainWants(action, args) {
+  const kind = (k) => M.profiles[k]?.label || k || 'an agent';
+  const where = () => { try { const { p, w } = orchPlace(args); return w && !w.home ? `${p.label} / ${w.name}` : p.label; } catch { return String(args.project || 'a project'); } };
+  const first = String(args.prompt || '').trim();
+  const said = first ? ` with "${first.length > 140 ? `${first.slice(0, 140)}…` : first}"` : '';
+  if (action === 'start') return `The Brain wants to start a ${kind(args.kind)} session in ${where()}${said}.`;
+  if (action === 'project-add') return `The Brain wants to add ${tilde(String(args.path || ''))} as a project.`;
+  if (action === 'project-create') return `The Brain wants to create a new project "${String(args.name || '')}".`;
+  if (action === 'project-clone') return `The Brain wants to clone ${String(args.url || '')} as a new project.`;
+  const branch = String(args.branch || '').trim();
+  const p = (() => { try { return orchPlace({ project: args.project }).p.label; } catch { return String(args.project || 'a project'); } })();
+  return `The Brain wants to open the worktree ${branch} in ${p}${args.kind || first ? `, and start a ${kind(args.kind)} session there${said}` : ''}.`;
+}
+function brainApprove(agent, action, args) {
+  if (brainAllowed.has(agent)) return Promise.resolve(true);
+  const text = brainWants(action, args);
+  const asked = brainAsking.then(() => brainAllowed.has(agent) || new Promise((resolve) => {
+    const m = $('#modal');
+    let done = false;
+    const end = (v) => { if (done) return; done = true; watch.disconnect(); resolve(v); };
+    const watch = new MutationObserver(() => { if (m.hidden) end(false); });
+    modal('brain asks', (body, close) => {
+      body.append(el('div', 'hint', text));
+      const row = el('div', 'row');
+      const no = el('button', 'btn', 'Don\'t allow'); no.onclick = () => { end(false); close(); };
+      const chat = el('button', 'btn', 'Allow for this chat'); chat.onclick = () => { brainAllowed.add(agent); end(true); close(); };
+      const yes = el('button', 'btn sig', 'Allow'); yes.onclick = () => { end(true); close(); };
+      row.append(no, chat, yes); body.appendChild(row);
+      body.onkeydown = (e) => { if (e.key === 'Enter') { end(true); close(); } if (e.key === 'Escape') { end(false); close(); } };
+      yes.focus();
+    });
+    watch.observe(m, { attributes: true, attributeFilter: ['hidden'] });
+  }));
+  brainAsking = asked.catch(() => {});
+  return asked;
+}
 synapse.orchestrator.onCall(async ({ id, agent, action, args }) => {
   try {
     // the synapse CLI: projects and sessions only (no closing worktrees, connectors or settings from a shell)
     if (agent === 'synapse-cli') { if (!CLI_ACTIONS.has(String(action))) throw new Error(`The synapse CLI cannot do "${action}".`); }
     else if (agent === 'synapse-quick') { if (!QUICK_ACTIONS.has(String(action))) throw new Error(`Quick chat cannot do "${action}".`); }
     else if (!orchSessions().some(({ x }) => !x.exited && M.agents[x.pty]?.synapseId === agent)) throw new Error('Only the Synapse Brain can use this tool.');
+    const brain = agent !== 'synapse-cli' && agent !== 'synapse-quick';
+    if (brain && BRAIN_ASKS.has(String(action)) && !(await brainApprove(agent, String(action), args || {}))) {
+      throw new Error('The user did not allow this. Do not try again unless they ask for it.');
+    }
     const value = await orchAct(String(action), args || {});
     await synapse.orchestrator.reply({ id, value: value ?? null });
   } catch (e) { synapse.orchestrator.reply({ id, error: e.message }).catch(() => {}); }
