@@ -2003,3 +2003,20 @@ main.nb-page > .nb { box-sizing: border-box; max-width: 62rem; margin: 0 auto; p
 .sp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background-size: cover; }
 .sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
 .sp-count { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+
+/* /btw side questions: a quiet card under the chat, out of the conversation */
+.btw-list:empty { display: none; }
+.btw-list { display: grid; gap: 10px; padding: 4px 0 18px; max-width: var(--thread-width, 760px); margin: 0 auto; width: 100%; }
+.btw-card { border: 1px dashed color-mix(in srgb, currentColor 22%, transparent); border-radius: 14px; padding: 10px 14px 12px; background: color-mix(in srgb, currentColor 3%, transparent); }
+.btw-head { display: flex; align-items: baseline; gap: 8px; }
+.btw-tag { font: 600 10px/1 var(--font-mono, ui-monospace, monospace); text-transform: uppercase; letter-spacing: .06em; opacity: .55; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, currentColor 8%, transparent); }
+.btw-q { flex: 1; font-weight: 500; }
+.btw-x { border: 0; background: none; color: inherit; opacity: .45; font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.btw-x:hover { opacity: .9; }
+.btw-a { margin-top: 6px; opacity: .92; }
+.btw-a > :first-child { margin-top: 0; } .btw-a > :last-child { margin-bottom: 0; }
+.btw-error { color: var(--danger, #e5484d); margin: 0; }
+.btw-dots { display: inline-flex; gap: 4px; padding: 6px 0; }
+.btw-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .3; animation: btw-dot 1.1s infinite ease-in-out; }
+.btw-dots i:nth-child(2) { animation-delay: .15s; } .btw-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes btw-dot { 50% { opacity: .85; transform: translateY(-2px); } }

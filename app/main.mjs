@@ -33,6 +33,7 @@ import { syncCookies } from './cookie-sync.mjs';
 import * as chromeImport from './chrome-import.mjs';
 import { createCards } from './cards.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
+import { syncSkills } from './skills-sync.mjs';
 import { createMedia } from './media.mjs';
 import * as vault from './vault.mjs';
 import * as connectors from '../connectors.mjs';
@@ -464,6 +465,15 @@ function scheduleGc(launch = false) {
   gcTimer.unref?.();
 }
 app.whenReady().then(() => scheduleGc(true));
+// one set of skills for Claude, Codex and Antigravity (skills-sync.mjs): at launch, then every few minutes, so a
+// skill installed for one agent reaches the others. Settings: "shareSkills": false turns it off
+function shareSkills() {
+  if (config().shareSkills === false) return;
+  const home = process.env.SYNAPSE_USER_HOME || os.homedir();
+  const installed = (k) => fs.existsSync(path.join(home, { claude: '.claude', codex: '.codex', antigravity: path.join('.gemini', 'antigravity-cli') }[k]));
+  try { syncSkills({ home, dataDir: DATA, installed }); } catch {}
+}
+app.whenReady().then(() => { setTimeout(shareSkills, 3000); setInterval(shareSkills, 5 * 60_000).unref?.(); });
 // the agents' browser and Synapse Browser share sign-ins (cookie-sync.mjs)
 app.whenReady().then(() => { try { syncCookies(AGENT_PARTITION, WEB_PARTITION); } catch {} });
 // the browsers' page cache only ever grows (it reached gigabytes): past 400 MB it starts over at launch. Cookies and sign-ins stay

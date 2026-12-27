@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { exec, execFile } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { DATA, FILES, readJSON, writeJSON, readAgentMessages, renameAgent, renameProject, listAgents, postMessage, ownerFromRemote } from './lib.mjs';
 import { createEdge, removeEdge, setMode, endTalk, allowTalkRequest, dismissTalkRequest } from './ops.mjs';
 import { createDiscovery } from './discovery.mjs';
@@ -491,6 +491,21 @@ async function handleRequest(req, res) {
     if (!messages.some((m) => !m.tool && m.text?.trim())) return json(res, 200, { prompt: '' }); // nothing said yet: the new agent just starts here
     return json(res, 200, writeHandoff({ kind: a.kind, name: a.name, model: a.modelName || '', title: a.fullTitle || a.title || a.name, messages }, String(to || '')));
   }
+  // /btw: a side question about a session. The agent answers from a throwaway fork of its conversation (Claude
+  // --fork-session without saving, Codex exec fork --ephemeral; Antigravity reads the write-up), so the session
+  // itself never sees it, as in the CLIs. Their own /btw answers only on the terminal screen, never in a
+  // transcript, so the chat could not show it
+  const btw = p.match(/^\/api\/agents\/([\w-]+)\/btw$/);
+  if (btw && req.method === 'POST') {
+    if (!ownPage(req)) return json(res, 403, { error: 'forbidden' });
+    const a = agents().find((x) => x.id === btw[1]);
+    if (!a) return json(res, 404, { error: 'gone' });
+    const { question } = await body(req);
+    const q = String(question || '').trim();
+    if (!q) return json(res, 400, { error: 'Ask something after /btw.' });
+    try { return json(res, 200, { answer: await sideAnswer(a, q) }); }
+    catch (e) { return json(res, 200, { error: e.message }); }
+  }
   const recent = p.match(/^\/api\/agents\/([\w-]+)\/recent$/);
   if (recent && req.method === 'GET') {
     const a = agents().find((x) => x.id === recent[1]);
@@ -660,6 +675,45 @@ async function files(req, res, p, q) {
     return json(res, 200, { ...base, type: 'text', ext: extOf(file), text: buf.toString('utf8'), truncated: st.size > FILE_MAX });
   }
   return json(res, 404, { error: 'not found' });
+}
+
+const BTW_NOTE = 'This is a side question (/btw), asked while the work goes on. Answer it briefly from what you know of this conversation. Do not change any files or start work: this answer stays out of the main thread.';
+function runCli(cmd, args, cwd, ms = 600_000) {
+  return new Promise((resolve, reject) => {
+    // no stdin: Claude waits on an open one
+    const child = spawn(cmd, args, { cwd: fs.existsSync(cwd || '') ? cwd : os.homedir(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: process.platform === 'win32' });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
+    const timer = setTimeout(() => { child.kill(); reject(new Error('The side question took too long.')); }, ms);
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? `${cmd} is not installed.` : e.message)); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error(err.trim().split('\n').filter((l) => !/^Warning:/.test(l)).slice(-3).join(' ') || 'The side question failed.'));
+    });
+  });
+}
+async function sideAnswer(a, q) {
+  const prompt = `${BTW_NOTE}\n\n${q}`;
+  const sid = a.transcript ? path.basename(String(a.transcript).split('#')[0], '.jsonl') : '';
+  if (a.kind === 'claude' && sid) {
+    return (await runCli('claude', ['-p', '--resume', sid, '--fork-session', '--no-session-persistence', '--permission-mode', 'plan', prompt], a.cwd)).trim();
+  }
+  if (a.kind === 'codex') {
+    const thread = sid.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1];
+    if (!thread) throw new Error('This Codex session has no saved thread yet.');
+    const out = path.join(os.tmpdir(), `synapse-btw-${process.pid}-${Date.now()}.txt`);
+    try {
+      await runCli('codex', ['exec', 'fork', thread, '--ephemeral', '--skip-git-repo-check', '-c', 'sandbox_mode="read-only"', '-o', out, prompt], a.cwd);
+      return fs.readFileSync(out, 'utf8').trim();
+    } finally { fs.rmSync(out, { force: true }); }
+  }
+  if (a.kind === 'antigravity') {
+    const messages = expandHandoffs(readAgentMessages(a, null, { tailBytes: 2_000_000, minMessages: 400 }).messages).filter((m) => !m.handoff);
+    const w = writeHandoff({ kind: a.kind, name: a.name, model: a.modelName || '', title: a.fullTitle || a.title || a.name, messages }, '');
+    return (await runCli('agy', ['-p', `${w.prompt || ''}\n\n${prompt}`], a.cwd)).trim();
+  }
+  throw new Error(`/btw works with Claude, Codex and Antigravity sessions, not ${a.kind}.`);
 }
 
 const server = http.createServer((req, res) => {

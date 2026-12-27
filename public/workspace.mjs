@@ -2897,7 +2897,34 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     return (tab === 'messages' ? messages : [...conversation, ...messages.filter((message) => message.human)]).sort((a, b) => a.time - b.time);
   }
 
+  // /btw side questions: asked of a throwaway fork of the session (server.mjs), answered in a card under the chat,
+  // kept out of the conversation. They last until you dismiss them or Synapse reloads, like the CLIs' own
+  const btws = new Map(); // agent id -> [{ key, q, answer, error }]
+  const BTW_KINDS = new Set(['claude', 'codex', 'antigravity']);
+  function renderBtw() {
+    const box = $('btw-list'); if (!box) return;
+    const items = btws.get(selectedId) || [];
+    const html = items.map((b) => `<div class="btw-card${b.answer == null && !b.error ? ' asking' : ''}" data-btw="${b.key}"><div class="btw-head"><span class="btw-tag">btw</span><span class="btw-q">${escapeHtml(b.q)}</span><button type="button" class="btw-x" data-btw-dismiss="${b.key}" title="Dismiss" aria-label="Dismiss">×</button></div><div class="btw-a">${b.error ? `<p class="btw-error">${escapeHtml(b.error)}</p>` : b.answer == null ? '<span class="btw-dots"><i></i><i></i><i></i></span>' : renderMarkdown(b.answer)}</div></div>`).join('');
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  }
+  async function askBtw(agent, q) {
+    const list = btws.get(agent.id) || [];
+    const b = { key: `b${Date.now().toString(36)}`, q, answer: null, error: null };
+    btws.set(agent.id, [...list, b]); renderBtw();
+    $('thread-scroll').scrollTo({ top: $('thread-scroll').scrollHeight, behavior: 'smooth' });
+    try {
+      const r = await api(`/api/agents/${encodeURIComponent(agent.backendId || agent.id)}/btw`, { method: 'POST', body: JSON.stringify({ question: q }) });
+      if (r.error) b.error = r.error; else b.answer = r.answer || '(no answer)';
+    } catch (e) { b.error = e.message; }
+    renderBtw();
+    if (selectedId === agent.id) $('thread-scroll').scrollTo({ top: $('thread-scroll').scrollHeight, behavior: 'smooth' });
+  }
+  document.addEventListener('click', (event) => {
+    const x = event.target.closest?.('[data-btw-dismiss]'); if (!x) return;
+    btws.set(selectedId, (btws.get(selectedId) || []).filter((b) => b.key !== x.dataset.btwDismiss)); renderBtw();
+  });
   function renderTimeline(reset = false) {
+    renderBtw();
     const agent = byId.get(selectedId), cached = recentCache.get(selectedId), list = $('message-list'), scroller = $('thread-scroll');
     if (!agent) return;
     if (!cached) {
@@ -3290,6 +3317,13 @@ Open in ${/Win/.test(navigator.platform) ? 'Explorer' : 'Finder'}">${icon('folde
     const id = selectedId, images = attachments.get(id) || [], typed = $('message-input').value.trim(), original = $('message-input').value;
     const text = [typed, images.map(quotePath).join(' ')].filter(Boolean).join(' ');
     if (!text) return;
+    // /btw <question>: a side question, answered beside the chat and never sent into the session
+    const side = typed.match(/^\/btw\s+([\s\S]+)/);
+    if (side && BTW_KINDS.has(byId.get(id)?.kind)) {
+      $('message-input').value = ''; drafts[id] = ''; persistDraft(); resizeComposer(); updateComposer();
+      askBtw(byId.get(id), side[1].trim());
+      return;
+    }
     sending = true; $('send-error').hidden = true;
     const slow = setTimeout(() => { sendingSlow = true; updateComposer(); }, 700); // the button only spins when it is slow
     updateComposer();
