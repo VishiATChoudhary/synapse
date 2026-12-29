@@ -29,6 +29,9 @@ const run = (cmd, a, env = {}) => {
 const builder = (a, env) => run(process.execPath, [path.join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), ...a, '--publish', 'never'], env);
 const out = (cmd, a) => { try { return execFileSync(cmd, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
 
+// a module missing from the electron-builder file list means an app that crashes at launch (0.6.107)
+run(process.execPath, ['--test', 'test/packaging.test.mjs']);
+
 if (args.includes('--win')) {
   // node-pty ships its Windows prebuilds (conpty) in the same package, so nothing native is compiled for this.
   // No wine here, so the exe keeps Electron's stock icon and version info (signAndEditExecutable: false).

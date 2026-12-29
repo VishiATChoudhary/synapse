@@ -66,6 +66,7 @@
     "app/phone-graphics.mjs",
     "app/activity.mjs",
     "app/history.mjs",
+    "app/skills-sync.mjs",
     "app/renderer/**",
     "app/node_modules/**",
     "!app/node_modules/electron/**",
